@@ -1,0 +1,116 @@
+{
+  "name": "adaptiveinfo",
+  "author": "Tom Bolger",
+  "version": "0.1.0",
+  "keywords": [
+    "pebble-app",
+    "watchface",
+    "context",
+    "timeline"
+  ],
+  "private": true,
+  "dependencies": {},
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "pebble": {
+    "displayName": "AdaptiveInfo",
+    "uuid": "c145e3ed-7cd5-4ade-9223-dcc6c5c4931f",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "gabbro",
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "capabilities": [
+      "configurable",
+      "location",
+      "health"
+    ],
+    "configPage": "config.html",
+    "usesPermissions": [
+      {
+        "name": "Location",
+        "reason": "To work out what you're doing and show what's useful there",
+        "required": true
+      },
+      {
+        "name": "Health",
+        "reason": "To spot runs and walks and show your activity",
+        "required": true
+      },
+      {
+        "name": "Calendar",
+        "reason": "To show your next meetings",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": { "domains": ["api.open-meteo.com"] },
+        "reason": "To get the weather and snow forecast",
+        "required": true
+      },
+      {
+        "name": "Internet",
+        "parameters": { "domains": ["overpass-api.de"] },
+        "reason": "To find the map, ski runs and places around you (OpenStreetMap)",
+        "required": true
+      },
+      {
+        "name": "Internet",
+        "parameters": { "domains": ["generativelanguage.googleapis.com"] },
+        "reason": "To write smart cards with your own Gemini API key",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": { "domains": ["graphhopper.com"] },
+        "reason": "To suggest running loops with your own GraphHopper key",
+        "required": false
+      }
+    ],
+    "messageKeys": [
+      "cmd",
+      "hb",
+      "steps",
+      "cadence",
+      "act",
+      "batt",
+      "dism",
+      "evt",
+      "evtArg",
+      "ctx",
+      "count",
+      "cid",
+      "kind",
+      "size",
+      "col",
+      "row",
+      "icon",
+      "color",
+      "value",
+      "title",
+      "body",
+      "items",
+      "mapSeq",
+      "mapTotal",
+      "mapData",
+      "alts",
+      "theme",
+      "anim",
+      "showDate",
+      "dbl",
+      "vibe",
+      "wxIcon",
+      "wxText",
+      "railColor",
+      "status"
+    ],
+    "resources": {
+      "media": []
+    }
+  }
+}

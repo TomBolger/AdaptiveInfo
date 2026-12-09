@@ -1,0 +1,245 @@
+// Cards for a context, then packed into the watch's 2×4 grid. Pure: runs in Node tests.
+// The AI agent may add cards, but never positions: the packer owns geometry.
+var P = require('./protocol');
+var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
+
+var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
+           STEPS: 11, AGENT: 20 };
+
+// ---- formatting ------------------------------------------------------------------
+function clock(ms, twelve) {
+  var d = new Date(ms), h = d.getHours(), m = d.getMinutes();
+  var mm = (m < 10 ? '0' : '') + m;
+  if (!twelve) return (h < 10 ? '0' : '') + h + ':' + mm;
+  var ap = h >= 12 ? 'pm' : 'am';
+  h = h % 12; if (h === 0) h = 12;
+  return h + (m ? ':' + mm : '') + ap;
+}
+
+function until(ms, now) {
+  var min = Math.round((ms - now) / 60000);
+  if (min <= 0) return 'now';
+  if (min < 60) return 'in ' + min + ' min';
+  var h = Math.floor(min / 60), r = min % 60;
+  return 'in ' + h + 'h' + (r ? ' ' + r + 'm' : '');
+}
+
+function dist(m, imperial) {
+  if (imperial) { var mi = m / 1609.34; return (mi < 10 ? mi.toFixed(2) : mi.toFixed(1)) + ' mi'; }
+  return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(2) + ' km';
+}
+
+function duration(ms) {
+  var s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+  return h ? h + ':' + pad(m) + ':' + pad(sec) : m + ':' + pad(sec);
+}
+
+function pace(distM, ms, imperial) {
+  if (!distM || distM < 50) return '--';
+  var unit = imperial ? 1609.34 : 1000;
+  var secPer = ms / 1000 / (distM / unit);
+  if (!isFinite(secPer) || secPer > 3600) return '--';
+  var m = Math.floor(secPer / 60), s = Math.round(secPer % 60);
+  if (s === 60) { m++; s = 0; }
+  return m + ':' + (s < 10 ? '0' : '') + s;
+}
+
+function speedText(ms, imperial) {
+  if (ms == null) return '';
+  return imperial ? Math.round(ms * 2.23694) + ' mph' : Math.round(ms * 3.6) + ' km/h';
+}
+
+function deg(t) { return t == null ? '--' : t + '°'; }
+
+function trim(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+
+function items(pairs) {
+  return pairs.map(function (p) { return trim(p[0], 30) + '\t' + trim(p[1], 30); }).join('\n');
+}
+
+// ---- cards -----------------------------------------------------------------------
+function card(o) {
+  return {
+    id: o.id, kind: o.kind || KIND.TEXT, size: o.size, icon: o.icon || 0, color: o.color || COLOR.cerulean,
+    title: trim(o.title, 31), body: trim(o.body, 127), items: trim(o.items || '', 199),
+    value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null
+  };
+}
+
+function weatherCard(w, size) {
+  if (!w) return null;
+  var extra = [];
+  if (w.high != null) extra.push('H ' + w.high + '° L ' + w.low + '°');
+  var pop = w.hours && w.hours[1] && w.hours[1].pop;
+  if (pop != null && pop >= 20) extra.push(pop + '% rain');
+  else if (w.wind) extra.push('wind ' + w.wind);
+  if (size === SIZE.Q || size === SIZE.T)
+    return card({ id: ID.WEATHER, size: size, icon: w.icon, color: COLOR.cerulean, title: w.text, body: deg(w.temp), prio: 3 });
+  return card({ id: ID.WEATHER, size: SIZE.S, icon: w.icon, color: COLOR.cerulean,
+                title: deg(w.temp) + ' ' + w.text, body: extra.join(' · '), prio: 3, fallback: SIZE.T });
+}
+
+function nextEventCard(events, now, twelve) {
+  var e = events && events[0];
+  if (!e) return null;
+  var live = e.start <= now;
+  var title = live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now);
+  return card({ id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
+                body: e.title + (e.location ? ' · ' + e.location : ''), prio: 9 });
+}
+
+function agendaCard(events, now, twelve) {
+  var list = (events || []).slice(0, 5);
+  if (!list.length) return card({ id: ID.AGENDA, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.purple, title: 'Today', body: 'No more meetings', prio: 5 });
+  return card({ id: ID.AGENDA, kind: KIND.LIST, size: SIZE.L, icon: ICON.CALENDAR, color: COLOR.purple, title: 'Later today',
+                items: items(list.map(function (e) { return [e.title, clock(e.start, twelve)]; })), prio: 7, fallback: SIZE.M });
+}
+
+function agentCards(list, color) {
+  return (list || []).slice(0, 2).map(function (a, i) {
+    var size = a.size === 'L' ? SIZE.L : a.size === 'S' ? SIZE.S : SIZE.M;
+    var icon = ICON[(a.icon || 'SPARK').toUpperCase()] || ICON.SPARK;
+    return card({ id: ID.AGENT + i, size: size, icon: icon, color: color || COLOR.yellow, title: a.title, body: a.body, prio: 4 - i, fallback: SIZE.S });
+  });
+}
+
+function mapCard(m, size, color, prio) {
+  if (!m) return null;
+  return card({ id: ID.MAP, kind: KIND.MAP, size: size, icon: ICON.PIN, color: color, title: m.title || '', body: m.body || '',
+                value: m.heading == null ? -1 : Math.round(m.heading), prio: prio || 6, fallback: size === SIZE.FULL ? null : SIZE.M });
+}
+
+// ---- per context ---------------------------------------------------------------------
+function build(d) {
+  var now = d.now, twelve = d.twelveHour, imp = d.imperial;
+  var cards = [];
+  function add(c) { if (c) cards.push(c); }
+  var upcoming = (d.events || []).filter(function (e) { return e.end > now; });
+
+  switch (d.ctx) {
+    case CTX.DESK:
+      add(nextEventCard(upcoming, now, twelve));
+      add(agendaCard(upcoming.slice(1), now, twelve));
+      agentCards(d.agent, COLOR.purple).forEach(add);
+      break;
+
+    case CTX.RUN: {
+      var r = d.run || {};
+      var el = r.startedAt ? now - r.startedAt : 0;
+      add(card({ id: ID.RUN, kind: KIND.METRICS, size: SIZE.M, icon: ICON.RUN, color: COLOR.green, title: 'Run',
+                 items: items([['time', duration(el)], ['distance', dist(r.distM || 0, imp)],
+                               ['pace /' + (imp ? 'mi' : 'km'), pace(r.distM, el, imp)], ['cadence', (d.cadence || 0) + ' spm']]),
+                 prio: 10, fallback: SIZE.S }));
+      add(mapCard(d.map, SIZE.M, COLOR.green, 8));
+      break;
+    }
+
+    case CTX.WALK:
+      add(card({ id: ID.STEPS, kind: KIND.METRICS, size: SIZE.S, icon: ICON.STEPS, color: COLOR.jaeger,
+                 items: items([['steps today', String(d.steps || 0)], ['cadence', (d.cadence || 0) + ' spm']]), prio: 6 }));
+      add(weatherCard(d.weather, SIZE.S));
+      add(nextEventCard(upcoming, now, twelve));
+      agentCards(d.agent, COLOR.jaeger).forEach(add);
+      break;
+
+    case CTX.DRIVE: {
+      var m = d.map ? Object.assign({}, d.map) : { title: 'Driving' };
+      if (!m.body) m.body = speedText(d.speed, imp);
+      add(mapCard(m, SIZE.FULL, P.CTX_COLOR[CTX.DRIVE], 10));
+      break;
+    }
+
+    case CTX.SKI: {
+      var s = d.ski || {}, w = d.weather || {};
+      var snowUnit = imp ? '"' : ' cm';
+      var newSnow = w.snow24 != null ? (Math.round(w.snow24 * 10) / 10) + snowUnit : '--';
+      add(card({ id: ID.SKI_COND, kind: KIND.METRICS, size: SIZE.S, icon: ICON.SNOW, color: COLOR.picton,
+                 items: items([[w.text || 'now', deg(w.temp)], ['new snow', newSnow]]), prio: 9 }));
+      var moving = d.speed != null && d.speed > 2;
+      if (moving || !d.agent || !d.agent.length) {
+        add(mapCard(d.map || { title: s.name || 'Trail map' }, SIZE.L, COLOR.picton, 8));
+      } else {
+        agentCards(d.agent, COLOR.picton).forEach(add);
+        if (s.lifts && s.lifts.length)
+          add(card({ id: ID.LIFTS, kind: KIND.LIST, size: SIZE.S, icon: ICON.LIFT, color: COLOR.picton, title: 'Nearest lift',
+                     items: items([[s.lifts[0].name, dist(s.lifts[0].distM, imp)]]), prio: 5 }));
+      }
+      break;
+    }
+
+    case CTX.VENUE: {
+      var v = d.venue || {};
+      var hrs = v.hoursText || (v.cuisine ? v.cuisine : v.amenity || '');
+      add(card({ id: ID.VENUE, size: SIZE.S, icon: ICON.FORK, color: COLOR.orange, title: v.name || 'Here', body: hrs, prio: 10 }));
+      if (d.agent && d.agent.length) {
+        var a = d.agent[0];
+        add(card({ id: ID.ORDER, size: SIZE.L, icon: ICON.SPARK, color: COLOR.orange, title: a.title || 'What to order', body: a.body, prio: 8, fallback: SIZE.M }));
+      } else {
+        var info = [];
+        if (v.cuisine) info.push(['cuisine', v.cuisine]);
+        if (v.hours) info.push(['hours', v.hours]);
+        if (v.phone) info.push(['phone', v.phone]);
+        if (info.length) add(card({ id: ID.ORDER, kind: KIND.LIST, size: SIZE.M, icon: ICON.FORK, color: COLOR.orange, title: 'About', items: items(info), prio: 6 }));
+      }
+      break;
+    }
+
+    case CTX.SLEEP:
+      break;
+
+    default: {   // idle / home: the main screen, as configured
+      var idle = d.idleCards || 'none';
+      if (idle === 'weather' || idle === 'both') add(weatherCard(d.weather, SIZE.S));
+      if (idle === 'next' || idle === 'both') add(nextEventCard(upcoming.filter(function (e) { return e.start - now < 3 * 3600000; }), now, twelve));
+      break;
+    }
+  }
+  return cards;
+}
+
+// ---- packing -------------------------------------------------------------------------
+var UNITS = {};
+UNITS[SIZE.T] = [1, 1]; UNITS[SIZE.Q] = [1, 2]; UNITS[SIZE.S] = [2, 1]; UNITS[SIZE.M] = [2, 2];
+UNITS[SIZE.L] = [2, 3]; UNITS[SIZE.V3] = [1, 3]; UNITS[SIZE.V4] = [1, 4];
+var SHRINK = {};
+SHRINK[SIZE.L] = [SIZE.M, SIZE.S]; SHRINK[SIZE.M] = [SIZE.S]; SHRINK[SIZE.V4] = [SIZE.V3, SIZE.Q, SIZE.T];
+SHRINK[SIZE.V3] = [SIZE.Q, SIZE.T]; SHRINK[SIZE.Q] = [SIZE.T]; SHRINK[SIZE.S] = [SIZE.T];
+
+function pack(cards) {
+  var sorted = cards.slice().sort(function (a, b) { return b.prio - a.prio; });
+  var full = sorted.filter(function (c) { return c.size === SIZE.FULL; })[0];
+  if (full) { full.col = 0; full.row = 0; return [full]; }
+  var grid = [[0, 0], [0, 0], [0, 0], [0, 0]];
+  function fits(cols, rows, c, r) {
+    if (c + cols > 2 || r + rows > 4) return false;
+    for (var y = r; y < r + rows; y++) for (var x = c; x < c + cols; x++) if (grid[y][x]) return false;
+    return true;
+  }
+  function take(cols, rows, c, r) { for (var y = r; y < r + rows; y++) for (var x = c; x < c + cols; x++) grid[y][x] = 1; }
+  var placed = [];
+  sorted.forEach(function (c) {
+    var sizes = [c.size].concat(SHRINK[c.size] || []);
+    for (var i = 0; i < sizes.length; i++) {
+      var u = UNITS[sizes[i]];
+      for (var r = 0; r < 4; r++) for (var col = 0; col < 2; col++) {
+        if (fits(u[0], u[1], col, r)) {
+          take(u[0], u[1], col, r);
+          c.size = sizes[i]; c.col = col; c.row = r;
+          placed.push(c);
+          return;
+        }
+      }
+    }
+  });
+  // Show in reading order (top to bottom), which is also the rail icon order.
+  placed.sort(function (a, b) { return a.row - b.row || a.col - b.col; });
+  return placed;
+}
+
+function compose(d) {
+  var cards = pack(build(d));
+  return { ctx: d.ctx, railColor: P.CTX_COLOR[d.ctx] || COLOR.cerulean, cards: cards };
+}
+
+module.exports = { compose: compose, build: build, pack: pack, ID: ID, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };

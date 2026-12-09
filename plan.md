@@ -3,6 +3,22 @@
 > Working document. Update the **Status**, **Decision log** and **Open questions** sections as we go.
 > Last updated: 2026-12-09
 
+## 0. Status (2026-12-09)
+
+**v0.1 "one shot" build is in `watchface/`.** Builds a PBW for gabbro + emery; 15 JS unit tests pass;
+all 8 demo scenes checked in the emulator on both platforms. CI (`.github/workflows/build.yml`) builds the PBW on every push.
+
+Working: minute heartbeat → context engine (desk/run/walk/drive/ski/venue/sleep/home/idle, with
+hysteresis) → card composer + 2×4 packer → diffed, animated layout on the watch (stretch-in, spring
+move, zip-out with speed lines); vector maps from OSM (roads, pistes/lifts) in a 256² virtual square;
+Open-Meteo weather; built-in calendar source; Overpass venues + opening hours; Gemini cards (BYO key,
+daily budget, cache); GraphHopper run loops (BYO key); shake menu (refresh / dismiss·restore /
+different cards → picker, with remembered corrections); settings page; demo mode.
+
+Not yet: Tesla/Smartcar, Google OAuth (Gmail/Places), our own plugins, PebbleMaps raster maps, Liftie,
+HR on Emery. Unverified on hardware: iOS heartbeat waking PKJS, calendar plugin in the real app,
+config page messaging, accel tap sensitivity.
+
 ## 1. Vision
 
 A PebbleOS watchface that looks like it shipped with the OS (Timeline + Weather app visual language, TimeStyle-level

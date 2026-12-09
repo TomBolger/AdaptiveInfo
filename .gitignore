@@ -1,0 +1,4 @@
+watchface/build/
+node_modules/
+.lock-waf*
+*.pyc

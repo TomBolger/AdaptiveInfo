@@ -1,0 +1,555 @@
+// AdaptiveInfo phone side. Runs inside the Pebble app (PebbleKit JS) on iOS and Android.
+//
+// The watch sends a heartbeat every minute; that is the scheduler (iOS suspends timers here).
+// Each beat: maybe get a GPS fix -> refresh what's stale -> rules pick a context -> compose
+// cards -> send only what changed. The AI agent is called on context changes, not every beat.
+var P = require('./protocol');
+var store = require('./store');
+var geo = require('./geo');
+var weather = require('./weather');
+var calendar = require('./calendar');
+var units = require('./units');
+var osm = require('./osm');
+var maps = require('./maps');
+var context = require('./context');
+var composer = require('./compose');
+var agent = require('./agent');
+var route = require('./route');
+var demo = require('./demo');
+var sender = require('./sender');
+
+var CTX = P.CTX;
+
+var S = {
+  ctxState: context.newState(),
+  decision: { ctx: CTX.IDLE, reason: 'starting', alts: [] },
+  beat: 0, steps: 0, cadence: 0, act: 0, watchBatt: null,
+  pos: null, prevFix: null, speed: null, heading: null,
+  dwell: null,
+  weather: null,
+  ski: null, skiMap: null, roads: null,
+  venues: [], venueCheckPos: null,
+  run: null, route: null, routeTried: false,
+  agent: { key: null, cards: [], error: null },
+  lastLayout: '', lastMap: '', lastAlts: '', lastRail: '',
+  altActions: [],
+  working: false,
+  demoTimer: null, demoIndex: 0,
+  trace: []
+};
+
+function log(s) { console.log('[ai] ' + s); }
+function now() { return Date.now(); }
+function settings() { return store.get(); }
+
+// ---- sending -----------------------------------------------------------------------------
+function sendCfg() {
+  var s = settings();
+  sender.send({
+    cmd: P.CMD.CFG, theme: s.theme === 'dark' ? 1 : 0, anim: s.anim ? 1 : 0, showDate: s.showDate ? 1 : 0,
+    dbl: s.dbl === 'always' ? 1 : s.dbl === 'never' ? 2 : 0, vibe: s.vibe ? 1 : 0
+  }, 'cfg');
+}
+
+function sendRail(force) {
+  var w = S.weather;
+  var msg = { cmd: P.CMD.RAIL, wxIcon: w ? w.icon : 0, wxText: w ? w.temp + '°' : '', railColor: P.CTX_COLOR[CTX.IDLE] };
+  var key = JSON.stringify(msg);
+  if (!force && key === S.lastRail) return;
+  S.lastRail = key;
+  sender.send(msg, 'rail');
+}
+
+function sendLayout(layout, force) {
+  var key = JSON.stringify(layout);
+  if (!force && key === S.lastLayout) return;
+  S.lastLayout = key;
+  var msgs = [{ cmd: P.CMD.BEGIN, ctx: layout.ctx, count: layout.cards.length, railColor: layout.railColor }];
+  layout.cards.forEach(function (c) {
+    msgs.push({ cmd: P.CMD.CARD, cid: c.id, kind: c.kind, size: c.size, col: c.col, row: c.row, icon: c.icon,
+                color: c.color, value: c.value, title: c.title, body: c.body, items: c.items });
+  });
+  msgs.push({ cmd: P.CMD.COMMIT });
+  sender.sendAll(msgs, 'layout');
+  log('layout ' + P.CTX_NAMES[layout.ctx] + ': ' + layout.cards.map(function (c) { return c.id + '@' + c.size; }).join(' '));
+}
+
+function sendMap(bytes, force) {
+  var key = bytes.join(',');
+  if (!force && key === S.lastMap) return;
+  S.lastMap = key;
+  var parts = maps.chunks(bytes, 900);
+  sender.sendAll(parts.map(function (p, i) {
+    return { cmd: P.CMD.MAP, mapSeq: i, mapTotal: parts.length, mapData: p };
+  }), 'map');
+}
+
+function sendAlts(names, force) {
+  var s = names.slice(0, 5).map(function (n) { return String(n).replace(/\t/g, ' ').slice(0, 30); }).join('\t');
+  if (!force && s === S.lastAlts) return;
+  S.lastAlts = s;
+  sender.send({ cmd: P.CMD.ALTS, alts: s }, 'alts');
+}
+
+// ---- signals -----------------------------------------------------------------------------
+function moving() {
+  return (S.speed != null && S.speed > 1.5) || S.cadence > 60 ||
+    [CTX.RUN, CTX.DRIVE, CTX.SKI, CTX.WALK].indexOf(S.decision.ctx) >= 0;
+}
+
+function updatePosition(fix) {
+  if (!fix) return;
+  var prev = S.pos;
+  if (fix.speed != null) S.speed = fix.speed;
+  else if (prev && fix.t - prev.t > 15000) S.speed = geo.distance(prev, fix) / ((fix.t - prev.t) / 1000);
+  var moved = prev ? geo.distance(prev, fix) : 0;
+  if (fix.heading != null && S.speed > 1) S.heading = fix.heading;
+  else if (prev && moved > 15) S.heading = geo.bearing(prev, fix);
+  if (!S.dwell || geo.distance(S.dwell.pos, fix) > 50) S.dwell = { pos: fix, since: fix.t };
+  if (S.run && prev && moved < 400 && (fix.acc == null || fix.acc < 60)) {
+    S.run.distM += moved;
+    S.run.trail.push({ lat: fix.lat, lon: fix.lon });
+    if (S.run.trail.length > 300) S.run.trail.shift();
+  }
+  S.prevFix = prev;
+  S.pos = fix;
+}
+
+function dwellMin() { return S.dwell ? (now() - S.dwell.since) / 60000 : 0; }
+
+function stale(at, minutes) { return !at || now() - at > minutes * 60000; }
+
+// Don't hammer a service that just failed: wait `minutes` before trying the same job again.
+var attempts = {};
+function mayTry(key, minutes) {
+  if (attempts[key] && now() - attempts[key] < minutes * 60000) return false;
+  attempts[key] = now();
+  return true;
+}
+function succeeded(key) { delete attempts[key]; }
+
+function refreshCommon() {
+  var jobs = [];
+  var s = settings();
+  if (S.pos && (!S.weather || stale(S.weather.at, 20) || geo.distance(S.weather.pos, S.pos) > 3000 || S.weather.imperial !== units.imperial()) && mayTry('weather', 5)) {
+    jobs.push(weather.fetchWeather(S.pos, units.imperial()).then(function (w) { S.weather = w; succeeded('weather'); sendRail(); })
+      .catch(function (e) { log('weather: ' + e.message); }));
+  }
+  if (S.pos && s.contexts.ski && (!S.ski || stale(S.ski.at, 30) || geo.distance(S.ski.pos, S.pos) > 1000) && mayTry('ski', 10)) {
+    jobs.push(osm.skiCheck(S.pos).then(function (r) { S.ski = r; succeeded('ski'); }).catch(function (e) { log('ski check: ' + e.message); }));
+  }
+  var home = s.home, work = s.work;
+  var atKnown = (home && geo.distance(home, S.pos) < 150) || (work && geo.distance(work, S.pos) < 200);
+  if (S.pos && s.contexts.venue && !atKnown && dwellMin() >= 2 && (S.speed == null || S.speed < 1.5) &&
+      (!S.venueCheckPos || geo.distance(S.venueCheckPos, S.dwell.pos) > 40)) {
+    S.venueCheckPos = S.dwell.pos;
+    jobs.push(osm.venues(S.dwell.pos, 60).then(function (list) { S.venues = applyCorrections(list); })
+      .catch(function (e) { log('venues: ' + e.message); }));
+  }
+  return Promise.all(jobs);
+}
+
+// ---- corrections memory -------------------------------------------------------------------
+var CORR_KEY = 'ai.corrections';
+function corrections() { return store.getJson(CORR_KEY, []); }
+function remember(entry) {
+  var list = corrections();
+  list.push(entry);
+  if (list.length > 60) list = list.slice(list.length - 60);
+  store.setJson(CORR_KEY, list);
+}
+function applyCorrections(list) {
+  var here = S.dwell ? S.dwell.pos : S.pos;
+  var c = corrections().filter(function (x) { return here && geo.distance(x, here) < 80; });
+  var rejected = c.filter(function (x) { return x.type === 'notVenue'; }).map(function (x) { return x.id; });
+  var preferred = c.filter(function (x) { return x.type === 'venue'; }).map(function (x) { return x.id; });
+  var out = list.filter(function (v) { return rejected.indexOf(v.id) < 0; });
+  out.sort(function (a, b) { return (preferred.indexOf(b.id) >= 0) - (preferred.indexOf(a.id) >= 0) || a.dist - b.dist; });
+  return out;
+}
+
+// ---- context ---------------------------------------------------------------------------------
+function decide() {
+  var s = settings();
+  var sig = {
+    now: now(), act: S.act, cadence: S.cadence, speed: S.speed, pos: S.pos,
+    distHome: s.home && S.pos ? geo.distance(s.home, S.pos) : null,
+    distWork: s.work && S.pos ? geo.distance(s.work, S.pos) : null,
+    workStart: s.workStart, workEnd: s.workEnd,
+    ski: S.ski, venue: S.venues, dwellMin: dwellMin(), enabled: s.contexts
+  };
+  var before = S.decision.ctx;
+  S.decision = context.step(S.ctxState, sig);
+  if (S.decision.ctx !== before) onContextChange(before, S.decision.ctx);
+  trace(sig);
+}
+
+function onContextChange(from, to) {
+  log('context ' + P.CTX_NAMES[from] + ' -> ' + P.CTX_NAMES[to] + ' (' + S.decision.reason + ')');
+  if (to === CTX.RUN && !S.run) S.run = { startedAt: now(), distM: 0, trail: S.pos ? [{ lat: S.pos.lat, lon: S.pos.lon }] : [], startSteps: S.steps };
+  if (to !== CTX.RUN && from === CTX.RUN) { S.run = null; S.route = null; S.routeTried = false; }
+  S.agent = { key: null, cards: [], error: null };
+}
+
+function trace(sig) {
+  S.trace.push({ t: sig.now, ctx: S.decision.ctx, why: S.decision.reason, sp: S.speed, cad: S.cadence, act: S.act,
+                 pos: S.pos ? [+S.pos.lat.toFixed(4), +S.pos.lon.toFixed(4)] : null, dwell: Math.round(sig.dwellMin) });
+  if (S.trace.length > 120) S.trace.shift();
+}
+
+// ---- context data (maps, agent) -----------------------------------------------------------------
+function contextData() {
+  var ctx = S.decision.ctx, s = settings(), jobs = [];
+  if (!S.pos) return Promise.resolve();
+  if (ctx === CTX.DRIVE || ctx === CTX.RUN) {
+    var foot = ctx === CTX.RUN;
+    if ((!S.roads || S.roads.foot !== foot || geo.distance(S.roads.center, S.pos) > S.roads.radius * 0.5) && mayTry('roads', 2)) {
+      jobs.push(osm.roads(S.pos, foot ? 1200 : 1800, foot).then(function (r) { S.roads = r; }).catch(function (e) { log('roads: ' + e.message); }));
+    }
+  }
+  if (ctx === CTX.RUN && s.graphhopperKey && !S.route && !S.routeTried) {
+    S.routeTried = true;
+    jobs.push(route.loop(S.pos, s.runLoopKm || 5, s.graphhopperKey, new Date().getDate()).then(function (r) { S.route = r; })
+      .catch(function (e) { log('route: ' + e.message); }));
+  }
+  if (ctx === CTX.SKI && (!S.skiMap || geo.distance(S.skiMap.center, S.pos) > 1500) && mayTry('skimap', 3)) {
+    jobs.push(osm.skiMap(S.pos, 2500).then(function (m) { S.skiMap = m; }).catch(function (e) { log('ski map: ' + e.message); }));
+  }
+  return Promise.all(jobs).then(maybeAgent);
+}
+
+function agentRequest() {
+  var ctx = S.decision.ctx, w = S.weather;
+  var wx = w ? w.temp + '° ' + w.text + ', high ' + w.high + '°, wind ' + w.wind + (w.imperial ? ' mph' : ' km/h') : 'unknown';
+  var day = new Date().toDateString();
+  if (ctx === CTX.VENUE && S.venues[0]) {
+    var v = S.venues[0];
+    return { key: 'venue:' + v.id, ttlMin: 24 * 60, search: true,
+             prompt: 'I just sat down at "' + v.name + '" (' + v.amenity + (v.cuisine ? ', ' + v.cuisine : '') + ') near ' +
+                     v.lat.toFixed(4) + ',' + v.lon.toFixed(4) + '. What should I order? Use what this exact place is known for. One card, title "What to order", size L.' };
+  }
+  if (ctx === CTX.SKI) {
+    var name = (S.ski && S.ski.name) || 'the ski area near ' + S.pos.lat.toFixed(3) + ',' + S.pos.lon.toFixed(3);
+    return { key: 'ski:' + name + ':' + day + ':' + new Date().getHours(), ttlMin: 90, search: true,
+             prompt: 'I am skiing at ' + name + ' today (' + day + '). Weather now: ' + wx + '. Give today\'s most useful mountain news: openings, closures, lift holds, avalanche or wind warnings, where the best snow is. 1-2 cards.' };
+  }
+  if (ctx === CTX.DESK) {
+    var evs = calendar.upcoming(now(), 6 * 3600000).slice(0, 4).map(function (e) {
+      return composer.fmt.clock(e.start, true) + ' ' + e.title + (e.location ? ' @ ' + e.location : '');
+    });
+    if (!evs.length) return null;
+    return { key: 'desk:' + day + ':' + evs[0], ttlMin: 60, search: false,
+             prompt: 'It is ' + new Date().toTimeString().slice(0, 5) + '. My next meetings: ' + evs.join('; ') +
+                     '. Give one short card to prepare for the next meeting or to use the free time before it well. Size M.' };
+  }
+  return null;
+}
+
+function maybeAgent() {
+  if (!settings().geminiKey) return;
+  var req = agentRequest();
+  if (!req || req.key === S.agent.key) return;
+  S.agent = { key: req.key, cards: [], error: null };
+  return agent.cards(req.key, req.prompt, { search: req.search, ttlMin: req.ttlMin }).then(function (cards) {
+    if (S.agent.key !== req.key) return;
+    S.agent.cards = cards;
+    render();
+  }).catch(function (e) {
+    S.agent.error = e.message;
+    log('agent: ' + e.message);
+  });
+}
+
+// ---- compose + map ---------------------------------------------------------------------------
+function mapFor(ctx) {
+  if (!S.pos) return null;
+  var layers = [], radius = 900, title = '', body = '';
+  if (ctx === CTX.DRIVE) {
+    layers = maps.roadLayers(S.roads);
+    radius = 800;
+    var nearest = nearestRoadName();
+    title = nearest || 'Driving';
+  } else if (ctx === CTX.RUN) {
+    if (S.route) layers.push({ style: P.MS.ROUTE, pts: S.route.pts });
+    if (S.run && S.run.trail.length > 1) layers.push({ style: P.MS.TRAIL, pts: S.run.trail });
+    layers = layers.concat(maps.roadLayers(S.roads));
+    radius = 700;
+    title = S.route ? (settings().runLoopKm || 5) + ' km loop' : '';
+  } else if (ctx === CTX.SKI) {
+    layers = maps.skiLayers(S.skiMap);
+    radius = 1100;
+    title = (S.ski && S.ski.name) || 'Trail map';
+  } else {
+    return null;
+  }
+  var bytes = maps.encode(S.pos, radius, layers);
+  return { bytes: bytes, card: { title: title, body: body, heading: S.speed != null && S.speed > 1 ? S.heading : null } };
+}
+
+function nearestRoadName() {
+  if (!S.roads || !S.pos) return '';
+  var best = null, bestD = 60;
+  S.roads.ways.forEach(function (w) {
+    if (!w.name) return;
+    w.pts.forEach(function (p) { var d = geo.distance(p, S.pos); if (d < bestD) { bestD = d; best = w.name; } });
+  });
+  return best || '';
+}
+
+function nearestLifts() {
+  if (!S.skiMap || !S.pos) return [];
+  return S.skiMap.lifts.map(function (l) {
+    var d = Infinity;
+    l.pts.forEach(function (p) { d = Math.min(d, geo.distance(p, S.pos)); });
+    return { name: l.name, distM: d };
+  }).sort(function (a, b) { return a.distM - b.distM; }).slice(0, 3);
+}
+
+function render(force) {
+  if (settings().demo) return;
+  var s = settings(), ctx = S.decision.ctx;
+  var m = mapFor(ctx);
+  var venue = S.venues[0] ? Object.assign({}, S.venues[0]) : null;
+  if (venue) venue.hoursText = osm.hoursToday(venue.hours, now(), units.imperial()).text;
+  var data = {
+    ctx: ctx, now: now(), imperial: units.imperial(), twelveHour: units.imperial(),
+    weather: S.weather, events: calendar.upcoming(now(), 12 * 3600000), steps: S.steps, cadence: S.cadence,
+    speed: S.speed, run: S.run, venue: venue,
+    ski: { name: S.ski && S.ski.name, lifts: nearestLifts() },
+    map: m ? m.card : null, agent: S.agent.cards, idleCards: s.idleCards
+  };
+  var layout = composer.compose(data);
+  if (m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; })) sendMap(m.bytes, force);
+  sendLayout(layout, force);
+  sendAlts(alternatives(), force);
+}
+
+function alternatives() {
+  var names = { };
+  names[CTX.IDLE] = 'Just the clock'; names[CTX.HOME] = 'At home'; names[CTX.DESK] = 'At my desk'; names[CTX.RUN] = 'Running';
+  names[CTX.WALK] = 'Walking'; names[CTX.DRIVE] = 'Driving'; names[CTX.SKI] = 'Skiing'; names[CTX.VENUE] = 'At a restaurant';
+  names[CTX.SLEEP] = 'Sleeping';
+  var actions = [];
+  if (S.decision.ctx === CTX.VENUE) {
+    S.venues.slice(1, 4).forEach(function (v, i) { actions.push({ type: 'venue', idx: i + 1, label: v.name }); });
+  } else if (S.venues.length) {
+    actions.push({ type: 'venue', idx: 0, label: S.venues[0].name });
+  }
+  S.decision.alts.forEach(function (c) {
+    if (actions.length < 4 && c !== CTX.VENUE) actions.push({ type: 'ctx', ctx: c, label: names[c] });
+  });
+  if (actions.length < 5 && S.decision.ctx !== CTX.IDLE) actions.push({ type: 'ctx', ctx: CTX.IDLE, label: names[CTX.IDLE] });
+  S.altActions = actions.slice(0, 5);
+  return S.altActions.map(function (a) { return a.label; });
+}
+
+// ---- the beat ------------------------------------------------------------------------------------
+function beat(force) {
+  if (settings().demo) return;
+  if (S.working && !force) return;
+  S.working = true;
+  S.beat++;
+  var wantFix = force || !S.pos || moving() || S.beat % 5 === 0 || dwellMin() >= 2 && dwellMin() < 6;
+  var fixP = wantFix ? geo.getPosition(moving()).catch(function (e) { log(e.message); return null; }) : Promise.resolve(null);
+  fixP.then(function (fix) {
+    updatePosition(fix);
+    return refreshCommon();
+  }).then(function () {
+    decide();
+    render(force);
+    return contextData();
+  }).then(function () {
+    render();
+  }).catch(function (e) {
+    log('beat failed: ' + (e && e.message));
+  }).then(function () {
+    S.working = false;
+  });
+}
+
+function onEvent(evt, arg) {
+  switch (evt) {
+    case P.EVT.HELLO:
+      sendCfg();
+      sendRail(true);
+      if (settings().demo) showDemo(true);
+      else { render(true); beat(true); }
+      break;
+    case P.EVT.REFRESH:
+      attempts = {};
+      if (S.weather) S.weather.at = 0;
+      if (S.ski) S.ski.at = 0;
+      S.venueCheckPos = null;
+      S.agent = { key: null, cards: [], error: null };
+      if (settings().demo) { S.demoIndex++; showDemo(true); } else beat(true);
+      break;
+    case P.EVT.DISMISS:
+      log('cards dismissed on the watch');
+      break;
+    case P.EVT.RESTORE:
+      render(true);
+      break;
+    case P.EVT.PICK: {
+      if (settings().demo) { S.demoIndex++; showDemo(true); break; }
+      var a = S.altActions[arg];
+      if (!a) break;
+      var here = S.dwell ? S.dwell.pos : S.pos;
+      if (a.type === 'venue') {
+        var chosen = S.venues[a.idx];
+        if (chosen && here) {
+          if (S.decision.ctx === CTX.VENUE && S.venues[0]) remember({ type: 'notVenue', id: S.venues[0].id, lat: here.lat, lon: here.lon });
+          remember({ type: 'venue', id: chosen.id, lat: here.lat, lon: here.lon });
+          S.venues.splice(a.idx, 1);
+          S.venues.unshift(chosen);
+        }
+        context.setOverride(S.ctxState, CTX.VENUE, now(), S.pos, 90);
+      } else {
+        if (here) remember({ type: 'notCtx', ctx: S.decision.ctx, lat: here.lat, lon: here.lon });
+        context.setOverride(S.ctxState, a.ctx, now(), S.pos, 45);
+      }
+      S.decision = { ctx: S.ctxState.ctx, reason: 'you picked this', alts: S.decision.alts };
+      onContextChange(-1, S.decision.ctx);
+      if (settings().demo) { S.demoIndex++; showDemo(true); } else { render(true); contextData().then(function () { render(); }); }
+      break;
+    }
+    case P.EVT.NONE: {
+      if (settings().demo) { S.demoIndex = 0; showDemo(true); break; }
+      var pos = S.dwell ? S.dwell.pos : S.pos;
+      if (pos && S.decision.ctx === CTX.VENUE && S.venues[0]) remember({ type: 'notVenue', id: S.venues[0].id, lat: pos.lat, lon: pos.lon });
+      context.setOverride(S.ctxState, CTX.IDLE, now(), S.pos, 45);
+      S.decision = { ctx: CTX.IDLE, reason: 'you said none of these', alts: [] };
+      render(true);
+      break;
+    }
+  }
+}
+
+// ---- demo -------------------------------------------------------------------------------------------
+function showDemo(force) {
+  var sc = demo.scene(S.demoIndex, now());
+  sc.data.idleCards = sc.data.idleCards || 'none';
+  var layout = composer.compose(sc.data);
+  if (sc.map) sendMap(maps.encode(sc.map.center, sc.map.radius, sc.map.layers), force);
+  sendLayout(layout, force);
+  S.altActions = sc.alts.map(function (l) { return { type: 'demo', label: l }; });
+  sendAlts(sc.alts, force);
+  log('demo: ' + sc.name);
+}
+
+function startDemo() {
+  stopDemo();
+  showDemo(true);
+  S.demoTimer = setInterval(function () { S.demoIndex++; showDemo(); }, 12000);
+}
+
+function stopDemo() {
+  if (S.demoTimer) clearInterval(S.demoTimer);
+  S.demoTimer = null;
+}
+
+// ---- settings page ------------------------------------------------------------------------------------
+function status() {
+  var s = settings();
+  return {
+    settings: s,
+    ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
+    pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
+    speed: S.speed, cadence: S.cadence, steps: S.steps,
+    weather: S.weather ? S.weather.temp + '° ' + S.weather.text : null,
+    ski: S.ski ? { ski: S.ski.ski, name: S.ski.name } : null,
+    venues: S.venues.map(function (v) { return v.name; }),
+    events: calendar.all().length,
+    agent: { used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error, cards: S.agent.cards.length },
+    version: '0.1.0'
+  };
+}
+
+function applySettings(prev) {
+  var s = settings();
+  sendCfg();
+  if (s.demo && !prev.demo) startDemo();
+  if (!s.demo && prev.demo) { stopDemo(); S.lastLayout = ''; render(true); }
+  if (!s.demo) { S.lastLayout = ''; render(true); }
+}
+
+if (typeof Pebble !== 'undefined') {
+  Pebble.addEventListener('ready', function () {
+    log('ready');
+    units.start();
+    calendar.start();
+    calendar.onChange(function () { if (!settings().demo) render(); });
+    sendCfg();
+    if (settings().demo) startDemo();
+    else beat(true);
+  });
+
+  Pebble.addEventListener('appmessage', function (e) {
+    var p = e.payload || {};
+    if (p.hb != null) {
+      S.steps = p.steps || 0;
+      S.cadence = Math.round((p.cadence || 0) / 2);
+      S.act = p.act || 0;
+      S.watchBatt = p.batt;
+      beat(false);
+    }
+    if (p.evt != null) onEvent(p.evt, p.evtArg || 0);
+  });
+
+  Pebble.addEventListener('configmessage', function (e) {
+    var m = e.data || {};
+    try {
+      switch (m.type) {
+        case 'get':
+          e.respond(status());
+          return;
+        case 'set': {
+          var prev = JSON.parse(JSON.stringify(settings()));
+          store.set(m.patch || {});
+          applySettings(prev);
+          e.respond(status());
+          return;
+        }
+        case 'saveHere': {
+          var which = m.which === 'work' ? 'work' : 'home';
+          if (S.pos && now() - S.pos.t < 5 * 60000) {
+            var patch = {}; patch[which] = { lat: S.pos.lat, lon: S.pos.lon };
+            store.set(patch);
+            e.respond(status());
+          } else {
+            geo.getPosition(true).then(function (fix) {
+              updatePosition(fix);
+              var patch2 = {}; patch2[which] = { lat: fix.lat, lon: fix.lon };
+              store.set(patch2);
+            }).catch(function (err) { log(err.message); });
+            e.respond({ pending: true });
+          }
+          return;
+        }
+        case 'clearPlace': {
+          var p2 = {}; p2[m.which === 'work' ? 'work' : 'home'] = null;
+          store.set(p2);
+          e.respond(status());
+          return;
+        }
+        case 'trace':
+          e.respond({ trace: S.trace, corrections: corrections() });
+          return;
+        case 'forget':
+          store.setJson(CORR_KEY, []);
+          e.respond(status());
+          return;
+        case 'testAgent':
+          agent.test().then(function (c) { S.agent.error = c.length ? null : 'empty answer'; })
+            .catch(function (err) { S.agent.error = err.message; });
+          e.respond({ pending: true });
+          return;
+        default:
+          e.respond({ error: 'unknown message' });
+      }
+    } catch (err) {
+      e.respond({ error: String(err && err.message || err) });
+    }
+  });
+}
+
+module.exports = { _S: S };

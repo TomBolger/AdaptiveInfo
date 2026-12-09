@@ -1,0 +1,30 @@
+name: Build PBW
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: watchface
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install Pebble SDK
+        run: |
+          uv tool install pebble-tool --python 3.13
+          yes | pebble sdk install 4.44
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: |
+          pebble build
+          cp build/watchface.pbw build/adaptiveinfo.pbw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adaptiveinfo-pbw
+          path: watchface/build/adaptiveinfo.pbw

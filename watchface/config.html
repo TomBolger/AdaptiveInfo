@@ -1,0 +1,170 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdaptiveInfo</title>
+<style>
+:root { color-scheme: light dark; --accent: #0aa0e0; }
+body { font: 16px system-ui, -apple-system, sans-serif; margin: 0; padding: 16px 18px 60px; }
+h1 { font-size: 24px; margin: 8px 0 2px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; opacity: .6; margin: 28px 0 8px; }
+p.hint { font-size: 13px; opacity: .7; margin: 4px 0 10px; }
+.card { border-radius: 12px; background: rgba(128,128,128,.12); padding: 4px 14px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(128,128,128,.18); }
+.row:last-child { border-bottom: 0; }
+.row label { flex: 1; }
+select, input[type=text], input[type=password], input[type=number] { font-size: 16px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.45); background: transparent; color: inherit; }
+input[type=text], input[type=password] { width: 100%; box-sizing: border-box; }
+input[type=number] { width: 70px; }
+input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
+button { font-size: 15px; padding: 9px 14px; border-radius: 9px; border: 0; background: var(--accent); color: #fff; font-weight: 600; }
+button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.stack { padding: 10px 0; border-bottom: 1px solid rgba(128,128,128,.18); }
+.stack:last-child { border-bottom: 0; }
+.status { font-size: 14px; line-height: 1.5; }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 99px; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
+code, pre { font-size: 12px; }
+pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; background: rgba(128,128,128,.12); padding: 8px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>AdaptiveInfo</h1>
+<p class="hint" id="conn">Connecting to the watchface…</p>
+
+<h2>Right now</h2>
+<div class="card status" id="now">—</div>
+
+<h2>Look</h2>
+<div class="card">
+  <div class="row"><label for="theme">Theme</label><select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></div>
+  <div class="row"><label for="idleCards">Cards on the main screen</label>
+    <select id="idleCards"><option value="none">None (just the time)</option><option value="weather">Weather</option><option value="next">Next event</option><option value="both">Weather + next event</option></select></div>
+  <div class="row"><label for="showDate">Show the date</label><input type="checkbox" id="showDate"></div>
+  <div class="row"><label for="anim">Animations</label><input type="checkbox" id="anim"></div>
+  <div class="row"><label for="units">Units</label><select id="units"><option value="auto">Automatic</option><option value="imperial">Imperial</option><option value="metric">Metric</option></select></div>
+</div>
+
+<h2>Shake menu</h2>
+<div class="card">
+  <p class="hint">Shake to open: Refresh → Dismiss/Bring back → Different cards. Shake again for yes, wait for no.</p>
+  <div class="row"><label for="dbl">Two shakes to open</label>
+    <select id="dbl"><option value="auto">While running or skiing</option><option value="always">Always</option><option value="never">Never</option></select></div>
+  <div class="row"><label for="vibe">Buzz when you choose</label><input type="checkbox" id="vibe"></div>
+</div>
+
+<h2>Places</h2>
+<div class="card">
+  <div class="row"><span>Home: <b id="homeText">not set</b></span><span><button class="ghost" data-here="home">Here</button></span></div>
+  <div class="row"><span>Work: <b id="workText">not set</b></span><span><button class="ghost" data-here="work">Here</button></span></div>
+  <div class="row"><label>Work hours</label><span><input type="number" id="workStart" min="0" max="23"> – <input type="number" id="workEnd" min="1" max="24"></span></div>
+</div>
+
+<h2>Contexts</h2>
+<div class="card" id="contexts"></div>
+
+<h2>Your keys (bring your own)</h2>
+<div class="card">
+  <div class="stack">
+    <label for="geminiKey"><b>Gemini API key</b> — smart cards: what to order, mountain news, meeting prep.</label>
+    <p class="hint">Free at aistudio.google.com → Get API key. Stored only on this phone.</p>
+    <input type="password" id="geminiKey" placeholder="AIza…" autocomplete="off">
+    <div class="row"><label for="geminiModel">Model</label><input type="text" id="geminiModel" style="width:60%"></div>
+    <div class="row"><label for="agentDailyLimit">Max agent calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
+    <button class="ghost" id="testAgent">Test key</button> <span id="agentStatus" class="hint"></span>
+  </div>
+  <div class="stack">
+    <label for="graphhopperKey"><b>GraphHopper key</b> — suggested running loops.</label>
+    <p class="hint">Free at graphhopper.com → Dashboard → API keys.</p>
+    <input type="password" id="graphhopperKey" placeholder="optional" autocomplete="off">
+    <div class="row"><label for="runLoopKm">Loop length (km)</label><input type="number" id="runLoopKm" min="1" max="42"></div>
+  </div>
+</div>
+
+<h2>Try it</h2>
+<div class="card">
+  <div class="row"><label for="demo">Demo mode (cycles every context with made-up data)</label><input type="checkbox" id="demo"></div>
+</div>
+
+<h2>Debug</h2>
+<div class="card">
+  <div class="stack"><button class="ghost" id="showTrace">Show recent heartbeats</button> <button class="ghost" id="forget">Forget corrections</button></div>
+  <pre id="trace" style="display:none"></pre>
+</div>
+
+<script>
+var state = null;
+var FIELDS = ['theme', 'idleCards', 'showDate', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo'];
+var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
+
+function el(id) { return document.getElementById(id); }
+function send(msg) { return Pebble.sendMessage('pkjs', msg).then(function (r) { if (r && r.settings) render(r); return r; }); }
+function place(p) { return p ? p.lat.toFixed(4) + ', ' + p.lon.toFixed(4) : 'not set'; }
+
+function render(st) {
+  state = st;
+  var s = st.settings;
+  FIELDS.forEach(function (f) {
+    var e = el(f); if (!e || e === document.activeElement) return;
+    if (e.type === 'checkbox') e.checked = !!s[f]; else e.value = s[f] == null ? '' : s[f];
+  });
+  el('homeText').textContent = place(s.home);
+  el('workText').textContent = place(s.work);
+  var box = el('contexts');
+  if (!box.children.length) {
+    CONTEXTS.forEach(function (c) {
+      var row = document.createElement('div'); row.className = 'row';
+      row.innerHTML = '<label for="ctx_' + c[0] + '">' + c[1] + '</label><input type="checkbox" id="ctx_' + c[0] + '">';
+      box.appendChild(row);
+      row.querySelector('input').onchange = function (ev) { var p = { contexts: {} }; p.contexts[c[0]] = ev.target.checked; send({ type: 'set', patch: p }); };
+    });
+  }
+  CONTEXTS.forEach(function (c) { el('ctx_' + c[0]).checked = s.contexts[c[0]] !== false; });
+  var lines = ['<span class="pill">' + st.ctx + '</span> ' + (st.reason || '')];
+  if (st.weather) lines.push('Weather: ' + st.weather);
+  if (st.pos) lines.push('Location: ' + place(st.pos) + ' (±' + Math.round(st.pos.acc || 0) + ' m)');
+  if (st.speed != null) lines.push('Speed: ' + (st.speed * 3.6).toFixed(1) + ' km/h · cadence ' + st.cadence + ' spm');
+  if (st.ski && st.ski.ski) lines.push('Ski area: ' + (st.ski.name || 'yes'));
+  if (st.venues && st.venues.length) lines.push('Nearby: ' + st.venues.join(', '));
+  lines.push('Calendar events seen: ' + st.events);
+  lines.push('Agent calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + st.agent.error : ''));
+  el('now').innerHTML = lines.join('<br>');
+  el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' : '');
+}
+
+FIELDS.forEach(function (f) {
+  var e = el(f);
+  e.onchange = function () {
+    var v = e.type === 'checkbox' ? e.checked : (e.type === 'number' ? Number(e.value) : e.value.trim());
+    var patch = {}; patch[f] = v;
+    send({ type: 'set', patch: patch });
+  };
+});
+
+Array.prototype.forEach.call(document.querySelectorAll('[data-here]'), function (b) {
+  b.onclick = function () {
+    b.textContent = '…';
+    send({ type: 'saveHere', which: b.getAttribute('data-here') }).then(function () {
+      setTimeout(function () { send({ type: 'get' }); b.textContent = 'Here'; }, 4000);
+    });
+  };
+});
+
+el('testAgent').onclick = function () {
+  el('agentStatus').textContent = 'Testing…';
+  send({ type: 'testAgent' }).then(function () { setTimeout(function () { send({ type: 'get' }); }, 6000); });
+};
+el('showTrace').onclick = function () {
+  send({ type: 'trace' }).then(function (r) { var p = el('trace'); p.style.display = 'block'; p.textContent = JSON.stringify(r, null, 1); });
+};
+el('forget').onclick = function () { send({ type: 'forget' }); };
+
+Pebble.addEventListener('ready', function (e) {
+  if (e.target !== 'pkjs') return;
+  el('conn').textContent = 'Live: changes apply straight away.';
+  send({ type: 'get' });
+  setInterval(function () { send({ type: 'get' }); }, 15000);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+#pragma once
+#include <pebble.h>
+
+// ---- Protocol (keep in sync with src/pkjs/protocol.js) ----------------------
+enum {
+  CMD_BEGIN = 1,   // ctx, count, railColor: start a new layout
+  CMD_CARD = 2,    // one card of the pending layout
+  CMD_COMMIT = 3,  // apply the pending layout (animate the diff)
+  CMD_MAP = 4,     // mapSeq/mapTotal/mapData: polyline chunk for the map card
+  CMD_CFG = 5,     // theme, anim, showDate, dbl, vibe
+  CMD_RAIL = 6,    // wxIcon, wxText: idle complications
+  CMD_ALTS = 7,    // alts: "a\tb\tc" choices for "Different cards?"
+};
+
+enum {
+  EVT_HELLO = 9,
+  EVT_REFRESH = 1,
+  EVT_DISMISS = 2,
+  EVT_RESTORE = 3,
+  EVT_PICK = 4,     // evtArg = alternative index
+  EVT_NONE = 5,     // "None of these"
+};
+
+// Contexts (rail colour/behaviour hints; keep in sync with src/pkjs/protocol.js)
+enum { CTX_IDLE = 0, CTX_HOME, CTX_DESK, CTX_RUN, CTX_WALK, CTX_DRIVE, CTX_SKI, CTX_VENUE, CTX_SLEEP, CTX_TRAVEL };
+
+enum { KIND_TEXT = 0, KIND_METRICS = 1, KIND_LIST = 2, KIND_MAP = 3 };
+enum { SZ_T = 0, SZ_Q = 1, SZ_S = 2, SZ_M = 3, SZ_L = 4, SZ_V3 = 5, SZ_V4 = 6, SZ_FULL = 7 };
+
+enum {
+  ICON_NONE = 0, ICON_CALENDAR, ICON_SUN, ICON_CLOUD, ICON_RAIN, ICON_SNOW, ICON_RUN, ICON_WALK,
+  ICON_CAR, ICON_MOUNTAIN, ICON_FORK, ICON_BRIEFCASE, ICON_HOME, ICON_MOON, ICON_PIN, ICON_STEPS,
+  ICON_ALERT, ICON_REFRESH, ICON_DISMISS, ICON_SHUFFLE, ICON_LIFT, ICON_SPARK, ICON_CLOCK,
+  ICON_BATTERY, ICON_PARTLY, ICON_WIND, ICON_BOLT, ICON_COUNT
+};
+
+// Map polyline styles
+enum {
+  MS_ROAD_MINOR = 0, MS_ROAD_MAJOR, MS_HIGHWAY, MS_PATH, MS_PISTE_EASY, MS_PISTE_MID, MS_PISTE_HARD,
+  MS_PISTE_EXPERT, MS_LIFT, MS_ROUTE, MS_TRAIL, MS_WATER
+};
+
+// ---- Model -------------------------------------------------------------------
+#define MAX_CARDS 8
+#define MAX_SLOTS 14       // live + exiting cards
+#define TITLE_LEN 32
+#define BODY_LEN 128
+#define ITEMS_LEN 200
+#define MAP_MAX 4096
+#define ALTS_LEN 160
+#define MAX_ALTS 5
+
+typedef enum { PH_STATIC = 0, PH_ENTER, PH_MOVE, PH_EXIT, PH_REFRESH } Phase;
+
+typedef struct {
+  bool used;
+  uint8_t id, kind, size, col, row, icon;
+  uint8_t color;   // GColor8 argb
+  int16_t value;   // map: heading in degrees (-1 none); metrics: progress
+  char title[TITLE_LEN];
+  char body[BODY_LEN];
+  char items[ITEMS_LEN];
+  // animation
+  Phase phase;
+  GRect from, to;
+  GPoint rail_from, rail_to;
+} Card;
+
+typedef struct {
+  uint8_t theme;      // 0 light, 1 dark
+  bool anim;
+  bool show_date;
+  uint8_t dbl;        // 0 auto, 1 always double-shake, 2 never
+  bool vibe;
+} Settings;
+
+typedef struct {
+  // persistent-ish
+  Settings cfg;
+  // layout
+  Card cards[MAX_SLOTS];
+  Card pending[MAX_CARDS];
+  int pending_count;
+  uint8_t ctx, pending_ctx;
+  uint8_t rail_color, pending_rail_color;
+  bool dismissed;
+  uint8_t dismissed_ctx;
+  // map
+  uint8_t map[MAP_MAX];
+  uint16_t map_len;
+  uint8_t map_stage[MAP_MAX];
+  uint16_t map_stage_len;
+  // idle complications
+  uint8_t wx_icon;
+  char wx_text[12];
+  // alternatives for the picker
+  char alts[MAX_ALTS][TITLE_LEN];
+  int alt_count;
+  // animation progress 0..1000 (spring-eased per element)
+  int32_t t;            // raw linear 0..1000
+  bool animating;
+  // time view transition
+  int time_mode, time_mode_from;   // 0 idle big, 1 compact header, 2 in rail
+} State;
+
+extern State g;
+
+// ---- Shared helpers ------------------------------------------------------------
+static inline GColor color8(uint8_t argb) { return (GColor){ .argb = argb ? argb : GColorBlueMoonARGB8 }; }
+
+// geom.c
+typedef struct {
+  GRect screen;
+  bool round;
+  int16_t rail_x;      // left edge of the rail
+  GPoint center;
+  int16_t radius;
+  GRect stage;         // full stage (left of rail)
+  GRect grid;          // card grid area
+  int16_t cell_w, cell_h;
+  GRect header;        // compact time header
+} Geom;
+extern Geom geo;
+void geom_init(GRect bounds);
+GRect geom_card_rect(uint8_t size, uint8_t col, uint8_t row);
+GRect geom_safe(GRect r);
+GPoint geom_rail_point(int index, int count, bool full);
+int isqrt(int v);
+
+// anim.c
+int32_t spring(int32_t t);        // t 0..1000 -> eased 0..~1110..1000
+int32_t ease_in(int32_t t);
+GRect anim_rect(const Card *c, int32_t t);
+GPoint anim_point(GPoint a, GPoint b, int32_t e);
+void anim_start(void);
+void anim_snapshot(void);
+
+// icons.c
+void icon_draw(GContext *ctx, int id, GPoint c, int s, GColor fg, GColor bg);
+
+// ui.c
+void ui_init(Window *w);
+void ui_deinit(void);
+void ui_dirty(void);
+void ui_apply_layout(void);
+GColor ui_bg(void);
+GColor ui_fg(void);
+void ui_dismiss_all(void);
+void ui_restore(void);
+bool ui_has_cards(void);
+
+// menu.c
+void menu_init(void);
+void menu_deinit(void);
+void menu_draw(GContext *ctx);
+bool menu_active(void);
+
+// comm.c
+void comm_init(void);
+void comm_send_heartbeat(void);
+void comm_send_event(int evt, int arg);

@@ -1,0 +1,73 @@
+// Weather from Open-Meteo (free, no key). Also snow numbers for the ski context.
+var net = require('./net');
+var P = require('./protocol');
+
+function describe(code) {
+  if (code === 0) return { icon: P.ICON.SUN, text: 'Clear' };
+  if (code === 1 || code === 2) return { icon: P.ICON.PARTLY, text: code === 1 ? 'Mostly clear' : 'Partly cloudy' };
+  if (code === 3) return { icon: P.ICON.CLOUD, text: 'Cloudy' };
+  if (code === 45 || code === 48) return { icon: P.ICON.CLOUD, text: 'Fog' };
+  if (code >= 51 && code <= 57) return { icon: P.ICON.RAIN, text: 'Drizzle' };
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return { icon: P.ICON.RAIN, text: code >= 80 ? 'Showers' : 'Rain' };
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { icon: P.ICON.SNOW, text: 'Snow' };
+  if (code >= 95) return { icon: P.ICON.BOLT, text: 'Storms' };
+  return { icon: P.ICON.CLOUD, text: '—' };
+}
+
+function fetchWeather(pos, imperial) {
+  var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat.toFixed(4) + '&longitude=' + pos.lon.toFixed(4) +
+    '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m' +
+    '&hourly=temperature_2m,weather_code,precipitation_probability,snowfall,snow_depth' +
+    '&daily=temperature_2m_max,temperature_2m_min,weather_code,snowfall_sum,sunrise,sunset' +
+    '&forecast_days=2&timezone=auto' +
+    (imperial ? '&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch' : '');
+  return net.getJson(url, { timeoutMs: 15000 }).then(function (d) {
+    var cur = d.current || {}, hourly = d.hourly || {}, daily = d.daily || {};
+    var desc = describe(cur.weather_code);
+    var now = Date.now();
+    var hours = [];
+    var times = hourly.time || [];
+    var offset = (d.utc_offset_seconds || 0) * 1000;
+    for (var i = 0; i < times.length && hours.length < 6; i++) {
+      var t = Date.parse(times[i] + ':00Z') - offset;
+      if (t < now - 1800000) continue;
+      var hd = describe(hourly.weather_code[i]);
+      hours.push({ t: t, temp: Math.round(hourly.temperature_2m[i]), icon: hd.icon, pop: hourly.precipitation_probability ? hourly.precipitation_probability[i] : null });
+    }
+    var depthNow = null;
+    if (hourly.snow_depth) {
+      for (var j = 0; j < times.length; j++) {
+        var tj = Date.parse(times[j] + ':00Z') - offset;
+        if (tj >= now - 3600000) { depthNow = hourly.snow_depth[j]; break; }
+      }
+    }
+    var snow24 = 0;
+    if (hourly.snowfall) {
+      for (var k = 0; k < times.length; k++) {
+        var tk = Date.parse(times[k] + ':00Z') - offset;
+        if (tk >= now - 86400000 && tk <= now) snow24 += hourly.snowfall[k] || 0;
+      }
+    }
+    return {
+      at: now,
+      pos: { lat: pos.lat, lon: pos.lon },
+      imperial: !!imperial,
+      temp: Math.round(cur.temperature_2m),
+      feels: Math.round(cur.apparent_temperature),
+      code: cur.weather_code,
+      icon: desc.icon,
+      text: desc.text,
+      wind: Math.round(cur.wind_speed_10m),
+      gust: Math.round(cur.wind_gusts_10m),
+      high: daily.temperature_2m_max ? Math.round(daily.temperature_2m_max[0]) : null,
+      low: daily.temperature_2m_min ? Math.round(daily.temperature_2m_min[0]) : null,
+      snowToday: daily.snowfall_sum ? daily.snowfall_sum[0] : 0,   // cm (or inch if imperial? Open-Meteo snowfall is cm)
+      snow24: snow24,
+      snowDepth: depthNow,   // metres
+      tomorrow: daily.weather_code ? describe(daily.weather_code[1]).text : '',
+      hours: hours
+    };
+  });
+}
+
+module.exports = { fetchWeather: fetchWeather, describe: describe };
