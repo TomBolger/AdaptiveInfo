@@ -5,9 +5,27 @@ static Window *s_window;
 
 static void battery(BatteryChargeState s) { ui_dirty(); }
 
+#define SETTINGS_KEY 2   // key 1 held the first release's smaller settings
+
+void settings_save(void) { persist_write_data(SETTINGS_KEY, &g.cfg, sizeof g.cfg); }
+
+static void connection(bool connected) {
+  if (!connected && g.cfg.bt_vibe && !quiet_time_is_active()) vibes_double_pulse();
+  ui_dirty();
+}
+
 static void load_settings(void) {
-  g.cfg = (Settings){ .theme = 0, .anim = true, .show_date = true, .dbl = 0, .vibe = true };
-  if (persist_exists(1)) persist_read_data(1, &g.cfg, sizeof g.cfg);
+  g.cfg = (Settings){
+    .anim = true, .dbl = 0, .vibe = true,
+    .font = 0, .hours_bold = true, .minutes_bold = true, .leading_zero = false,
+    .hour_color = 0, .minute_color = 0, .bg_color = GColorWhiteARGB8, .rail_fixed = 0,
+    .widgets = { W_WEATHER, W_DATE, W_BATTERY }, .status = true,
+    .bt_vibe = true, .hourly = 0, .restful = false, .metric = false,
+  };
+  if (persist_exists(SETTINGS_KEY) && persist_get_size(SETTINGS_KEY) == (int)sizeof g.cfg)
+    persist_read_data(SETTINGS_KEY, &g.cfg, sizeof g.cfg);
+  g.wx_precip = g.wx_uv = -1;
+  g.sunrise = g.sunset = -1;
   g.rail_color = GColorVividCeruleanARGB8;
   g.pending_rail_color = g.rail_color;
   g.t = 1000;
@@ -21,10 +39,12 @@ static void init(void) {
   menu_init();
   comm_init();
   battery_state_service_subscribe(battery);
+  connection_service_subscribe((ConnectionHandlers){ .pebble_app_connection_handler = connection });
 }
 
 static void deinit(void) {
   battery_state_service_unsubscribe();
+  connection_service_unsubscribe();
   menu_deinit();
   ui_deinit();
   window_destroy(s_window);

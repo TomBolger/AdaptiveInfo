@@ -3,7 +3,8 @@
 A PebbleOS watchface that changes what it shows based on what you're doing — meetings at your
 desk, live stats and a loop on a run, a map while driving, the trail map and mountain news when
 you're skiing, hours and what to order at a restaurant. It looks like part of PebbleOS: big Leco
-time, a Timeline-style rail (an orbital wheel on Pebble Round 2), and bouncy, stretchy motion.
+time on two lines (LECO, sans or serif, your colours), a Timeline-style rail (a mandorla on Pebble Round
+2) with TimeStyle-like widgets, and bouncy, stretchy motion.
 
 Everything runs on the watch and inside the Pebble phone app (PebbleKit JS) — no companion app, no
 server. Bring your own API keys.

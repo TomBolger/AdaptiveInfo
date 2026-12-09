@@ -45,15 +45,49 @@ function settings() { return store.get(); }
 // ---- sending -----------------------------------------------------------------------------
 function sendCfg() {
   var s = settings();
-  sender.send({
-    cmd: P.CMD.CFG, theme: s.theme === 'dark' ? 1 : 0, anim: s.anim ? 1 : 0, showDate: s.showDate ? 1 : 0,
-    dbl: s.dbl === 'always' ? 1 : s.dbl === 'never' ? 2 : 0, vibe: s.vibe ? 1 : 0
-  }, 'cfg');
+  var fonts = { leco: 0, sans: 1, serif: 2 };
+  var msg = {
+    cmd: P.CMD.CFG, anim: s.anim ? 1 : 0, vibe: s.vibe ? 1 : 0,
+    dbl: s.dbl === 'always' ? 1 : s.dbl === 'never' ? 2 : 0,
+    font: fonts[s.clockFont] || 0, hBold: s.hoursBold ? 1 : 0, mBold: s.minutesBold ? 1 : 0,
+    lead: s.leadingZero ? 1 : 0, hColor: P.hex(s.hourColor), mColor: P.hex(s.minuteColor),
+    bg: P.hex(s.bgColor) || P.rgb(3, 3, 3), railFixed: P.hex(s.railColor),
+    status: s.statusIcons ? 1 : 0, btVibe: s.btVibe ? 1 : 0,
+    hourly: s.hourlyVibe === 'hour' ? 1 : s.hourlyVibe === 'half' ? 2 : 0,
+    restful: s.restfulSleep ? 1 : 0, metric: units.imperial() ? 0 : 1
+  };
+  var keys = require('message_keys');
+  for (var i = 0; i < 3; i++) msg[keys.widget + i] = P.WIDGET[(s.widgets || [])[i]] || 0;
+  sender.send(msg, 'cfg');
+}
+
+// Minutes from UTC at a zone right now, from the phone's own time zone data; null if unknown.
+function zoneOffset(zone) {
+  if (!zone) return null;
+  try {
+    var d = new Date();
+    var parts = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+      .formatToParts(d).forEach(function (p) { parts[p.type] = Number(p.value); });
+    var there = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour % 24, parts.minute);
+    var here = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes());
+    return Math.round((there - here) / 60000);
+  } catch (e) { return null; }
 }
 
 function sendRail(force) {
   var w = S.weather;
-  var msg = { cmd: P.CMD.RAIL, wxIcon: w ? w.icon : 0, wxText: w ? w.temp + '°' : '', railColor: P.CTX_COLOR[CTX.IDLE] };
+  var st = settings();
+  var off = zoneOffset(st.worldZone);
+  if (off == null) off = Math.round(Number(st.worldOffset || 0) * 60);
+  var msg = {
+    cmd: P.CMD.RAIL, wxIcon: w ? w.icon : 0, wxText: w ? w.temp + '°' : '',
+    wxHiLo: w && w.high != null ? w.high + '/' + w.low : '',
+    wxPrecip: w && w.precip != null ? w.precip : -1, wxUv: w && w.uv != null ? w.uv : -1,
+    sunrise: w && w.sunrise != null ? w.sunrise : -1, sunset: w && w.sunset != null ? w.sunset : -1,
+    altName: (st.worldName || '').slice(0, 7), altOffset: off,
+    railColor: P.CTX_COLOR[CTX.IDLE]
+  };
   var key = JSON.stringify(msg);
   if (!force && key === S.lastRail) return;
   S.lastRail = key;
@@ -467,6 +501,7 @@ function status() {
 function applySettings(prev) {
   var s = settings();
   sendCfg();
+  sendRail(true);
   if (s.demo && !prev.demo) startDemo();
   if (!s.demo && prev.demo) { stopDemo(); S.lastLayout = ''; render(true); }
   if (!s.demo) { S.lastLayout = ''; render(true); }

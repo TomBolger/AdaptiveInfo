@@ -10,8 +10,12 @@ var CTX_NAMES = ['idle', 'home', 'desk', 'run', 'walk', 'drive', 'ski', 'venue',
 var ICON = {
   NONE: 0, CALENDAR: 1, SUN: 2, CLOUD: 3, RAIN: 4, SNOW: 5, RUN: 6, WALK: 7, CAR: 8, MOUNTAIN: 9,
   FORK: 10, BRIEFCASE: 11, HOME: 12, MOON: 13, PIN: 14, STEPS: 15, ALERT: 16, REFRESH: 17,
-  DISMISS: 18, SHUFFLE: 19, LIFT: 20, SPARK: 21, CLOCK: 22, BATTERY: 23, PARTLY: 24, WIND: 25, BOLT: 26
+  DISMISS: 18, SHUFFLE: 19, LIFT: 20, SPARK: 21, CLOCK: 22, BATTERY: 23, PARTLY: 24, WIND: 25, BOLT: 26,
+  SLEEP: 27, SUNRISE: 28, SUNSET: 29, DISTANCE: 30, DISCONNECTED: 31
 };
+
+// Rail widgets with no cards (keep in sync with src/c/common.h)
+var WIDGET = { none: 0, weather: 1, forecast: 2, battery: 3, date: 4, steps: 5, sleep: 6, week: 7, world: 8, sun: 9, precip: 10, uv: 11, distance: 12 };
 
 // Map polyline styles
 var MS = {
@@ -21,6 +25,14 @@ var MS = {
 
 // Pebble 64-colour palette: 2 bits per channel.
 function rgb(r, g, b) { return 0xC0 | (r << 4) | (g << 2) | b; }
+
+// '#RRGGBB' (channels 00/55/AA/FF) to GColor8; '' or junk to 0.
+function hex(s) {
+  var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s || '');
+  if (!m) return 0;
+  function c(h) { return Math.round(parseInt(h, 16) / 85); }
+  return rgb(c(m[1]), c(m[2]), c(m[3]));
+}
 
 var COLOR = {
   blue: rgb(0, 1, 3),        // blue moon
@@ -52,5 +64,5 @@ CTX_COLOR[CTX.TRAVEL] = COLOR.folly;
 
 module.exports = {
   CMD: CMD, EVT: EVT, KIND: KIND, SIZE: SIZE, CTX: CTX, CTX_NAMES: CTX_NAMES, ICON: ICON, MS: MS,
-  COLOR: COLOR, CTX_COLOR: CTX_COLOR, rgb: rgb
+  COLOR: COLOR, CTX_COLOR: CTX_COLOR, rgb: rgb, hex: hex, WIDGET: WIDGET
 };

@@ -14,11 +14,17 @@ function describe(code) {
   return { icon: P.ICON.CLOUD, text: '—' };
 }
 
+// '2026-12-09T07:12' (local time at the place) to minutes after midnight, or -1.
+function minutesOfDay(s) {
+  var m = /T(\d\d):(\d\d)/.exec(s || '');
+  return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+}
+
 function fetchWeather(pos, imperial) {
   var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat.toFixed(4) + '&longitude=' + pos.lon.toFixed(4) +
     '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m' +
     '&hourly=temperature_2m,weather_code,precipitation_probability,snowfall,snow_depth' +
-    '&daily=temperature_2m_max,temperature_2m_min,weather_code,snowfall_sum,sunrise,sunset' +
+    '&daily=temperature_2m_max,temperature_2m_min,weather_code,snowfall_sum,sunrise,sunset,uv_index_max,precipitation_probability_max' +
     '&forecast_days=2&timezone=auto' +
     (imperial ? '&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch' : '');
   return net.getJson(url, { timeoutMs: 15000 }).then(function (d) {
@@ -64,6 +70,10 @@ function fetchWeather(pos, imperial) {
       snowToday: daily.snowfall_sum ? daily.snowfall_sum[0] : 0,   // cm (or inch if imperial? Open-Meteo snowfall is cm)
       snow24: snow24,
       snowDepth: depthNow,   // metres
+      precip: daily.precipitation_probability_max ? daily.precipitation_probability_max[0] : null,
+      uv: daily.uv_index_max ? Math.round(daily.uv_index_max[0]) : null,
+      sunrise: minutesOfDay(daily.sunrise && daily.sunrise[0]),
+      sunset: minutesOfDay(daily.sunset && daily.sunset[0]),
       tomorrow: daily.weather_code ? describe(daily.weather_code[1]).text : '',
       hours: hours
     };

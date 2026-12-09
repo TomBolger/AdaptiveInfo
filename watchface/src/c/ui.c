@@ -2,22 +2,23 @@
 
 static Window *s_window;
 static Layer *s_canvas;
-static char s_time[8], s_hh[4], s_mm[4], s_date[24];
 
 // ---- Colours --------------------------------------------------------------------
-GColor ui_bg(void) { return g.cfg.theme ? GColorBlack : GColorWhite; }
-GColor ui_fg(void) { return g.cfg.theme ? GColorWhite : GColorBlack; }
+GColor ui_bg(void) { return (GColor){ .argb = g.cfg.bg_color ? g.cfg.bg_color : GColorWhiteARGB8 }; }
+GColor ui_fg(void) { return contrast(ui_bg()); }
+static bool dark(void) { return gcolor_equal(ui_fg(), GColorWhite); }
+GColor ui_rail(void) { return g.cfg.rail_fixed ? (GColor){ .argb = g.cfg.rail_fixed } : color8(g.rail_color); }
+GColor ui_rail_text(void) { return contrast(ui_rail()); }
 
 static uint8_t ch(uint8_t argb, int shift) { return (argb >> shift) & 3; }
 static GColor rgb(int r, int g_, int b) { return (GColor){ .argb = 0xC0 | (r << 4) | (g_ << 2) | b }; }
 
 static GColor card_title(GColor a) {
   int r = ch(a.argb, 4), gg = ch(a.argb, 2), b = ch(a.argb, 0);
-  if (!g.cfg.theme) return rgb(r / 2, gg / 2, b / 2);
+  if (!dark()) return rgb(r / 2, gg / 2, b / 2);
   return rgb((r + 4) / 2 > 3 ? 3 : (r + 4) / 2, (gg + 4) / 2 > 3 ? 3 : (gg + 4) / 2, (b + 4) / 2 > 3 ? 3 : (b + 4) / 2);
 }
 
-static GColor rail_color(void) { return color8(g.rail_color); }
 
 // ---- Text helpers ------------------------------------------------------------------
 static void text(GContext *ctx, const char *s, const char *font, GRect r, GTextAlignment al, GColor c) {
@@ -39,77 +40,6 @@ static bool item_at(const char *src, int n, char *left, int ll, char *right, int
   right[0] = 0;
   if (tab) { int n2 = end - tab - 1; if (n2 >= rl) n2 = rl - 1; if (n2 > 0) { memcpy(right, tab + 1, n2); right[n2] = 0; } }
   return true;
-}
-
-// ---- Time --------------------------------------------------------------------------
-static void update_time_strings(void) {
-  time_t now = time(NULL);
-  struct tm *t = localtime(&now);
-  strftime(s_time, sizeof s_time, clock_is_24h_style() ? "%H:%M" : "%I:%M", t);
-  if (!clock_is_24h_style() && s_time[0] == '0') memmove(s_time, s_time + 1, strlen(s_time));
-  strftime(s_hh, sizeof s_hh, clock_is_24h_style() ? "%H" : "%I", t);
-  if (!clock_is_24h_style() && s_hh[0] == '0') memmove(s_hh, s_hh + 1, strlen(s_hh));
-  strftime(s_mm, sizeof s_mm, "%M", t);
-  strftime(s_date, sizeof s_date, "%a %b %e", t);
-  for (char *c = s_date; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
-}
-
-typedef struct { GPoint center; const char *font; } TimeAnchor;
-
-static TimeAnchor time_anchor(int mode) {
-  TimeAnchor a;
-  if (mode == 1) {
-    a.center = GPoint(geo.header.origin.x + geo.header.size.w / 2, geo.header.origin.y + geo.header.size.h / 2);
-    a.font = FONT_KEY_LECO_32_BOLD_NUMBERS;
-  } else if (mode == 2) {
-    int x = geo.rail_x + (geo.screen.size.w - geo.rail_x) / 2;   // the middle of the mandorla
-    a.center = GPoint(x, geo.round ? geo.center.y : 28);
-    a.font = FONT_KEY_LECO_20_BOLD_NUMBERS;
-  } else {
-    int left = geo.round ? geo.screen.size.w * 14 / 260 : 0;
-    a.center = GPoint((left + geo.rail_x) / 2, geo.center.y - (g.cfg.show_date ? 12 : 0));
-    GSize sz = graphics_text_layout_get_content_size(s_time, fonts_get_system_font(FONT_KEY_LECO_60_NUMBERS_AM_PM),
-                                                     GRect(0, 0, 400, 100), GTextOverflowModeFill, GTextAlignmentLeft);
-    a.font = sz.w <= geo.rail_x - left - 10 ? FONT_KEY_LECO_60_NUMBERS_AM_PM : FONT_KEY_LECO_42_NUMBERS;
-  }
-  return a;
-}
-
-static void draw_time_at(GContext *ctx, GPoint c, const char *font, int mode, GColor col) {
-  GFont f = fonts_get_system_font(font);
-  if (mode == 2) {
-    GRect r1 = GRect(c.x - 40, c.y - 26, 80, 24);
-    GRect r2 = GRect(c.x - 40, c.y - 1, 80, 24);
-    graphics_context_set_text_color(ctx, col);
-    graphics_draw_text(ctx, s_hh, f, r1, GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-    graphics_draw_text(ctx, s_mm, f, r2, GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-    return;
-  }
-  GSize sz = graphics_text_layout_get_content_size(s_time, f, GRect(0, 0, 400, 100), GTextOverflowModeFill, GTextAlignmentLeft);
-  int h = sz.h;
-  GRect r = GRect(c.x - sz.w / 2 - 4, c.y - h / 2 - h / 5, sz.w + 8, h + 8);
-  graphics_context_set_text_color(ctx, col);
-  graphics_draw_text(ctx, s_time, f, r, GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-}
-
-static void draw_time(GContext *ctx) {
-  int32_t e = g.animating ? spring(g.t) : 1000;
-  TimeAnchor to = time_anchor(g.time_mode);
-  GColor col = g.time_mode == 2 ? GColorWhite : ui_fg();
-  if (g.animating && g.time_mode_from != g.time_mode) {
-    TimeAnchor from = time_anchor(g.time_mode_from);
-    GPoint p = anim_point(from.center, to.center, e);
-    bool early = g.t < 350;
-    int mode = early ? g.time_mode_from : g.time_mode;
-    GColor c = (mode == 2) ? GColorWhite : ui_fg();
-    draw_time_at(ctx, p, early ? from.font : to.font, mode, c);
-  } else {
-    draw_time_at(ctx, to.center, to.font, g.time_mode, col);
-  }
-  if (g.time_mode == 0 && g.cfg.show_date && !(g.animating && g.time_mode_from != 0)) {
-    GRect r = GRect(to.center.x - 80, to.center.y + 30, 160, 24);
-    text(ctx, s_date, FONT_KEY_GOTHIC_18_BOLD, r, GTextAlignmentCenter, ui_fg());
-  }
 }
 
 // ---- Shapes ------------------------------------------------------------------------------
@@ -191,18 +121,18 @@ static bool clip_line(GRect r, int *x0, int *y0, int *x1, int *y1) {
 }
 
 static void map_style(GContext *ctx, int st) {
-  bool dark = g.cfg.theme;
+  bool dark_ = dark();
   GColor c; int w = 1;
   switch (st) {
-    case MS_ROAD_MINOR: c = dark ? GColorDarkGray : GColorWhite; w = 2; break;
-    case MS_ROAD_MAJOR: c = dark ? GColorLightGray : GColorIcterine; w = 3; break;
+    case MS_ROAD_MINOR: c = dark_ ? GColorDarkGray : GColorWhite; w = 2; break;
+    case MS_ROAD_MAJOR: c = dark_ ? GColorLightGray : GColorIcterine; w = 3; break;
     case MS_HIGHWAY: c = GColorChromeYellow; w = 4; break;
-    case MS_PATH: c = dark ? GColorDarkGray : GColorWindsorTan; w = 1; break;
+    case MS_PATH: c = dark_ ? GColorDarkGray : GColorWindsorTan; w = 1; break;
     case MS_PISTE_EASY: c = GColorIslamicGreen; w = 2; break;
     case MS_PISTE_MID: c = GColorBlue; w = 2; break;
     case MS_PISTE_HARD: c = GColorRed; w = 2; break;
-    case MS_PISTE_EXPERT: c = dark ? GColorWhite : GColorBlack; w = 2; break;
-    case MS_LIFT: c = dark ? GColorLightGray : GColorDarkGray; w = 1; break;
+    case MS_PISTE_EXPERT: c = dark_ ? GColorWhite : GColorBlack; w = 2; break;
+    case MS_LIFT: c = dark_ ? GColorLightGray : GColorDarkGray; w = 1; break;
     case MS_ROUTE: c = GColorFolly; w = 4; break;
     case MS_TRAIL: c = GColorVividViolet; w = 3; break;
     case MS_WATER: c = GColorPictonBlue; w = 2; break;
@@ -231,7 +161,7 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
     if (st >= MS_PISTE_EASY && st <= MS_LIFT) { snow = true; break; }
     i += 2 + n * 2;
   }
-  GColor bg = g.cfg.theme ? (snow ? GColorOxfordBlue : GColorBlack) : (snow ? GColorWhite : GColorLightGray);
+  GColor bg = dark() ? (snow ? GColorOxfordBlue : GColorBlack) : (snow ? GColorWhite : GColorLightGray);
   GRect clip = grect_crop(rc, 0);
   if (clip.origin.x < 0) { clip.size.w += clip.origin.x; clip.origin.x = 0; }
   if (clip.origin.x + clip.size.w > geo.screen.size.w) clip.size.w = geo.screen.size.w - clip.origin.x;
@@ -513,7 +443,7 @@ static void draw_card(GContext *ctx, Card *c) {
 
 // ---- Rail ------------------------------------------------------------------------------
 static void draw_rail(GContext *ctx) {
-  graphics_context_set_fill_color(ctx, rail_color());
+  graphics_context_set_fill_color(ctx, ui_rail());
   if (geo.round) graphics_fill_circle(ctx, geo.rail_c, geo.rail_r);
   else graphics_fill_rect(ctx, GRect(geo.rail_x, 0, geo.screen.size.w - geo.rail_x, geo.screen.size.h), 0, GCornerNone);
   bool any = false;
@@ -528,20 +458,7 @@ static void draw_rail(GContext *ctx) {
     any = true;
     icon_draw(ctx, c->icon, anim_point(c->rail_from, c->rail_to, e));
   }
-  if (!any && g.time_mode == 0) {
-    // Idle complications: the weather and the watch's battery.
-    int n = g.wx_icon ? 2 : 1, k = 0;
-    if (g.wx_icon) {
-      GPoint p = geom_rail_point(k++, n, false);
-      icon_draw(ctx, g.wx_icon, GPoint(p.x, p.y - 9));
-      text(ctx, g.wx_text, FONT_KEY_GOTHIC_14_BOLD, GRect(p.x - 26, p.y + 2, 52, 18), GTextAlignmentCenter, GColorWhite);
-    }
-    GPoint p = geom_rail_point(k, n, false);
-    icon_draw(ctx, ICON_BATTERY, GPoint(p.x, p.y - 9));
-    char pct[8];
-    snprintf(pct, sizeof pct, "%d%%", battery_state_service_peek().charge_percent);
-    text(ctx, pct, FONT_KEY_GOTHIC_14_BOLD, GRect(p.x - 26, p.y + 2, 52, 18), GTextAlignmentCenter, GColorWhite);
-  }
+  if (!any && g.time_mode == 0) widgets_draw(ctx);
 }
 
 // ---- Canvas -------------------------------------------------------------------------------
@@ -557,7 +474,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       draw_card(ctx, c);
     }
   draw_rail(ctx);
-  draw_time(ctx);
+  status_draw(ctx);
+  clock_draw(ctx);
   menu_draw(ctx);
 }
 
@@ -668,7 +586,10 @@ bool ui_has_cards(void) {
 
 // ---- Lifecycle ----------------------------------------------------------------------------
 static void tick(struct tm *t, TimeUnits changed) {
-  update_time_strings();
+  clock_update(t);
+  if (g.cfg.hourly && !quiet_time_is_active() &&
+      (t->tm_min == 0 || (g.cfg.hourly == 2 && t->tm_min == 30)))
+    vibes_short_pulse();
   ui_dirty();
   comm_send_heartbeat();
 }
@@ -681,13 +602,15 @@ void ui_init(Window *w) {
   s_canvas = layer_create(b);
   layer_set_update_proc(s_canvas, canvas_update);
   layer_add_child(root, s_canvas);
-  update_time_strings();
+  time_t now = time(NULL);
+  clock_update(localtime(&now));
   tick_timer_service_subscribe(MINUTE_UNIT, tick);
 }
 
 void ui_deinit(void) {
   tick_timer_service_unsubscribe();
   icons_deinit();
+  clock_deinit();
   layer_destroy(s_canvas);
   s_canvas = NULL;
 }

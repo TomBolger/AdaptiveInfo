@@ -3,10 +3,27 @@
 var KEY = 'ai.settings.v1';
 
 var DEFAULTS = {
-  theme: 'light',          // light | dark
   anim: true,
-  showDate: true,
   vibe: true,
+  // clock
+  clockFont: 'leco',       // leco | sans | serif
+  hoursBold: true,
+  minutesBold: true,
+  leadingZero: false,
+  hourColor: '',           // '#RRGGBB' from the Pebble palette; '' = text colour
+  minuteColor: '',
+  bgColor: '#FFFFFF',
+  railColor: '',           // '' = follow the context
+  // with no cards
+  widgets: ['weather', 'date', 'battery'],
+  statusIcons: true,
+  worldName: '',
+  worldZone: '',           // IANA zone, e.g. Europe/London
+  worldOffset: 0,          // hours from UTC, used when the zone can't be resolved
+  // buzzes
+  btVibe: true,
+  hourlyVibe: 'off',       // off | hour | half
+  restfulSleep: false,
   dbl: 'auto',             // auto | always | never  (double-shake to open the menu)
   units: 'auto',           // auto | metric | imperial
   idleCards: 'none',       // none | weather | next | both
@@ -29,6 +46,7 @@ function load() {
   var s = clone(DEFAULTS);
   try {
     var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    if (saved.theme === 'dark' && !saved.bgColor) saved.bgColor = '#000000';
     Object.keys(saved).forEach(function (k) {
       if (k === 'contexts') Object.keys(saved.contexts || {}).forEach(function (c) { s.contexts[c] = saved.contexts[c]; });
       else s[k] = saved[k];

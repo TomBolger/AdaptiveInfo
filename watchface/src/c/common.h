@@ -31,7 +31,14 @@ enum {
   ICON_NONE = 0, ICON_CALENDAR, ICON_SUN, ICON_CLOUD, ICON_RAIN, ICON_SNOW, ICON_RUN, ICON_WALK,
   ICON_CAR, ICON_MOUNTAIN, ICON_FORK, ICON_BRIEFCASE, ICON_HOME, ICON_MOON, ICON_PIN, ICON_STEPS,
   ICON_ALERT, ICON_REFRESH, ICON_DISMISS, ICON_SHUFFLE, ICON_LIFT, ICON_SPARK, ICON_CLOCK,
-  ICON_BATTERY, ICON_PARTLY, ICON_WIND, ICON_BOLT, ICON_COUNT
+  ICON_BATTERY, ICON_PARTLY, ICON_WIND, ICON_BOLT, ICON_SLEEP, ICON_SUNRISE, ICON_SUNSET,
+  ICON_DISTANCE, ICON_DISCONNECTED, ICON_COUNT
+};
+
+// Rail widgets shown when there are no cards (keep in sync with src/pkjs/protocol.js)
+enum {
+  W_NONE = 0, W_WEATHER, W_FORECAST, W_BATTERY, W_DATE, W_STEPS, W_SLEEP, W_WEEK, W_WORLD, W_SUN,
+  W_PRECIP, W_UV, W_DISTANCE
 };
 
 // Map polyline styles
@@ -67,11 +74,25 @@ typedef struct {
 } Card;
 
 typedef struct {
-  uint8_t theme;      // 0 light, 1 dark
   bool anim;
-  bool show_date;
-  uint8_t dbl;        // 0 auto, 1 always double-shake, 2 never
-  bool vibe;
+  uint8_t dbl;          // 0 auto, 1 always double-shake, 2 never
+  bool vibe;            // buzz when a menu choice is made
+  // clock
+  uint8_t font;         // 0 LECO, 1 sans, 2 serif
+  bool hours_bold, minutes_bold;
+  bool leading_zero;
+  uint8_t hour_color, minute_color;   // GColor8; 0 = the text colour
+  uint8_t bg_color;     // GColor8 background; text is black or white to suit
+  uint8_t rail_fixed;   // GColor8; 0 = the rail takes the context's colour
+  // with no cards
+  uint8_t widgets[3];
+  bool status;          // icon for phone disconnected / quiet time
+  // buzzes
+  bool bt_vibe;
+  uint8_t hourly;       // 0 off, 1 every hour, 2 every half hour
+  // health
+  bool restful;         // sleep widget counts restful sleep only
+  bool metric;
 } Settings;
 
 typedef struct {
@@ -90,9 +111,14 @@ typedef struct {
   uint16_t map_len;
   uint8_t map_stage[MAP_MAX];
   uint16_t map_stage_len;
-  // idle complications
+  // rail widgets' data from the phone
   uint8_t wx_icon;
   char wx_text[12];
+  char wx_hilo[12];
+  int8_t wx_precip, wx_uv;        // -1 unknown
+  int16_t sunrise, sunset;        // minutes after local midnight, -1 unknown
+  char alt_name[8];
+  int16_t alt_offset;             // world clock: minutes from UTC
   // alternatives for the picker
   char alts[MAX_ALTS][TITLE_LEN];
   int alt_count;
@@ -100,12 +126,16 @@ typedef struct {
   int32_t t;            // raw linear 0..1000
   bool animating;
   // time view transition
-  int time_mode, time_mode_from;   // 0 idle big, 1 compact header, 2 in rail
+  int time_mode, time_mode_from;   // 0 two big lines, 1 header line, 2 in the rail
 } State;
 
 extern State g;
 
 // ---- Shared helpers ------------------------------------------------------------
+static inline GColor contrast(GColor c) {
+  int l = 2 * ((c.argb >> 4) & 3) + 3 * ((c.argb >> 2) & 3) + (c.argb & 3);
+  return l >= 9 ? GColorBlack : GColorWhite;
+}
 static inline GColor color8(uint8_t argb) { return (GColor){ .argb = argb ? argb : GColorBlueMoonARGB8 }; }
 
 // geom.c
@@ -153,10 +183,25 @@ void ui_dirty(void);
 void ui_apply_layout(void);
 GColor ui_bg(void);
 GColor ui_fg(void);
+GColor ui_rail(void);
+GColor ui_rail_text(void);
 void ui_dismiss_all(void);
 void ui_restore(void);
 bool ui_has_cards(void);
 void ui_card_shape(GContext *ctx, GRect rc, GColor fill, GColor stroke);
+
+// clock.c
+void clock_update(struct tm *t);
+void clock_draw(GContext *ctx);
+void clock_deinit(void);
+GColor clock_color(int line);
+
+// widgets.c
+void widgets_draw(GContext *ctx);
+void status_draw(GContext *ctx);
+
+// main.c
+void settings_save(void);
 
 // menu.c
 void menu_init(void);

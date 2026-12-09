@@ -25,6 +25,17 @@ button.ghost { background: transparent; color: var(--accent); border: 1px solid 
 .status { font-size: 14px; line-height: 1.5; }
 .pill { display: inline-block; padding: 2px 10px; border-radius: 99px; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
 code, pre { font-size: 12px; }
+.swatch { width: 34px; height: 26px; border-radius: 7px; border: 1px solid rgba(128,128,128,.6); padding: 0; background-clip: padding-box; }
+.swatch.auto { background: repeating-linear-gradient(45deg, #ccc 0 5px, #fff 5px 10px); }
+.palette { display: none; grid-template-columns: repeat(8, 1fr); gap: 5px; padding: 6px 0 12px; }
+.palette.open { display: grid; }
+.palette button { height: 30px; border-radius: 6px; border: 1px solid rgba(128,128,128,.4); padding: 0; }
+.palette button.sel { outline: 3px solid var(--accent); outline-offset: 1px; }
+.palette .wide { grid-column: span 8; background: transparent; color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+.presets button { display: flex; align-items: center; gap: 6px; background: transparent; color: inherit; border: 1px solid rgba(128,128,128,.45); padding: 6px 10px; font-weight: 500; }
+.presets i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(128,128,128,.5); }
+#preview { display: block; margin: 6px auto 4px; }
 pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; background: rgba(128,128,128,.12); padding: 8px; border-radius: 8px; }
 </style>
 </head>
@@ -35,14 +46,47 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <h2>Right now</h2>
 <div class="card status" id="now">—</div>
 
-<h2>Look</h2>
+<svg id="preview" width="180" height="180" viewBox="0 0 260 260"></svg>
+
+<h2>Clock</h2>
 <div class="card">
-  <div class="row"><label for="theme">Theme</label><select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></div>
-  <div class="row"><label for="idleCards">Cards on the main screen</label>
-    <select id="idleCards"><option value="none">None (just the time)</option><option value="weather">Weather</option><option value="next">Next event</option><option value="both">Weather + next event</option></select></div>
-  <div class="row"><label for="showDate">Show the date</label><input type="checkbox" id="showDate"></div>
+  <div class="row"><label for="clockFont">Typeface</label><select id="clockFont"><option value="leco">LECO</option><option value="sans">Sans (Figtree)</option><option value="serif">Serif (EB Garamond)</option></select></div>
+  <div class="row"><label for="hoursBold">Hours</label><select id="hoursBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
+  <div class="row"><label for="minutesBold">Minutes</label><select id="minutesBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
+  <div class="row"><label for="leadingZero">Leading zero (09)</label><input type="checkbox" id="leadingZero"></div>
   <div class="row"><label for="anim">Animations</label><input type="checkbox" id="anim"></div>
+</div>
+
+<h2>Colours</h2>
+<div class="card">
+  <div class="presets" id="presets"></div>
+  <div id="colors"></div>
+</div>
+
+<h2>With no cards</h2>
+<div class="card">
+  <p class="hint">Up to three widgets ride the rail when nothing else is on screen.</p>
+  <div class="row"><label for="w0">Top</label><select id="w0" class="widget"></select></div>
+  <div class="row"><label for="w1">Middle</label><select id="w1" class="widget"></select></div>
+  <div class="row"><label for="w2">Bottom</label><select id="w2" class="widget"></select></div>
+  <div class="row"><label for="idleCards">Cards anyway</label>
+    <select id="idleCards"><option value="none">None (just the time)</option><option value="weather">Weather</option><option value="next">Next event</option><option value="both">Weather + next event</option></select></div>
+  <div class="row"><label for="statusIcons">Show when the phone is away or quiet time is on</label><input type="checkbox" id="statusIcons"></div>
+  <div class="row"><label for="restfulSleep">Sleep widget counts restful sleep only</label><input type="checkbox" id="restfulSleep"></div>
   <div class="row"><label for="units">Units</label><select id="units"><option value="auto">Automatic</option><option value="imperial">Imperial</option><option value="metric">Metric</option></select></div>
+</div>
+
+<h2>World clock widget</h2>
+<div class="card">
+  <div class="row"><label for="worldName">Label (up to 7 letters)</label><input type="text" id="worldName" maxlength="7" style="width:40%"></div>
+  <div class="row"><label for="worldZone">Time zone</label><input type="text" id="worldZone" placeholder="Europe/London" style="width:55%"></div>
+  <div class="row"><label for="worldOffset">Or hours from UTC</label><input type="number" id="worldOffset" step="0.5" min="-12" max="14"></div>
+</div>
+
+<h2>Buzzes</h2>
+<div class="card">
+  <div class="row"><label for="btVibe">When the phone disconnects</label><input type="checkbox" id="btVibe"></div>
+  <div class="row"><label for="hourlyVibe">Chime</label><select id="hourlyVibe"><option value="off">Off</option><option value="hour">Every hour</option><option value="half">Every half hour</option></select></div>
 </div>
 
 <h2>Shake menu</h2>
@@ -94,7 +138,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['theme', 'idleCards', 'showDate', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo'];
+var FIELDS = ['clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -106,8 +150,9 @@ function render(st) {
   var s = st.settings;
   FIELDS.forEach(function (f) {
     var e = el(f); if (!e || e === document.activeElement) return;
-    if (e.type === 'checkbox') e.checked = !!s[f]; else e.value = s[f] == null ? '' : s[f];
+    if (e.type === 'checkbox') e.checked = !!s[f]; else e.value = s[f] == null ? '' : String(s[f]);
   });
+  renderLook(s);
   el('homeText').textContent = place(s.home);
   el('workText').textContent = place(s.work);
   var box = el('contexts');
@@ -136,10 +181,101 @@ FIELDS.forEach(function (f) {
   var e = el(f);
   e.onchange = function () {
     var v = e.type === 'checkbox' ? e.checked : (e.type === 'number' ? Number(e.value) : e.value.trim());
+    if (v === 'true') v = true; else if (v === 'false') v = false;
     var patch = {}; patch[f] = v;
     send({ type: 'set', patch: patch });
   };
 });
+
+// ---- Look: colours, widgets, preview ----------------------------------------------------
+var LEVELS = ['00', '55', 'AA', 'FF'];
+var PALETTE = [];
+for (var r = 0; r < 4; r++) for (var g = 0; g < 4; g++) for (var b = 0; b < 4; b++) PALETTE.push('#' + LEVELS[r] + LEVELS[g] + LEVELS[b]);
+var COLORS = [
+  ['bgColor', 'Background', null],
+  ['hourColor', 'Hours', 'Text colour'],
+  ['minuteColor', 'Minutes', 'Text colour'],
+  ['railColor', 'Rail', 'Follow what you\'re doing']
+];
+var PRESETS = [
+  ['Classic', '#FFFFFF', '', '', ''], ['Night', '#000000', '', '', ''],
+  ['Ember', '#000000', '#FFAA00', '#FFFFFF', '#FF5500'], ['Mint', '#FFFFFF', '#00AA55', '#000000', '#00AA55'],
+  ['Ocean', '#000055', '#FFFFFF', '#55AAFF', '#0055AA'], ['Grape', '#FFFFFF', '#AA00AA', '#000000', '#AA00AA'],
+  ['Lemon', '#FFFF55', '#000000', '#555555', '#000000'], ['Ice', '#AAFFFF', '#0000AA', '#005555', '#0055AA']
+];
+var WIDGETS = [['none', 'Nothing'], ['weather', 'Weather now'], ['forecast', 'Today\'s high / low'], ['battery', 'Watch battery'],
+  ['date', 'Date'], ['steps', 'Steps'], ['sleep', 'Sleep'], ['distance', 'Distance walked'], ['week', 'Week number'],
+  ['world', 'World clock'], ['sun', 'Next sunrise / sunset'], ['precip', 'Chance of rain'], ['uv', 'UV index']];
+
+function textOn(hex) {
+  var c = PALETTE.indexOf((hex || '#FFFFFF').toUpperCase()); if (c < 0) c = 63;
+  var l = 2 * (c >> 4) + 3 * ((c >> 2) & 3) + (c & 3);
+  return l >= 9 ? '#000000' : '#FFFFFF';
+}
+
+function buildLook() {
+  var box = el('colors');
+  COLORS.forEach(function (c) {
+    var row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = '<label>' + c[1] + '</label><button class="swatch" id="sw_' + c[0] + '"></button>';
+    var pal = document.createElement('div'); pal.className = 'palette'; pal.id = 'pal_' + c[0];
+    if (c[2]) { var a = document.createElement('button'); a.className = 'wide'; a.textContent = c[2]; a.onclick = function () { pick(c[0], ''); }; pal.appendChild(a); }
+    PALETTE.forEach(function (hex) {
+      var p = document.createElement('button'); p.style.background = hex; p.title = hex; p.setAttribute('data-hex', hex);
+      p.onclick = function () { pick(c[0], hex); }; pal.appendChild(p);
+    });
+    box.appendChild(row); box.appendChild(pal);
+    row.querySelector('button').onclick = function () { pal.classList.toggle('open'); };
+  });
+  PRESETS.forEach(function (p) {
+    var b = document.createElement('button');
+    b.innerHTML = '<i style="background:' + p[1] + '"></i><i style="background:' + (p[2] || textOn(p[1])) + '"></i><i style="background:' + (p[4] || '#00AAFF') + '"></i>' + p[0];
+    b.onclick = function () { send({ type: 'set', patch: { bgColor: p[1], hourColor: p[2], minuteColor: p[3], railColor: p[4] } }); };
+    el('presets').appendChild(b);
+  });
+  [0, 1, 2].forEach(function (i) {
+    var sel = el('w' + i);
+    WIDGETS.forEach(function (w) { var o = document.createElement('option'); o.value = w[0]; o.textContent = w[1]; sel.appendChild(o); });
+    sel.onchange = function () {
+      var list = (state.settings.widgets || []).slice(0, 3);
+      while (list.length < 3) list.push('none');
+      list[i] = sel.value;
+      send({ type: 'set', patch: { widgets: list } });
+    };
+  });
+}
+
+function pick(key, hex) {
+  var patch = {}; patch[key] = hex;
+  el('pal_' + key).classList.remove('open');
+  send({ type: 'set', patch: patch });
+}
+
+function renderLook(s) {
+  COLORS.forEach(function (c) {
+    var sw = el('sw_' + c[0]), v = s[c[0]] || '';
+    sw.className = 'swatch' + (v ? '' : ' auto');
+    sw.style.background = v || '';
+    Array.prototype.forEach.call(el('pal_' + c[0]).querySelectorAll('[data-hex]'), function (b) {
+      b.classList.toggle('sel', b.getAttribute('data-hex') === v.toUpperCase());
+    });
+  });
+  [0, 1, 2].forEach(function (i) { el('w' + i).value = (s.widgets || [])[i] || 'none'; });
+  // A sketch of the face with no cards: two lines of time beside the rail.
+  var bg = s.bgColor || '#FFFFFF', fg = textOn(bg), rail = s.railColor || '#00AAFF';
+  var fam = s.clockFont === 'serif' ? 'Georgia, serif' : s.clockFont === 'sans' ? 'system-ui, sans-serif' : '"Courier New", monospace';
+  var w = function (b) { return b ? 700 : 300; };
+  el('preview').innerHTML =
+    '<defs><clipPath id="glass"><circle cx="130" cy="130" r="130"/></clipPath></defs>' +
+    '<g clip-path="url(#glass)"><rect width="260" height="260" fill="' + bg + '"/>' +
+    '<circle cx="330" cy="130" r="130" fill="' + rail + '"/>' +
+    [-24, 0, 24].map(function (d) { var a = d * Math.PI / 180; return '<circle cx="' + (330 - 113 * Math.cos(a)) + '" cy="' + (130 + 113 * Math.sin(a)) + '" r="8" fill="' + textOn(rail) + '" opacity=".8"/>'; }).join('') +
+    '<text x="108" y="122" text-anchor="middle" font-size="96" font-family=\'' + fam + '\' font-weight="' + w(s.hoursBold) + '" fill="' + (s.hourColor || fg) + '">' + (s.leadingZero ? '09' : '9') + '</text>' +
+    '<text x="108" y="210" text-anchor="middle" font-size="96" font-family=\'' + fam + '\' font-weight="' + w(s.minutesBold) + '" fill="' + (s.minuteColor || fg) + '">41</text></g>' +
+    '<circle cx="130" cy="130" r="129" fill="none" stroke="rgba(128,128,128,.5)" stroke-width="2"/>';
+}
+
+buildLook();
 
 Array.prototype.forEach.call(document.querySelectorAll('[data-here]'), function (b) {
   b.onclick = function () {

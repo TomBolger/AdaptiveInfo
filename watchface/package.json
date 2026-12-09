@@ -115,15 +115,33 @@
       "mapTotal",
       "mapData",
       "alts",
-      "theme",
       "anim",
-      "showDate",
       "dbl",
       "vibe",
       "wxIcon",
       "wxText",
       "railColor",
-      "status"
+      "status",
+      "font",
+      "hBold",
+      "mBold",
+      "lead",
+      "hColor",
+      "mColor",
+      "bg",
+      "railFixed",
+      "widget[3]",
+      "btVibe",
+      "hourly",
+      "restful",
+      "metric",
+      "wxHiLo",
+      "wxPrecip",
+      "wxUv",
+      "sunrise",
+      "sunset",
+      "altName",
+      "altOffset"
     ],
     "resources": {
       "media": [
@@ -251,6 +269,103 @@
           "type": "raw",
           "name": "PDC_WIND",
           "file": "icons/wind.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_SLEEP",
+          "file": "icons/sleep.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_SUNRISE",
+          "file": "icons/sunrise.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_SUNSET",
+          "file": "icons/sunset.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_DISTANCE",
+          "file": "icons/distance.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_DISMISSED_CALL",
+          "file": "icons/dismissed_call.pdc"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_LECO_LIGHT_108",
+          "file": "fonts/leco-light.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_LECO_LIGHT_40",
+          "file": "fonts/leco-light.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_LECO_REGULAR_108",
+          "file": "fonts/leco-regular.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_LECO_REGULAR_40",
+          "file": "fonts/leco-regular.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_SANS_MEDIUM_98",
+          "file": "fonts/figtree-medium.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_SANS_MEDIUM_40",
+          "file": "fonts/figtree-medium.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_SANS_BOLD_98",
+          "file": "fonts/figtree-bold.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_SANS_BOLD_40",
+          "file": "fonts/figtree-bold.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_SERIF_REGULAR_108",
+          "file": "fonts/garamond-regular.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_SERIF_REGULAR_44",
+          "file": "fonts/garamond-regular.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_SERIF_BOLD_108",
+          "file": "fonts/garamond-bold.ttf",
+          "characterRegex": "[0-9:]"
+        },
+        {
+          "type": "font",
+          "name": "CLOCK_SERIF_BOLD_44",
+          "file": "fonts/garamond-bold.ttf",
+          "characterRegex": "[0-9:]"
         }
       ]
     }

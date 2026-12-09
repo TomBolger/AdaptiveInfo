@@ -331,6 +331,8 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 
 ## 14. Decision log
 | Date | Decision |
+- 2026-12-09 — **Main screen, TimeStyle's options:** with no cards the time is two lines (hours over minutes), in LECO 1976, Figtree (stand-in for Avenir, which is commercial) or EB Garamond, bold or light per line, any palette colour per line, on any background; the header line with cards uses the same face and colours. TimeStyle's sidebar becomes three rail widgets (weather, high/low, battery, date, steps, sleep, distance, week, world clock, sunrise/sunset, rain chance, UV). Kept: leading zero, colour presets, status icons, disconnect buzz, hourly/half-hourly chime, restful sleep. Dropped as redundant here: sidebar side/width, bottom bar, languages, seconds, beats, large-font mode. Settings stay on the bundled page rather than Clay, because the page talks to the phone JS live (Here buttons, key test, trace).
+
 - 2026-12-09 — **Look, round:** the rail is PebbleOS-NS's round-timeline circle: R=130, hanging 60px into the glass on the midline (a mandorla), no arrow notch; pin icons orbit its centre 17px inside its edge. **Cards** take the Weather app's shapes: 2px outline over the background, outer side an arc concentric with the glass (4px in), rail side an arc concentric with the rail (4px gap), straight top and bottom, text fitted row by row; icon discs and the dotted rule from Weather. **Rect (Emery)** keeps a straight bar (the mandorla is a round-only shape) with Weather's 8px-corner rect cards. **Icons** are PebbleOS's 25×25 timeline icons as PDC, plus 9 drawn to the same rules.
 
 |---|---|

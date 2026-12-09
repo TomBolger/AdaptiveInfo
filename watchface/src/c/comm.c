@@ -15,7 +15,6 @@ static int32_t i32(DictionaryIterator *it, uint32_t key, int32_t def) {
   return t ? t->value->int32 : def;
 }
 
-static void save_settings(void) { persist_write_data(1, &g.cfg, sizeof g.cfg); }
 
 static void parse_alts(const char *s) {
   g.alt_count = 0;
@@ -74,18 +73,41 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       }
       break;
     }
-    case CMD_CFG:
-      g.cfg.theme = i32(it, MESSAGE_KEY_theme, g.cfg.theme);
-      g.cfg.anim = i32(it, MESSAGE_KEY_anim, g.cfg.anim);
-      g.cfg.show_date = i32(it, MESSAGE_KEY_showDate, g.cfg.show_date);
-      g.cfg.dbl = i32(it, MESSAGE_KEY_dbl, g.cfg.dbl);
-      g.cfg.vibe = i32(it, MESSAGE_KEY_vibe, g.cfg.vibe);
-      save_settings();
+    case CMD_CFG: {
+      Settings *c = &g.cfg;
+      c->anim = i32(it, MESSAGE_KEY_anim, c->anim);
+      c->dbl = i32(it, MESSAGE_KEY_dbl, c->dbl);
+      c->vibe = i32(it, MESSAGE_KEY_vibe, c->vibe);
+      c->font = i32(it, MESSAGE_KEY_font, c->font);
+      c->hours_bold = i32(it, MESSAGE_KEY_hBold, c->hours_bold);
+      c->minutes_bold = i32(it, MESSAGE_KEY_mBold, c->minutes_bold);
+      c->leading_zero = i32(it, MESSAGE_KEY_lead, c->leading_zero);
+      c->hour_color = i32(it, MESSAGE_KEY_hColor, c->hour_color);
+      c->minute_color = i32(it, MESSAGE_KEY_mColor, c->minute_color);
+      c->bg_color = i32(it, MESSAGE_KEY_bg, c->bg_color);
+      c->rail_fixed = i32(it, MESSAGE_KEY_railFixed, c->rail_fixed);
+      for (int i = 0; i < 3; i++) c->widgets[i] = i32(it, MESSAGE_KEY_widget + i, c->widgets[i]);
+      c->status = i32(it, MESSAGE_KEY_status, c->status);
+      c->bt_vibe = i32(it, MESSAGE_KEY_btVibe, c->bt_vibe);
+      c->hourly = i32(it, MESSAGE_KEY_hourly, c->hourly);
+      c->restful = i32(it, MESSAGE_KEY_restful, c->restful);
+      c->metric = i32(it, MESSAGE_KEY_metric, c->metric);
+      settings_save();
+      time_t now = time(NULL);
+      clock_update(localtime(&now));   // leading zero may have changed
       ui_dirty();
       break;
+    }
     case CMD_RAIL:
       g.wx_icon = i32(it, MESSAGE_KEY_wxIcon, g.wx_icon);
       copy_str(g.wx_text, sizeof g.wx_text, dict_find(it, MESSAGE_KEY_wxText));
+      copy_str(g.wx_hilo, sizeof g.wx_hilo, dict_find(it, MESSAGE_KEY_wxHiLo));
+      g.wx_precip = i32(it, MESSAGE_KEY_wxPrecip, g.wx_precip);
+      g.wx_uv = i32(it, MESSAGE_KEY_wxUv, g.wx_uv);
+      g.sunrise = i32(it, MESSAGE_KEY_sunrise, g.sunrise);
+      g.sunset = i32(it, MESSAGE_KEY_sunset, g.sunset);
+      if (dict_find(it, MESSAGE_KEY_altName)) copy_str(g.alt_name, sizeof g.alt_name, dict_find(it, MESSAGE_KEY_altName));
+      g.alt_offset = i32(it, MESSAGE_KEY_altOffset, g.alt_offset);
       if (!g.cards[0].used && dict_find(it, MESSAGE_KEY_railColor)) g.rail_color = i32(it, MESSAGE_KEY_railColor, g.rail_color);
       ui_dirty();
       break;
