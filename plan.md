@@ -331,6 +331,8 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 
 ## 14. Decision log
 | Date | Decision |
+- 2026-12-09 — **Look, round:** the rail is PebbleOS-NS's round-timeline circle: R=130, hanging 60px into the glass on the midline (a mandorla), no arrow notch; pin icons orbit its centre 17px inside its edge. **Cards** take the Weather app's shapes: 2px outline over the background, outer side an arc concentric with the glass (4px in), rail side an arc concentric with the rail (4px gap), straight top and bottom, text fitted row by row; icon discs and the dotted rule from Weather. **Rect (Emery)** keeps a straight bar (the mandorla is a round-only shape) with Weather's 8px-corner rect cards. **Icons** are PebbleOS's 25×25 timeline icons as PDC, plus 9 drawn to the same rules.
+
 |---|---|
 | 2026-12-09 | New repo (not a fork). TimeStyle/PebbleOS are visual + code references only. |
 | 2026-12-09 | No native companion app; PKJS + plugins only (iOS + Android). |

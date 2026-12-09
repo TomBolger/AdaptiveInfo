@@ -120,28 +120,28 @@ void menu_draw(GContext *ctx) {
   }
   // Pane pops in from the rail with the same spring as the cards.
   int32_t pop = spring(el >= 300 ? 1000 : (int32_t)el * 1000 / 300);
-  int h = 56;
-  GRect r = GRect(geo.grid.origin.x, geo.center.y - h / 2, geo.rail_x - geo.grid.origin.x - 4, h);
-  r = geom_safe(r);
-  int off = (1000 - pop) * (geo.rail_x - r.origin.x) / 1000;
-  r.origin.x += off;
+  // A card across the middle, stretching out of the rail like the others.
+  int h = 52;
+  GRect full = geo.round ? GRect(0, geo.center.y - h / 2, geo.screen.size.w, h)
+                         : GRect(geo.grid.origin.x, geo.center.y - h / 2, geo.grid.size.w, h);
+  int off = (1000 - pop) * (geo.rail_x - full.origin.x) / 1000;
+  GRect r = GRect(full.origin.x + off, full.origin.y, full.size.w - off, h);
   GColor accent = color8(g.rail_color);
-  graphics_context_set_fill_color(ctx, accent);
-  graphics_fill_rect(ctx, r, 10, GCornersAll);
-  graphics_context_set_stroke_color(ctx, GColorWhite);
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_round_rect(ctx, grect_inset(r, GEdgeInsets(2)), 8);
-  icon_draw(ctx, icon, GPoint(r.origin.x + 18, r.origin.y + h / 2), 20, GColorWhite, accent);
-  graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(r.origin.x + 34, r.origin.y + 4, r.size.w - 40, h - 8),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  ui_card_shape(ctx, r, ui_bg(), ui_fg());
+  GRect row = geom_content(r, r.origin.y + 4, h - 8, 6);
+  if (row.size.w > 40) {
+    icon_disc(ctx, icon, GPoint(row.origin.x + 15, geo.center.y), 15, accent);
+    graphics_context_set_text_color(ctx, ui_fg());
+    graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(row.origin.x + 35, r.origin.y + 3, row.size.w - 35, h - 6),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
   if (s_state == M_PICKER && g.alt_count > 0) {
     char n[24];
     snprintf(n, sizeof n, "%d/%d", s_index + 1, picker_count());
     graphics_context_set_text_color(ctx, ui_fg());
-    graphics_draw_text(ctx, n, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                       GRect(r.origin.x, r.origin.y + h, r.size.w, 18), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, n, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(geo.grid.origin.x, r.origin.y + h, geo.grid.size.w, 18), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   }
   // Countdown: how long you have left to shake "yes".
   if (el >= ARM_MS) {
@@ -159,7 +159,7 @@ void menu_draw(GContext *ctx) {
   } else {
     // arming: a small dot shows the menu is listening soon
     graphics_context_set_fill_color(ctx, accent);
-    graphics_fill_circle(ctx, GPoint(r.origin.x + r.size.w / 2, r.origin.y + h + 8), 3);
+    graphics_fill_circle(ctx, GPoint(geo.grid.origin.x + geo.grid.size.w / 2, r.origin.y + h + 8), 3);
   }
 }
 

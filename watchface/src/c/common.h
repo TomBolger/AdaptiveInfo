@@ -112,7 +112,10 @@ static inline GColor color8(uint8_t argb) { return (GColor){ .argb = argb ? argb
 typedef struct {
   GRect screen;
   bool round;
-  int16_t rail_x;      // left edge of the rail
+  int16_t rail_x;      // left edge of the rail (round: the mandorla's leftmost point)
+  GPoint rail_c;       // round: centre of the rail circle, off the right of the display
+  int16_t rail_r;      // round: its radius
+  int16_t orbit_r;     // round: radius pin icons orbit the rail centre at
   GPoint center;
   int16_t radius;
   GRect stage;         // full stage (left of rail)
@@ -123,7 +126,9 @@ typedef struct {
 extern Geom geo;
 void geom_init(GRect bounds);
 GRect geom_card_rect(uint8_t size, uint8_t col, uint8_t row);
-GRect geom_safe(GRect r);
+int16_t geom_rail_left(int y, int grow);
+bool geom_span(GRect rc, int y, int k, int16_t *l, int16_t *r);
+GRect geom_content(GRect rc, int y, int h, int pad);
 GPoint geom_rail_point(int index, int count, bool full);
 int isqrt(int v);
 
@@ -136,7 +141,10 @@ void anim_start(void);
 void anim_snapshot(void);
 
 // icons.c
-void icon_draw(GContext *ctx, int id, GPoint c, int s, GColor fg, GColor bg);
+#define ICON_SIZE 25
+void icon_draw(GContext *ctx, int id, GPoint c);
+void icon_disc(GContext *ctx, int id, GPoint c, int r, GColor fill);
+void icons_deinit(void);
 
 // ui.c
 void ui_init(Window *w);
@@ -148,6 +156,7 @@ GColor ui_fg(void);
 void ui_dismiss_all(void);
 void ui_restore(void);
 bool ui_has_cards(void);
+void ui_card_shape(GContext *ctx, GRect rc, GColor fill, GColor stroke);
 
 // menu.c
 void menu_init(void);

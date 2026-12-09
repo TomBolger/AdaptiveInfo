@@ -49,25 +49,41 @@
       },
       {
         "name": "Internet",
-        "parameters": { "domains": ["api.open-meteo.com"] },
+        "parameters": {
+          "domains": [
+            "api.open-meteo.com"
+          ]
+        },
         "reason": "To get the weather and snow forecast",
         "required": true
       },
       {
         "name": "Internet",
-        "parameters": { "domains": ["overpass-api.de"] },
+        "parameters": {
+          "domains": [
+            "overpass-api.de"
+          ]
+        },
         "reason": "To find the map, ski runs and places around you (OpenStreetMap)",
         "required": true
       },
       {
         "name": "Internet",
-        "parameters": { "domains": ["generativelanguage.googleapis.com"] },
+        "parameters": {
+          "domains": [
+            "generativelanguage.googleapis.com"
+          ]
+        },
         "reason": "To write smart cards with your own Gemini API key",
         "required": false
       },
       {
         "name": "Internet",
-        "parameters": { "domains": ["graphhopper.com"] },
+        "parameters": {
+          "domains": [
+            "graphhopper.com"
+          ]
+        },
         "reason": "To suggest running loops with your own GraphHopper key",
         "required": false
       }
@@ -110,7 +126,133 @@
       "status"
     ],
     "resources": {
-      "media": []
+      "media": [
+        {
+          "type": "raw",
+          "name": "PDC_ACTIVITY",
+          "file": "icons/activity.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_BATTERY",
+          "file": "icons/battery.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_BOLT",
+          "file": "icons/bolt.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_BRIEFCASE",
+          "file": "icons/briefcase.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_CALENDAR",
+          "file": "icons/calendar.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_CAR_RENTAL",
+          "file": "icons/car_rental.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_CLOUDY_DAY",
+          "file": "icons/cloudy_day.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_DINNER_RESERVATION",
+          "file": "icons/dinner_reservation.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_DISMISS",
+          "file": "icons/dismiss.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_DURATION",
+          "file": "icons/duration.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_GENERIC_QUESTION",
+          "file": "icons/generic_question.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_GENERIC_WARNING",
+          "file": "icons/generic_warning.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_HOME",
+          "file": "icons/home.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_LIFT",
+          "file": "icons/lift.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_LIGHT_RAIN",
+          "file": "icons/light_rain.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_LIGHT_SNOW",
+          "file": "icons/light_snow.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_LOCATION",
+          "file": "icons/location.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_MOON",
+          "file": "icons/moon.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_MOUNTAIN",
+          "file": "icons/mountain.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_PARTLY_CLOUDY",
+          "file": "icons/partly_cloudy.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_REFRESH",
+          "file": "icons/refresh.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_RUN",
+          "file": "icons/run.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_SPARK",
+          "file": "icons/spark.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_SUNNY_DAY",
+          "file": "icons/sunny_day.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_WIND",
+          "file": "icons/wind.pdc"
+        }
+      ]
     }
   }
 }
