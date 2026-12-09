@@ -1,0 +1,325 @@
+# AdaptiveInfo — Plan
+
+> Working document. Update the **Status**, **Decision log** and **Open questions** sections as we go.
+> Last updated: 2026-12-09
+
+## 1. Vision
+
+A PebbleOS watchface that looks like it shipped with the OS (Timeline + Weather app visual language, TimeStyle-level
+customization) and **changes what it shows based on what you're doing**: meetings at your desk, live stats and a route
+on a run, a map while driving, trail map + conditions on the mountain, hours + what to order at a restaurant.
+
+An AI agent on the phone decides *what* matters; the watch decides *how* it looks and animates.
+
+## 2. Principles
+
+1. **BYO-API.** Built for one person, usable by anyone: every paid/keyed service uses the user's own key or account.
+   Open source, free. (A hosted "no setup" subscription may come later — keep a clean *key provider* seam so a proxy
+   can be swapped in without touching integrations.)
+2. **No native phone app.** Everything phone-side runs as JavaScript inside the Pebble mobile app (PKJS + plugins).
+   This is what makes iOS possible.
+3. **No server we operate.** The only allowed exception is an optional, stateless, *user-deployed* relay for APIs the
+   Pebble app can't call directly (pattern already used in `tesla-remote/relay/worker.js`).
+4. **Rules detect, AI composes.** Context detection is deterministic and cheap (every heartbeat). The LLM is called on
+   context change / stale content and picks cards + writes their content. It never does geometry.
+5. **Always a watchface.** Time is always visible. The right rail/wheel is always visible.
+6. **Pebble-native look and motion.** Timeline/Weather app layout, PDC icons, Leco time, moook-style animation.
+7. **Gabbro (Pebble Round 2) first**, Emery (Pebble Time 2) second. Design both from the start.
+8. **Steal, don't depend.** Copy code from Billy, PebbleMaps, tesla-remote, TimeStyle, PebbleOS — with provenance and
+   licenses recorded in `docs/THIRD_PARTY.md`. No cross-repo runtime dependencies.
+
+## 3. Platform facts & hard limits
+
+### What we have
+| Thing | Fact |
+|---|---|
+| Gabbro | Pebble Round 2, 260×260 round, 64 colors, touch (watchapps only), mic, **no HRM** (verify) |
+| Emery | Pebble Time 2, 200×228 rect, 64 colors, touch (watchapps only), HRM, speaker, mic |
+| App memory | 64 KiB RAM; binary up to 128 KiB on emery/gabbro (SDK 4.33+) |
+| PKJS | Phone-side JS; runs while the face is active. Android = hidden WebView. iOS = JavaScriptCore: XHR, WebSocket, timers, localStorage, geolocation only — **no fetch, no Blob** |
+| iOS suspension | Pebble app is suspended when backgrounded with no Bluetooth activity pending; timers don't fire |
+| Plugins | Headless phone JS bundled in a .pbw; *sources* (data) + *actions*; `Pebble.oauth`, `secureStorage`, `fetch` to declared hosts, `fileSystem`; built-in sources `calendar/event`, `weather/location` (+ Android-only music, notifications). Run only when subscribed/invoked; no schedules or triggers. SDK 4.44+, Pebble app 2.0+ |
+| Permissions | Declared in `package.json` `pebble.usesPermissions` (Location, Internet w/ domains, Calendar, Health, …) |
+| AppMessage | Flat keys only (no nested objects); byte arrays OK; inbox size via `app_message_inbox_size_maximum()` |
+
+### Hard limits (cannot do, design around)
+| # | Cannot | Consequence / workaround |
+|---|---|---|
+| L1 | Buttons or touch on a watchface | Shake menu (§8) + settings page |
+| L2 | Phone wakes itself (geofence, push, timers on iOS) | **Watch-driven heartbeat every minute** wakes PKJS; reaction latency ≤ ~60 s + GPS fix |
+| L3 | Phone activity recognition (driving/walking) | GPS speed + watch Health/motion; vehicle APIs confirm driving |
+| L4 | Wi-Fi SSID, car Bluetooth, CarPlay/Android Auto, phone sensors | Saved places by GPS; speed |
+| L5 | Run while another watchapp is open / watch disconnected | Resume when the face returns; show cached layout |
+| L6 | Heart rate on Gabbro; BLE accessories from JS | HR cards are Emery-only; pace/effort from motion on Gabbro |
+| L7 | Apple Health, Health Connect, Reminders, Find My, Wallet, iMessage | Cloud services only (see §7) |
+| L8 | Notification contents on iOS | Android-only enrichments (delivery ETAs, Maps nav notification) |
+| L9 | Driving destination without a vehicle API | Tesla gives it; otherwise infer from calendar locations/habits; Android: Maps nav notification |
+| L10 | On-device or Pebble-provided LLM | BYO cloud LLM key; **no signal ⇒ no AI**, cached + rule-built layouts only |
+| L11 | Receive streams/webhooks (e.g. Tesla Fleet Telemetry) | Poll on heartbeat, per-integration rate limits |
+| L12 | Background compute outside the heartbeat wake window | All work fits in a wake; length of iOS window is spike S1 |
+
+## 4. Architecture
+
+```
+┌─ WATCH  (C watchface) ─────────────────────────────────────────────────────────────┐
+│ tick (1/min) → HEARTBEAT {seq, steps Δ, active min, HealthActivity bits,            │
+│                motion level, battery, pending user events, layout hash}             │
+│ Layout engine: rail/wheel + stage grid + card renderers + map renderer              │
+│ Animator: diff old→new layout → move (stretch/snap), enter, exit (zip), refresh     │
+│ Shake menu state machine (accel tap service)                                        │
+└───────────────────────────────▲───────────────────────────────┬─────────────────────┘
+                   AppMessage    │ LAYOUT / CARD_DATA / MAP / MENU │ HEARTBEAT / EVENTS
+┌───────────────────────────────┴───────────────────────────────▼─────────────────────┐
+│ PKJS ORCHESTRATOR                                                                    │
+│  signals/   GPS fix (every beat when moving, sparse when still), speed/heading from │
+│             fix deltas, watch health/motion, time, calendar, weather                 │
+│  context/   rules state machine: confidence, hysteresis, top-3 alternatives          │
+│  agent/     on context change / stale / user refresh: LLM → card list (JSON schema)  │
+│  compose/   deterministic packer: card list → stage grid placements                  │
+│  protocol/  pack, diff, chunk, retry (port Billy message_queue / PebbleMaps comm)    │
+│  memory/    corrections + preferences (localStorage), daily LLM budget (Billy quota) │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ PLUGINS (bundled in the face .pbw; also publishable standalone)                      │
+│  built-in: calendar/event, weather/location                                          │
+│  ours:     places · maps · vehicle(tesla, smartcar) · ski · route · google · …       │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+  Settings: bundled config page (Clay, like Billy/PebbleMaps) + per-plugin settings pages
+  Optional: user-deployed stateless relay (CORS) — only for APIs that need it
+```
+
+### Heartbeat
+- Watch sends one every minute (tick handler). It doubles as the phone's scheduler and as the watch→phone health feed.
+- PKJS on each beat: update signals → run context rules → maybe call agent → send diffs. Cheap path must finish fast.
+- GPS policy: fix every beat when watch motion/speed says moving or a moving context is active; every ~10 min when
+  still; none during sleep.
+
+### Context engine (rules)
+Contexts (v1): `home` (default), `desk`, `commute`, `driving`, `run`, `walk`, `ski`, `venue` (restaurant/bar/shop),
+`travel` (airport), `sleep`.
+Each context = entry conditions + exit conditions + min dwell (hysteresis) + confidence. Engine outputs
+`{context, confidence, alternatives[3], place_candidates[]}`. Alternatives power "Get different cards?" (§8).
+
+### Agent
+- Provider adapter; **Gemini first** (port `Billy/app/src/pkjs/agent/gemini.js`, companionless path). Others later.
+- Input: a compact *context packet* (context + alternatives, place candidates, time, next calendar items, weather,
+  health, vehicle, user memory/corrections, enabled card types).
+- Output: strict JSON (structured output): `{context, cards: [{type, size_pref, priority, ttl, data}], notes}`.
+  Validated against the card catalog; invalid ⇒ rule-built fallback layout.
+- Web grounding (mountain news, menus, venue tips) via the provider's search tool.
+- Called on: context change, card TTL expiry, user "refresh". Hard daily budget in settings.
+- Never chooses positions — `compose/` packs cards into the grid.
+
+### Message protocol (draft, versioned)
+| Dir | Message | Contents |
+|---|---|---|
+| W→P | `HB` | seq, health deltas, activity bits, motion bucket, battery, layout hash |
+| W→P | `EVT` | menu result: refresh / dismiss_all / restore / wrong_context(choice) |
+| P→W | `LAYOUT` | ver, context id, context icon, cards[]: id, type, size, col, row, icon (byte array) |
+| P→W | `CARD` | card id + typed TLV fields |
+| P→W | `MAP` | card id, chunk idx/total, raster tile *or* polyline payload |
+| P→W | `MENU` | picker candidates (label + icon) for "different cards" |
+| P→W | `CFG` | theme/settings |
+Only changed cards are sent; the watch animates the diff.
+
+## 5. Visual design
+
+**References:** PebbleOS Timeline (middle page), Weather app, Health cards, TimeStyle. In the PebbleOS source:
+`applib/ui/animation_interpolate.c` (moook curves), `apps/system/weather/*`, `apps/system/timeline/animations.c`,
+`popups/timeline/peek.c`, `apps/system/health/card_view.c`.
+
+### Anatomy
+- **Rail (right, always visible).**
+  - Emery: shaded vertical band (~36 px), theme color, like the Timeline icon column.
+  - Gabbro: **orbital wheel** — an arc band hugging the right edge; icons sit on the orbit.
+  - Holds: context icon + one PDC icon per visible card (ordered like the cards). Idle: user-chosen complications
+    (battery, weather glyph, steps ring, next-event dot).
+  - In fullscreen mode the time moves *into* the rail (small Leco).
+- **Stage (left of the rail).**
+  - Idle: big **Leco** time left of the rail, date beneath (TimeStyle/Timeline feel).
+  - With cards: time compacts into a header band; cards fill the grid below.
+  - Fullscreen: one card owns the stage; time lives in the rail.
+- **Icons:** PDC vector icons (Pebble timeline/weather style) — crisp at both resolutions, and animatable.
+- **Fonts:** system Leco for time (check the largest size available on gabbro/emery), Gothic for text.
+
+### Stage grid & card sizes
+Card area = **2 columns × 4 rows** (below the compact-time header). Round: each row's usable width comes from the
+circle chord; renderers get a per-card safe rect.
+
+| Size | Units (c×r) | Use |
+|---|---|---|
+| `S` row | 2×1 | single line: next meeting, hours, ETA |
+| `M` | 2×2 | two-line stats, forecast strip |
+| `L` | 2×3 | agenda, run dashboard |
+| `Q` quadrant | 1×2 | one metric with icon |
+| `T` tile | 1×1 | tiny metric |
+| `V3` / `V4` strip | 1×3 / 1×4 | vertical lists: lifts, departures |
+| `FULL` | whole stage | map, trail map, big content — rail stays |
+
+### Motion (the Pebble feel)
+- **Move** (card stays, changes slot/size): stretch along the motion axis → snap → overshoot → settle (moook).
+- **Enter:** slide in from the edge with overshoot.
+- **Exit / dismiss:** zip off with speed lines (motion-blur streaks), ~150 ms.
+- **Refresh in place:** content slides/flips to the new value; the frame stays put.
+- **Rail:** icons orbit along the arc (gabbro) / slide in the column (emery) to match the cards.
+- Durations ~150–350 ms; animate only on change; `reduced motion` setting.
+- Use PebbleOS moook curves — port them if the SDK doesn't expose them (license check).
+
+### Customization (settings, TimeStyle-style)
+Theme (background, time, rail colors; presets), time size, 12/24 h, leading zero, date format, rail idle complications,
+home cards (what shows with no context), enabled contexts, max cards on screen, animation level, quiet hours,
+shake sensitivity, units, language. Integration setup lives in the plugins' own settings pages.
+
+### Fullscreen maps
+- Driving / place: reuse **PebbleMaps**' pipeline (Google Static Maps PNG → decode/dither in PKJS → chunked tiles;
+  BYO Google Maps key).
+- Ski / run / hike: OSM vectors (OpenSkiMap runs + lifts, trails) drawn on the watch — no key needed.
+- Memory: fullscreen frees other cards; budget the map buffer within 64 KiB (spike S7).
+
+## 6. Card catalog (draft)
+| Card | Sizes | Data source |
+|---|---|---|
+| Next event | S, M | calendar/event |
+| Agenda | L, V4 | calendar/event |
+| Countdown | S, T | calendar / travel / boarding |
+| Weather now | T, Q, S | weather/location |
+| Forecast | M, L | weather / Open-Meteo |
+| Activity | T, Q, S, M | watch Health |
+| Run dashboard | L, FULL | Health + GPS (+HR on Emery) |
+| Route map | FULL | route plugin + maps |
+| Drive map | FULL | maps plugin (PebbleMaps pipeline) |
+| Vehicle | S, M | Tesla / Smartcar |
+| Ski conditions | M | Open-Meteo snow, avalanche |
+| Lift status | V3, V4, L | Liftie |
+| Trail map | FULL | OpenSkiMap |
+| Venue hours | S | Places / OSM opening_hours |
+| Order ideas | M, L | Places reviews + LLM |
+| Transit departures | M, V3 | GTFS-rt / Transitland |
+| Text card | S, M, L | LLM (title + body + icon) |
+| Alert | S | any (priority) |
+
+## 7. Integrations
+
+**Tiers:** (1) built-in plugin sources — zero setup; (2) OAuth plugins; (3) paste-your-key plugins;
+(4) generic escape hatches. Each integration is its own plugin where it makes sense.
+
+| Context | Integrations |
+|---|---|
+| Work | phone calendar (built-in), Microsoft Graph, Google Workspace, Slack, GitHub/Linear/Jira |
+| Tasks | Todoist, TickTick, Notion, Google Tasks |
+| Driving | Tesla Fleet API (port `tesla-remote`), Smartcar (~40 brands), Open Charge Map / NREL |
+| Transit | Transitland / GTFS-rt, Google Routes (transit) |
+| Fitness | watch Health; Oura, Whoop, Withings, Polar (Strava: AI-use terms forbid; Garmin: partner-only) |
+| Run/hike | GraphHopper round-trip, OSM trails (Overpass) |
+| Ski | OpenSkiMap, Liftie, avalanche.org, Open-Meteo snow |
+| Golf | OSM golf features (distance to green) |
+| Venues | Google Places (BYO key, port PebbleMaps), Foursquare, OSM `opening_hours` (free) |
+| Travel | flight status (AeroAPI/AeroDataBox), email parsing |
+| Packages | 17TRACK/AfterShip, email parsing |
+| Home | Home Assistant, SmartThings, Hue, Nest |
+| Environment | Open-Meteo, NWS alerts, OpenAQ/AirNow, pollen, NOAA tides, local sun/moon math |
+| Sports/markets | TheSportsDB/API-Sports, Finnhub |
+| Music | built-in now playing (Android), Last.fm |
+| Generic | ICS URLs, RSS, custom JSON URL card, provider web search, (later) user MCP servers |
+
+**Known gotchas**
+- Pebble app blocks some direct API calls (CORS — seen with Tesla) ⇒ BYO stateless relay; check if plugin `fetch` avoids it (S2).
+- Google OAuth without a native app: test `Pebble.oauth` in plugins (S2). Billy currently does OAuth in its Android companion.
+- Google sensitive scopes (Gmail) need verification for strangers; testing-mode refresh tokens expire in 7 days.
+
+v1 integration set: calendar + weather (built-in), watch Health, Open-Meteo, OSM/Overpass, OpenSkiMap + Liftie,
+Google Places + Static Maps (BYO key), Tesla (BYO dev app), Gemini (BYO key).
+
+## 8. Interaction: the shake menu
+
+Only input = accelerometer tap/shake (to verify on gabbro: S5).
+
+**Model:** a one-at-a-time prompt list. *Shake = yes. Wait = no (advance).* After the last prompt the menu closes.
+Doing nothing is always safe.
+
+```
+IDLE --shake--> ARMING (700 ms: ignore all taps; prompt slides in)
+ARMING --> PROMPT 1 "Refresh info?"         (≈3 s, wheel/rail arc drains as countdown)
+           shake → refresh, close           wait → PROMPT 2
+PROMPT 2   "Dismiss all cards?"  (or "Bring cards back?" if dismissed)
+           shake → dismiss/restore, close   wait → PROMPT 3
+PROMPT 3   "Different cards?"
+           shake → PICKER                   wait → close
+PICKER     cycles alternatives one at a time: "Joe's Pizza?" … "None of these"
+           shake → choose, close            wait → next; after last → close
+```
+
+**Accidental-shake protection**
+- Taps within ~400 ms merge into one shake (brushing snow off = one event).
+- Every prompt has an arming delay before a shake counts.
+- First prompt is harmless (refresh).
+- Dismiss is reversible and auto-restores on the next context change.
+- High-motion contexts (ski, run): opening the menu needs two shakes within ~1.5 s (setting).
+- Short vibe on selection (OS now filters self-vibration from tap events).
+
+**Feedback loop:** "Different cards?" picks are logged as corrections (e.g. "at this spot, not business X") and
+fed into the agent's memory; dismissals adjust card ranking. Reviewable/clearable in settings.
+
+## 9. Repo layout (proposed)
+```
+plan.md
+watchface/            Pebble project: package.json, resources/, src/c/, src/pkjs/
+  src/c/              main, rail, timeview, stage, cards/, anim/, shake_menu, comm
+  src/pkjs/           signals/, context/, agent/, compose/, protocol/, memory/, settings/
+plugins/<name>/       our plugins
+relay/                optional BYO stateless CORS relay (Cloudflare Worker template)
+tools/                trace replay harness (Node), mock servers, asset builders
+docs/                 config/setup pages (GitHub Pages), THIRD_PARTY.md, design notes
+```
+Context engine, agent and composer are plain JS modules, testable in Node with recorded heartbeat traces
+(PKJS keeps a ring buffer of beats that can be exported) — test a ski day without a mountain.
+
+## 10. Spikes (de-risk before features)
+- [ ] **S1 iOS heartbeat:** does a watch message reliably wake suspended PKJS every minute? Does `getCurrentPosition`
+      work then? How long is the wake window? (Android too.)
+- [ ] **S2 Plugins:** bundle a plugin with the face; subscribe from PKJS; `Pebble.oauth` with Google; does plugin
+      `fetch` avoid the CORS block?
+- [ ] **S3 LLM on iOS JSC:** Gemini via XHR, structured output, latency, behavior if suspended mid-request.
+- [ ] **S4 AppMessage on gabbro:** inbox max, throughput for a layout + a fullscreen map.
+- [ ] **S5 Shake:** accel tap service in a watchface on gabbro; false positives walking/typing/ski-like motion.
+- [ ] **S6 Look:** moook curves in SDK vs port; largest Leco on gabbro/emery; PDC icon sources.
+- [ ] **S7 Memory:** fullscreen map + rail + time within 64 KiB.
+
+## 11. Milestones
+- [ ] **M0** Spikes S1–S7.
+- [ ] **M1** Static face: Leco time + rail/wheel + settings/themes (gabbro).
+- [ ] **M2** Card system: grid, sizes, renderers for 6 cards, animator; phone sends mock layouts (scenario mode).
+- [ ] **M3** Shake menu.
+- [ ] **M4** Context engine (home, desk, run, driving) + calendar/weather/Health; trace replay harness.
+- [ ] **M5** Agent (Gemini) + text cards + memory/corrections + budget.
+- [ ] **M6** Maps: port PebbleMaps pipeline (drive), vector renderer (run route).
+- [ ] **M7** Ski, venue, vehicle plugins.
+- [ ] **M8** Emery layout.
+- [ ] **M9** Publish face + plugins.
+
+## 12. Open questions
+- TimeStyle license (couldn't check from this session) — needed before copying code vs. only the look.
+- PebbleOS source license terms for porting moook / weather app code.
+- Does gabbro really lack an HRM? (docs table was ambiguous)
+- localStorage size limit; plugin `fileSystem` limits (for caching ski maps).
+- Can a watchface read plugin data on the watch directly, or only via PKJS? (Plan assumes via PKJS.)
+- Which LLM providers to support beyond Gemini, and when.
+
+## 13. Reference code to steal from
+| From | What |
+|---|---|
+| `TomBolger/Billy` `app/src/pkjs/` | companionless agent (gemini.js, prompt.js, watch_tools, osm_map_tool, weather_tool), message_queue, image_transfer, quota, Clay config |
+| `TomBolger/PebbleMaps` | Static Maps decode/dither/tiles, tilestore, comm queue, Places/Routes clients, mock Google server, tests |
+| `TomBolger/tesla-remote` | Fleet API + signing in PKJS, setup page flow, stateless relay, gabbro art |
+| TimeStyle | settings model, sidebar widget ideas, round layout |
+| PebbleOS | moook curves, weather/timeline/health animations, icon style |
+
+## 14. Decision log
+| Date | Decision |
+|---|---|
+| 2026-12-09 | New repo (not a fork). TimeStyle/PebbleOS are visual + code references only. |
+| 2026-12-09 | No native companion app; PKJS + plugins only (iOS + Android). |
+| 2026-12-09 | BYO-API everywhere; no operated server; optional user-deployed stateless relay. |
+| 2026-12-09 | Gabbro first, then Emery. |
+| 2026-12-09 | Watch-driven 1-minute heartbeat is the scheduler. |
+| 2026-12-09 | Rules detect context; LLM composes cards; deterministic packer places them. |
+| 2026-12-09 | Shake menu (shake = yes, wait = no) is the only interaction. |
