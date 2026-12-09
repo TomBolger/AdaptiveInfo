@@ -25,15 +25,16 @@ An AI agent on the phone decides *what* matters; the watch decides *how* it look
 5. **Always a watchface.** Time is always visible. The right rail/wheel is always visible.
 6. **Pebble-native look and motion.** Timeline/Weather app layout, PDC icons, Leco time, moook-style animation.
 7. **Gabbro (Pebble Round 2) first**, Emery (Pebble Time 2) second. Design both from the start.
-8. **Steal, don't depend.** Copy code from Billy, PebbleMaps, tesla-remote, TimeStyle, PebbleOS — with provenance and
+8. **Steal, don't depend.** Copy code from Billy, PebbleMaps, tesla-remote and PebbleOS — with provenance and
    licenses recorded in `docs/THIRD_PARTY.md`. No cross-repo runtime dependencies.
+   **TimeStyle is a design reference only** — we take its look and ideas, not its code.
 
 ## 3. Platform facts & hard limits
 
 ### What we have
 | Thing | Fact |
 |---|---|
-| Gabbro | Pebble Round 2, 260×260 round, 64 colors, touch (watchapps only), mic, **no HRM** (verify) |
+| Gabbro | Pebble Round 2, 260×260 round, 64 colors, touch (watchapps only), mic, **no heart-rate sensor** |
 | Emery | Pebble Time 2, 200×228 rect, 64 colors, touch (watchapps only), HRM, speaker, mic |
 | App memory | 64 KiB RAM; binary up to 128 KiB on emery/gabbro (SDK 4.33+) |
 | PKJS | Phone-side JS; runs while the face is active. Android = hidden WebView. iOS = JavaScriptCore: XHR, WebSocket, timers, localStorage, geolocation only — **no fetch, no Blob** |
@@ -50,7 +51,7 @@ An AI agent on the phone decides *what* matters; the watch decides *how* it look
 | L3 | Phone activity recognition (driving/walking) | GPS speed + watch Health/motion; vehicle APIs confirm driving |
 | L4 | Wi-Fi SSID, car Bluetooth, CarPlay/Android Auto, phone sensors | Saved places by GPS; speed |
 | L5 | Run while another watchapp is open / watch disconnected | Resume when the face returns; show cached layout |
-| L6 | Heart rate on Gabbro; BLE accessories from JS | HR cards are Emery-only; pace/effort from motion on Gabbro |
+| L6 | Heart rate on Gabbro (no sensor); BLE accessories from JS | HR cards are Emery-only; pace/effort from motion on Gabbro |
 | L7 | Apple Health, Health Connect, Reminders, Find My, Wallet, iMessage | Cloud services only (see §7) |
 | L8 | Notification contents on iOS | Android-only enrichments (delivery ETAs, Maps nav notification) |
 | L9 | Driving destination without a vehicle API | Tesla gives it; otherwise infer from calendar locations/habits; Android: Maps nav notification |
@@ -162,7 +163,9 @@ circle chord; renderers get a per-card safe rect.
 - **Refresh in place:** content slides/flips to the new value; the frame stays put.
 - **Rail:** icons orbit along the arc (gabbro) / slide in the column (emery) to match the cards.
 - Durations ~150–350 ms; animate only on change; `reduced motion` setting.
-- Use PebbleOS moook curves — port them if the SDK doesn't expose them (license check).
+- Use PebbleOS moook curves (`pebble/applib/ui/animation_interpolate.c`: `interpolate_moook_in/out/soft/custom`).
+  Port them if the SDK doesn't expose them. PebbleOS is Apache-2.0: keep the SPDX header on ported files and list
+  them in `docs/THIRD_PARTY.md`.
 
 ### Customization (settings, TimeStyle-style)
 Theme (background, time, rail colors; presets), time size, 12/24 h, leading zero, date format, rail idle complications,
@@ -297,9 +300,6 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 - [ ] **M9** Publish face + plugins.
 
 ## 12. Open questions
-- TimeStyle license (couldn't check from this session) — needed before copying code vs. only the look.
-- PebbleOS source license terms for porting moook / weather app code.
-- Does gabbro really lack an HRM? (docs table was ambiguous)
 - localStorage size limit; plugin `fileSystem` limits (for caching ski maps).
 - Can a watchface read plugin data on the watch directly, or only via PKJS? (Plan assumes via PKJS.)
 - Which LLM providers to support beyond Gemini, and when.
@@ -310,8 +310,8 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 | `TomBolger/Billy` `app/src/pkjs/` | companionless agent (gemini.js, prompt.js, watch_tools, osm_map_tool, weather_tool), message_queue, image_transfer, quota, Clay config |
 | `TomBolger/PebbleMaps` | Static Maps decode/dither/tiles, tilestore, comm queue, Places/Routes clients, mock Google server, tests |
 | `TomBolger/tesla-remote` | Fleet API + signing in PKJS, setup page flow, stateless relay, gabbro art |
-| TimeStyle | settings model, sidebar widget ideas, round layout |
-| PebbleOS | moook curves, weather/timeline/health animations, icon style |
+| TimeStyle | *look and ideas only, no code*: settings model, sidebar widget ideas, round layout |
+| PebbleOS (Apache-2.0) | moook curves, weather/timeline/health animations, icon style |
 
 ## 14. Decision log
 | Date | Decision |
@@ -323,3 +323,5 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 | 2026-12-09 | Watch-driven 1-minute heartbeat is the scheduler. |
 | 2026-12-09 | Rules detect context; LLM composes cards; deterministic packer places them. |
 | 2026-12-09 | Shake menu (shake = yes, wait = no) is the only interaction. |
+| 2026-12-09 | Gabbro has no heart-rate sensor: HR cards are Emery-only. |
+| 2026-12-09 | TimeStyle: copy the look, write our own code. PebbleOS code may be ported (Apache-2.0, keep headers). |
