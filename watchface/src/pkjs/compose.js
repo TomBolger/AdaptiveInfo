@@ -295,7 +295,8 @@ function build(d) {
       if (d.trip) add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp));
       add(insightCard(d.insight));
       agentCards(d.agent, COLOR.purple).forEach(add);
-      feedCards(d.feed, COLOR.purple, 5).forEach(add);
+      // At your desk only real ideas: "take a walk" or "go to lunch" isn't worth a glance there.
+      feedCards(d.feed, COLOR.purple, 5).forEach(function (c) { if (c.prio >= 3) add(c); });
       break;
     }
 
@@ -391,7 +392,49 @@ function build(d) {
   var urgentOnly = BUSY.indexOf(d.ctx) >= 0, R = d.ratings || {};
   signalCards(d.signals).forEach(function (c) { if (!urgentOnly || c.prio >= 8 || ratings.pinned(R, c.rate)) add(c); });
   if (d.ctx !== CTX.SLEEP) pinnedExtras(d, cards, upcoming).forEach(add);
-  return oneOfEach(ratings.apply(cards, R));
+  return oneOfEach(mergeRelated(ratings.apply(cards, R)));
+}
+
+// ---- cards about the same thing become one ----------------------------------------------------
+// A Wind Advisory and "gusts to 45 mph" are one story: one card, the alert's title, both bodies,
+// more useful than either and sized for what it says.
+var TOPIC_OF = { 'sig.wind': 'wind', 'sig.frost': 'cold', 'sig.snow': 'snow', 'sig.rainSoon': 'rain', 'sig.air': 'air',
+                 'sig.pollen': 'air', 'sig.uv': 'heat', 'sig.tide': 'sea' };
+var ALERT_TOPICS = [['wind', /wind|gust|gale/i], ['snow', /winter|snow|blizzard|ice storm|sleet/i], ['cold', /freez|frost|cold|chill/i],
+                    ['rain', /flood|rain|thunder|storm/i], ['air', /air quality|smoke|dust|pollen/i], ['heat', /heat|uv/i],
+                    ['sea', /coastal|surf|rip current|marine|tide|beach/i]];
+
+function topic(c) {
+  if (TOPIC_OF[c.rate]) return TOPIC_OF[c.rate];
+  if (c.rate === 'sig.alert') {
+    for (var i = 0; i < ALERT_TOPICS.length; i++) if (ALERT_TOPICS[i][1].test(c.title + ' ' + c.body)) return ALERT_TOPICS[i][0];
+  }
+  return null;
+}
+
+function mergeRelated(cards) {
+  var groups = {}, out = [];
+  cards.forEach(function (c) {
+    var t = topic(c);
+    if (!t) { out.push(c); return; }
+    if (!groups[t]) { groups[t] = []; out.push(groups[t]); }
+    groups[t].push(c);
+  });
+  return out.map(function (g) {
+    if (!Array.isArray(g)) return g;
+    if (g.length === 1) return g[0];
+    g.sort(function (a, b) { return (b.rate === 'sig.alert') - (a.rate === 'sig.alert') || b.prio - a.prio; });
+    var lead = Object.assign({}, g[0]), rest = g.slice(1);
+    var parts = [lead.body].concat(rest.map(function (c) { return c.title + (c.body ? ': ' + c.body : ''); }));
+    lead.body = trim(parts.filter(Boolean).join('. ').replace(/\.\./g, '.'), 255);
+    lead.prio = Math.min(10, Math.max.apply(null, g.map(function (c) { return c.prio; })) + 0.5);
+    if (g.some(function (c) { return c.pin; })) { lead.pin = true; lead.prio = Math.max(lead.prio, 10.5); }
+    var n = lead.body.length;
+    lead.size = n <= 70 ? SIZE.M : SIZE.L;
+    lead.fallback = SIZE.S;
+    lead.also = rest.map(function (c) { return c.rate; });
+    return lead;
+  });
 }
 
 // Pinned types (+10 in settings) show in every context but sleep, even where this context

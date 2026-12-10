@@ -79,7 +79,9 @@ function seen() { return store.getJson(SEEN, {}) || {}; }
 function saw(cards, now) {
   var s = seen(), changed = false;
   (cards || []).forEach(function (c) {
-    if (c.rate && LABEL[c.rate] && !(now - (s[c.rate] || 0) < 60000)) { s[c.rate] = now; changed = true; }
+    [c.rate].concat(c.also || []).forEach(function (k) {
+      if (k && LABEL[k] && !(now - (s[k] || 0) < 60000)) { s[k] = now; changed = true; }
+    });
   });
   if (changed) store.setJson(SEEN, s);
 }

@@ -115,3 +115,30 @@ test('Open-Meteo codes become the Weather app conditions; the moon has its phase
   assert.ok(near(e(Date.UTC(2024, 0, 25, 17, 54)), 180), 'full moon, 25 Jan 2024');
   assert.ok(near(e(Date.UTC(2024, 0, 18, 3, 53)), 90), 'first quarter, 18 Jan 2024');
 });
+
+test('a wind advisory and the gust warning become one bigger, more useful card', () => {
+  const d = { ctx: P.CTX.DESK, now: at(13), events: [], workEnd: 17, signals: [
+    { key: 'alert', title: 'Wind Advisory', body: 'Until 6pm Thu', type: 'alert', score: 7 },
+    { key: 'wind', title: 'Gusts to 45 mph', body: 'Strongest around 3pm', type: 'wind', score: 6 },
+    { key: 'frost', title: 'Frost tonight', body: 'Down to 28°', type: 'cold', score: 5 }] };
+  const cards = C.build(d).filter(c => /^sig\./.test(c.rate));
+  assert.equal(cards.length, 2);
+  const wind = cards.find(c => c.rate === 'sig.alert');
+  assert.equal(wind.title, 'Wind Advisory');
+  assert.equal(wind.body, 'Until 6pm Thu. Gusts to 45 mph: Strongest around 3pm');
+  assert.equal(wind.prio, 7.5);
+  assert.equal(wind.size, P.SIZE.M);
+  assert.deepEqual(wind.also, ['sig.wind']);
+});
+
+test('generic advice is filler, and the desk leaves filler ideas out', () => {
+  const cards = feed.clean({ cards: [
+    { title: 'Get some air', body: 'Take a short walk around the block before your 2pm.', type: 'health', useful: 6 },
+    { title: 'Lunch', body: 'Time for lunch: grab something nearby.', type: 'outing', useful: 5 },
+    { title: 'PR review', body: 'Your pull request on the parser has two new comments.', type: 'project', useful: 6 }
+  ] }, at(12));
+  assert.deepEqual(cards.map(c => c.useful), [1, 1, 6]);
+  const desk = C.build({ ctx: P.CTX.DESK, now: at(12), events: [], workEnd: 17, feed: cards.slice(0, 2) });
+  assert.ok(!desk.some(c => /^idea\./.test(c.rate)), 'no walk or lunch nudges at the desk');
+  assert.match(feed.SYSTEM, /Generic advice/);
+});

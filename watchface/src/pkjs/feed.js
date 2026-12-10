@@ -26,7 +26,8 @@ var JSON_SHAPE = '{"cards":[{"title":"<=24 characters","body":"<=120 characters"
                  '","type":"' + TYPES.join('|') + '","useful":1-10,"until":"HH:MM or null"}]}';
 var SCORING = '"useful" is how much I would want this on my watch right now, honestly: 8-10 only for something ' +
               'I would act on in the next hour or that is about to stop being possible, 5-7 for a good fit for me ' +
-              'and this moment, 1-4 for filler. News is never above 3. Give each card a different "type".';
+              'and this moment, 1-4 for filler. News is never above 3. Generic advice anyone could get (take a walk, ' +
+              'go to lunch, stretch, drink water) is 1 and usually not worth a card at all. Give each card a different "type".';
 
 // The same guidance for both askers. Examples, not a checklist: the model is to think about this
 // person and this moment, not fill fixed slots.
@@ -106,6 +107,13 @@ function otherDay(c, now) {
   });
 }
 
+// Advice anyone could be given at any time ("take a walk", "go get lunch", "drink some water") is
+// filler, whatever the model thinks of it.
+function generic(t) {
+  return /\b(take|go for|go on|grab|time for|get|have|enjoy) (a |an |some |your )?(short |quick |brisk |lunch(time)? )?(walk|stroll|break|breather|lunch|coffee|fresh air|stretch)\b/i.test(t) ||
+         /\b(stretch your legs|step outside|get outside|hydrate|drink (some |more )?water|rest your eyes|stand up and)\b/i.test(t);
+}
+
 function clean(obj, now) {
   var list = obj && Array.isArray(obj.cards) ? obj.cards : [];
   return list.filter(function (c) { return c && c.title && c.body && !otherDay(c, now); }).slice(0, 6).map(function (c) {
@@ -122,6 +130,7 @@ function clean(obj, now) {
     if (!(useful >= 1)) useful = 4;
     if (useful > 10) useful = 10;
     if (type === 'news' && useful > 3) useful = 3;
+    if (generic(c.title + ' ' + c.body)) useful = Math.min(useful, 1);
     return {
       title: String(c.title).replace(/\s+/g, ' ').trim().slice(0, 31),
       body: text.noAddress(String(c.body).replace(/\s+/g, ' ').replace(/\*\*/g, '').trim()).slice(0, 255),
@@ -218,5 +227,5 @@ function live(set, now, R) {
   return (set && set.cards || []).filter(function (c) { return (!c.until || c.until > now) && !ratings.blocked(R, 'idea.' + (c.type || 'other')); });
 }
 
-module.exports = { get: get, pick: pick, live: live, clean: clean, situation: situation, personalQuestion: personalQuestion,
+module.exports = { get: get, pick: pick, live: live, generic: generic, clean: clean, situation: situation, personalQuestion: personalQuestion,
                    status: status, forget: forget, SYSTEM: SYSTEM };
