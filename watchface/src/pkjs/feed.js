@@ -13,13 +13,14 @@ var store = require('./store');
 var text = require('./text');
 
 var CACHE = 'ai.feed';
-var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 'home', 'briefcase', 'walk', 'run', 'clock', 'mountain', 'moon'];
+var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 'home', 'briefcase', 'walk', 'run', 'clock', 'mountain', 'moon',
+             'flight', 'gift', 'money', 'tide'];
 var REFRESH_MIN = 50;      // a new set this often
 var RETRY_MIN = 15;        // after a failure
 
 // What a card is about, so the face never shows two of a kind, and how useful it is right now.
 var TYPES = ['recipe', 'drink', 'watch', 'read', 'listen', 'play', 'project', 'outing', 'errand', 'health', 'social',
-             'learn', 'deal', 'news', 'other'];
+             'learn', 'deal', 'sport', 'news', 'other'];
 var JSON_SHAPE = '{"cards":[{"title":"<=24 characters","body":"<=120 characters","icon":"' + ICONS.join('|') +
                  '","type":"' + TYPES.join('|') + '","useful":1-10,"until":"HH:MM or null"}]}';
 var SCORING = '"useful" is how much I would want this on my watch right now, honestly: 8-10 only for something ' +
@@ -33,7 +34,8 @@ var GUIDE = [
   'lately) and about this moment (the time of day and what people do then, the weather, where I am). Then suggest',
   'things that fit both: ideas, not a news ticker. For example, at dinner time a recipe I would like to cook tonight;',
   'in the evening a drink or something to watch, play or read in a genre I enjoy; a next step or fresh idea for a',
-  'project I am working on; something to do near me in the next few hours. Those are only examples: pick whatever',
+  'project I am working on; something to do near me in the next few hours; from my email or chats, a package arriving',
+  'today, a bill or a return window about to close, a friend\'s birthday, my team playing tonight. Those are only examples: pick whatever',
   'suits me. Only today, mostly the next few hours: never events or plans for other days. A news headline only as a',
   'last resort, if nothing personal fits, and then only on a subject I care about. Name places, never their',
   'street address. Be specific (names, dishes, titles, times) and only say what you know is true. One or two short',

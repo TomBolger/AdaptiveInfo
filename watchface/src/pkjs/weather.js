@@ -51,9 +51,10 @@ function minutesOfDay(s) {
 
 function fetchWeather(pos, imperial) {
   var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat.toFixed(4) + '&longitude=' + pos.lon.toFixed(4) +
-    '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,is_day' +
-    '&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m,snowfall,snow_depth,is_day' +
-    '&daily=temperature_2m_max,temperature_2m_min,weather_code,snowfall_sum,sunrise,sunset,uv_index_max,precipitation_probability_max' +
+    '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,is_day,precipitation' +
+    '&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m,snowfall,snow_depth,is_day,cloud_cover,wind_gusts_10m' +
+    '&daily=temperature_2m_max,temperature_2m_min,weather_code,snowfall_sum,sunrise,sunset,uv_index_max,precipitation_probability_max,wind_gusts_10m_max' +
+    '&minutely_15=precipitation&forecast_minutely_15=12' +
     '&forecast_days=2&timezone=auto' +
     (imperial ? '&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch' : '');
   return net.getJson(url, { timeoutMs: 15000 }).then(function (d) {
@@ -84,7 +85,9 @@ function fetchWeather(pos, imperial) {
                     feels: hourly.apparent_temperature ? Math.round(hourly.apparent_temperature[x]) : null,
                     icon: dx.icon, text: dx.text,
                     pop: hourly.precipitation_probability ? hourly.precipitation_probability[x] : null,
-                    wind: hourly.wind_speed_10m ? Math.round(hourly.wind_speed_10m[x]) : null });
+                    wind: hourly.wind_speed_10m ? Math.round(hourly.wind_speed_10m[x]) : null,
+                    gust: hourly.wind_gusts_10m ? Math.round(hourly.wind_gusts_10m[x]) : null,
+                    cloud: hourly.cloud_cover ? hourly.cloud_cover[x] : null });
     }
     var depthNow = null;
     if (hourly.snow_depth) {
@@ -100,8 +103,26 @@ function fetchWeather(pos, imperial) {
         if (tk >= now - 86400000 && tk <= now) snow24 += hourly.snowfall[k] || 0;
       }
     }
+    // Rain in the next three hours, 15 minutes at a time: when it starts if it's dry now.
+    var m15 = d.minutely_15 || {}, rainSoon = null;
+    var wetNow = (cur.precipitation || 0) >= 0.1;
+    (m15.time || []).some(function (s, i) {
+      var t = Date.parse(s + ':00Z') - offset, mm = (m15.precipitation || [])[i] || 0;
+      if (t < now - 900000) return false;
+      if (mm >= 0.1 && !wetNow) { rainSoon = { at: Math.max(t, now), mm: mm }; return true; }
+      return false;
+    });
+    var gustPeak = null;
+    detail.forEach(function (h) {
+      if (h.gust != null && h.t < now + 14 * 3600000 && (!gustPeak || h.gust > gustPeak.v)) gustPeak = { v: h.gust, at: h.t };
+    });
     return {
       at: now,
+      rainSoon: rainSoon,
+      wetNow: wetNow,
+      gustPeak: gustPeak,
+      lowTomorrow: daily.temperature_2m_min && daily.temperature_2m_min[1] != null ? Math.round(daily.temperature_2m_min[1]) : null,
+      snowTomorrow: daily.snowfall_sum ? daily.snowfall_sum[1] : null,
       pos: { lat: pos.lat, lon: pos.lon },
       imperial: !!imperial,
       temp: Math.round(cur.temperature_2m),

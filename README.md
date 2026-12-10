@@ -76,6 +76,15 @@ server. Bring your own API keys.
 - **Calm main screen:** at home or idle, when nothing scores 6 or more, the face shows just the most
   useful card, near the bottom at the size it needs, under a bigger clock, and the rail keeps its
   widgets.
+- **Signals:** the face thinks of things by itself, each scored like any card, so it shows only when
+  it matters: rain in 20 minutes, the next tide and the water temperature near the sea, an exchange
+  rate and what to know on arrival abroad (home time, emergency number, plugs, tipping), public
+  holidays, unhealthy air or high pollen, frost tonight, strong gusts, snow tomorrow, UV, golden
+  hour, meteor showers, eclipses, the aurora, full and new moons, clock changes, an earthquake you
+  may have felt, US weather alerts, a notable place near you, where you parked, a flight to check in
+  for, a birthday, when to go to bed for an early start, a low watch battery, steps to your goal.
+  All from free services with no keys. The full list of ideas, built and not yet, is in
+  [docs/card-ideas.md](docs/card-ideas.md).
 - **Hourly weather:** the weather card shows the next hours as your PebbleOS-NS Weather app does:
   each hour's time, its condition on a coloured disc with PebbleOS's weather icons, and its
   temperature. On a clear night it's the moon in its phase (behind the cloud when partly cloudy). It
@@ -111,6 +120,15 @@ See [plan.md](plan.md) for the architecture, limits and roadmap.
 | Picked for you | your Gemini account, else your Gemini key with Google Search | yours, optional |
 | Addresses | Google Geocoding, else Photon (OpenStreetMap) | yours, optional |
 | Your Gemini account | gemini.google.com (unofficial, session cookies) | your sign-in, optional |
+| Tides, sea temperature, waves | Open-Meteo marine | none |
+| Air quality, pollen | Open-Meteo air quality | none |
+| Exchange rates | open.er-api.com | none |
+| Public holidays | Nager.Date | none |
+| Aurora forecast | NOAA SWPC | none |
+| Earthquakes | USGS | none |
+| Weather alerts (US) | api.weather.gov | none |
+| Places near you | Wikipedia | none |
+| Which country you're in | Photon (OpenStreetMap) | none |
 
 ## Build
 

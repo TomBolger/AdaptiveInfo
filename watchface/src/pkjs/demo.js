@@ -101,7 +101,14 @@ var SCENES = [
     { title: 'Bookshelf project', icon: 'home', type: 'project', useful: 5, body: 'Sand the walnut shelf before staining: 120 then 220 grit.' },
     { title: 'Markets', icon: 'spark', type: 'news', useful: 2, body: 'Stocks were flat today.' }] } },
   { name: 'Quiet (weather)', ctx: CTX.HOME, data: { idleCards: 'none', events: [], feed: [
-    { title: 'Markets', icon: 'spark', type: 'news', useful: 2, body: 'Stocks were flat today.' }] } }
+    { title: 'Markets', icon: 'spark', type: 'news', useful: 2, body: 'Stocks were flat today.' }] } },
+  // A walk in Lisbon on the first afternoon of a trip: what signals.js finds there.
+  { name: 'Abroad by the sea', ctx: CTX.WALK, data: { events: [], agent: [], signals: [
+    { key: 'abroad', title: 'In Portugal', body: 'home 10am (5h behind) · emergency 112 · plugs C/F · tip: 5-10% · "Obrigado (Obrigada)"',
+      icon: P.ICON.PIN, type: 'travel', score: 7 },
+    { key: 'fx', title: '1 EUR = 1.09 USD', body: '20 EUR ≈ 21.7 USD', icon: P.ICON.MONEY, type: 'money', score: 6 },
+    { key: 'tide', title: 'High tide 4:12pm', body: 'Low 10:31pm · water 61° · waves 3 ft', icon: P.ICON.TIDE, type: 'sea', score: 6 },
+    { key: 'golden', title: 'Golden hour 4:40pm', body: 'Sunset 5:18pm, clear skies', icon: P.ICON.SUNSET, type: 'sky', score: 5 }] } }
 ];
 
 var ALTS = {};

@@ -25,6 +25,9 @@ var feed = require('./feed');
 var demo = require('./demo');
 var sender = require('./sender');
 var busy = require('./busy');
+var fetchers = require('./fetchers');
+var signals = require('./signals');
+var countries = require('./countries');
 
 var CTX = P.CTX;
 
@@ -240,7 +243,51 @@ function onContextChange(from, to) {
   else if (drive.active()) { drive.stop(); S.lastImg = ''; S.lastMap = ''; }
   if (to === CTX.RUN && !S.run) S.run = { startedAt: now(), distM: 0, trail: S.pos ? [{ lat: S.pos.lat, lon: S.pos.lon }] : [], startSteps: S.steps };
   if (to !== CTX.RUN && from === CTX.RUN) { S.run = null; S.route = null; S.routeTried = false; }
+  if (from === CTX.DRIVE && to !== CTX.DRIVE && S.pos) store.setJson(PARKED, { pos: { lat: S.pos.lat, lon: S.pos.lon }, at: now() });
   S.agent = { key: null, cards: [], error: null };
+}
+
+// ---- Signals: where you are and what's coming (signals.js, fetchers.js) ----------------------
+var PARKED = 'ai.parked', HOME = 'ai.homeCountry', ABROAD = 'ai.abroad';
+
+// The state signals and their fetchers look at. Home is the country your Home place is in (or the
+// phone's locale until we know), with its clock offset as last seen there; abroad since when.
+function signalState() {
+  var s = settings(), t = now(), ctx = S.decision.ctx;
+  var country = fetchers.get('country', { now: t, pos: S.pos });
+  var cc = country && country.cc || null;
+  var homePos = s.home && s.home.lat != null ? s.home : null;
+  var awayKm = homePos && S.pos ? geo.distance(homePos, S.pos) / 1000 : null;
+  var saved = store.getJson(HOME, null) || {};
+  var homeCC = saved.cc || countries.fromLocale(typeof navigator !== 'undefined' && navigator.language);
+  if (cc && ((awayKm != null && awayKm < 1) || (!saved.cc && cc === homeCC))) homeCC = cc;
+  if (cc && cc === homeCC) {
+    var off = new Date(t).getTimezoneOffset();
+    if (saved.cc !== cc || saved.offsetMin !== off) store.setJson(HOME, { cc: cc, offsetMin: off });
+    saved = { cc: cc, offsetMin: off };
+  }
+  var abroad = store.getJson(ABROAD, null);
+  if (cc && homeCC && cc !== homeCC) {
+    if (!abroad || abroad.cc !== cc) { abroad = { cc: cc, since: t }; store.setJson(ABROAD, abroad); }
+  } else if (cc && abroad) { store.setJson(ABROAD, null); abroad = null; }
+  var here = countries.info(cc), home = countries.info(homeCC);
+  if (home) home.offsetMin = saved.cc === homeCC ? saved.offsetMin : null;
+  var isAbroad = !!(here && home && here.cc !== home.cc);
+  var st = {
+    now: t, ctx: ctx, pos: S.pos, imperial: units.imperial(), twelveHour: units.imperial(), twelve: units.imperial(),
+    weather: S.weather, events: calendar.upcoming(t, 36 * 3600000), steps: S.steps, stepGoal: s.stepGoal || 8000,
+    watchBatt: S.watchBatt, cc: cc, here: here, home: home, abroadSince: abroad && abroad.since, awayKm: awayKm,
+    parked: store.getJson(PARKED, null),
+    exploring: !!S.pos && ((ctx === CTX.WALK && (isAbroad || (awayKm != null && awayKm > 3))) ||
+                           ((ctx === CTX.IDLE || ctx === CTX.VENUE) && (isAbroad || (awayKm != null && awayKm > 30))))
+  };
+  st.net = function (name) { return fetchers.get(name, st); };
+  return st;
+}
+
+function refreshSignals() {
+  if (!S.pos || settings().signals === false) return Promise.resolve();
+  return fetchers.refresh(signalState(), 3).catch(function (e) { log('signals: ' + e.message); });
 }
 
 function trace(sig) {
@@ -560,7 +607,8 @@ function render(force) {
     drive: drive.active() ? { to: drive.dest() ? drive.dest().name : '' } : null,
     feed: FEED_CTX[ctx] || S.showAll === ctx ? feed.pick(S.feed, now(), FEED_CTX[ctx] || 2) : [], linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
     trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
-    sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd
+    sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
+    signals: s.signals === false ? [] : signals.collect(signalState())
   };
   var layout = dismissedFilter(composer.compose(data), ctx);
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
@@ -622,7 +670,7 @@ function beat(force) {
   }).then(function () {
     decide();
     render(force);
-    return contextData();
+    return Promise.all([contextData(), refreshSignals()]);
   }).then(function () {
     render();
   }).catch(function (e) {

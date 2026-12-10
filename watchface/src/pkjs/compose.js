@@ -5,7 +5,7 @@ var P = require('./protocol');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
 var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
-           STEPS: 11, TRIP: 12, TRIP_WX: 13, INSIGHT: 14, NAV: 15, AGENT: 20, FEED: 30 };
+           STEPS: 11, TRIP: 12, TRIP_WX: 13, INSIGHT: 14, NAV: 15, AGENT: 20, FEED: 30, SIGNAL: 40 };
 
 // ---- formatting ------------------------------------------------------------------
 function clock(ms, twelve) {
@@ -242,6 +242,28 @@ function tripWeatherCard(h, trip, sunsetMs, now, twelve, imp) {
                 title: h.text + ' ' + hourLabel(trip.leave, twelve) + rain, body: parts.join(' · '), prio: 7 });
 }
 
+// Signals (signals.js): facts about where you are and what's coming that are worth a card when
+// they matter (tides, rates abroad, rain in 20 minutes, your parked car...), each scored.
+var SIGNAL_COLOR = { alert: COLOR.red, rain: COLOR.cerulean, air: COLOR.orange, sea: COLOR.picton, money: COLOR.green,
+                     travel: COLOR.orange, holiday: COLOR.purple, sky: COLOR.indigo, clocks: COLOR.purple, cold: COLOR.picton,
+                     wind: COLOR.cerulean, sun: COLOR.orange, car: COLOR.folly, device: COLOR.red, health: COLOR.jaeger,
+                     social: COLOR.folly, sleep: COLOR.indigo, nearby: COLOR.jaeger };
+var KEYS = require('./signals').KEYS;
+
+function signalCards(list) {
+  return (list || []).map(function (x) {
+    var n = String(x.body || '').length;
+    var c = card({ id: ID.SIGNAL + Math.max(0, KEYS.indexOf(x.key)), size: n <= 34 ? SIZE.S : n <= 110 ? SIZE.M : SIZE.L,
+                   icon: x.icon || ICON.SPARK, color: SIGNAL_COLOR[x.type] || COLOR.cerulean, title: x.title, body: x.body,
+                   prio: x.score, fallback: SIZE.S });
+    c.type = x.type || '';
+    return c;
+  });
+}
+
+// Where signals may show: everywhere quiet enough for them; elsewhere only the urgent ones.
+var BUSY = [CTX.RUN, CTX.DRIVE, CTX.SKI, CTX.SLEEP];
+
 // ---- per context ---------------------------------------------------------------------
 function build(d) {
   var now = d.now, twelve = d.twelveHour, imp = d.imperial;
@@ -355,6 +377,8 @@ function build(d) {
       break;
     }
   }
+  var urgentOnly = BUSY.indexOf(d.ctx) >= 0;
+  signalCards(d.signals).forEach(function (c) { if (!urgentOnly || c.prio >= 8) add(c); });
   return oneOfEach(cards);
 }
 

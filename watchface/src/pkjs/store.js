@@ -31,6 +31,8 @@ var DEFAULTS = {
   units: 'auto',           // auto | metric | imperial
   idleCards: 'none',       // none | weather | next | both
   feed: true,              // fill quiet moments with cards picked for you (feed.js)
+  signals: true,           // cards about where you are and what's coming (signals.js)
+  stepGoal: 8000,
   home: null,              // {lat, lon}
   work: null,
   workStart: 8,

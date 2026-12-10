@@ -335,6 +335,26 @@
         },
         {
           "type": "raw",
+          "name": "PDC_TIDE_IS_HIGH",
+          "file": "icons/tide_is_high.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_STOCKS_EVENT",
+          "file": "icons/stocks_event.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_SCHEDULED_FLIGHT",
+          "file": "icons/scheduled_flight.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_BIRTHDAY_EVENT",
+          "file": "icons/birthday_event.pdc"
+        },
+        {
+          "type": "raw",
           "name": "PDC_HEAVY_RAIN",
           "file": "icons/heavy_rain.pdc"
         },
