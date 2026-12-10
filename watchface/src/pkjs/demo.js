@@ -96,7 +96,7 @@ function scene(i, now) {
   if (s.data.trip === 'school') { d.trip = schoolTrip(now); d.sunsetMs = now + 80 * 60000; }
   var ft = s.map && s.map.fit ? maps.fit(SCHOOL_PTS) : null;
   return { name: s.name, data: d, map: s.map ? { layers: s.map.layers(), radius: ft ? ft.radius : s.map.radius, center: ft ? ft.center : C } : null,
-           alts: ALTS[s.ctx] || ['Out for a walk', 'At my desk', 'Driving'] };
+           alts: ALTS[s.ctx] || ['Walking', 'Desk cards', 'Driving'] };
 }
 
 module.exports = { scene: scene, count: SCENES.length };

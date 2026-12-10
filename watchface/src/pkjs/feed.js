@@ -1,5 +1,7 @@
-// The feed: when nothing else needs the screen, a few cards picked for you right now: a headline
-// you'd care about, an idea for dinner, something on nearby, a reminder from your email.
+// The feed: when nothing else needs the screen, a few cards picked for you right now. Ideas
+// that fit the moment and the person (what to cook at dinner time, a drink in the evening, a game
+// or book in a genre they like, a next step on something they're working on), not a news ticker:
+// headlines are the last resort. Today only, mostly the next few hours.
 //
 // Who picks: your own Gemini account when you've linked it (mygemini.js). It knows you (saved
 // info, past chats, Gmail, Keep, Maps places) and searches the web, so it can be personal and
@@ -8,52 +10,91 @@
 var agent = require('./agent');
 var mygemini = require('./mygemini');
 var store = require('./store');
+var text = require('./text');
 
 var CACHE = 'ai.feed';
 var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 'home', 'briefcase', 'walk', 'run', 'clock', 'mountain', 'moon'];
 var REFRESH_MIN = 50;      // a new set this often
 var RETRY_MIN = 15;        // after a failure
 
-var JSON_SHAPE = '{"cards":[{"title":"<=24 characters","body":"<=160 characters","icon":"' + ICONS.join('|') + '","until":"HH:MM or null"}]}';
+var JSON_SHAPE = '{"cards":[{"title":"<=24 characters","body":"<=120 characters","icon":"' + ICONS.join('|') + '","until":"HH:MM or null"}]}';
+
+// The same guidance for both askers. Examples, not a checklist: the model is to think about this
+// person and this moment, not fill fixed slots.
+var GUIDE = [
+  'Think first about who I am (my interests, hobbies, tastes, what I have been working on, planning or asking about',
+  'lately) and about this moment (the time of day and what people do then, the weather, where I am). Then suggest',
+  'things that fit both: ideas, not a news ticker. For example, at dinner time a recipe I would like to cook tonight;',
+  'in the evening a drink or something to watch, play or read in a genre I enjoy; a next step or fresh idea for a',
+  'project I am working on; something to do near me in the next few hours. Those are only examples: pick whatever',
+  'suits me. Only today, mostly the next few hours: never events or plans for other days. A news headline only as a',
+  'last resort, if nothing personal fits, and then only on a subject I care about. Name places, never their',
+  'street address. Be specific (names, dishes, titles, times) and only say what you know is true. One or two short',
+  'sentences per card, no greetings, no emoji, no markdown.'
+].join(' ');
 
 var SYSTEM = [
-  'You pick what a smartwatch face shows its wearer when nothing urgent is going on. Pick 4 different things they',
-  'would genuinely want to glance at right now, given the time, where they are and what you know about them: e.g. a',
-  'news headline in their interests, an idea for dinner, something happening nearby today or this weekend, a timely',
-  'reminder. Be specific: names, places, times, numbers. Use Google Search for anything current. No greetings, no',
-  'filler, no emoji, no markdown, nothing you are unsure is true. Reply with JSON only: ' + JSON_SHAPE + '.',
-  '"until" is when a card stops being useful (24h local), or null.'
+  'You pick what a smartwatch face shows its wearer when nothing urgent is going on: 4 different cards they would',
+  'genuinely want to glance at right now. ' + GUIDE + ' Use Google Search for anything current.',
+  'Reply with JSON only: ' + JSON_SHAPE + '. "until" is when a card stops being useful (24h local), or null.'
 ].join(' ');
 
 function hhmm(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
 
 var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+// A hint about the moment, so the model thinks "dinner" at 17:30 and "wind down" at 21:00.
+function partOfDay(h) {
+  if (h < 5) return 'late night';
+  if (h < 9) return 'early morning';
+  if (h < 11) return 'morning';
+  if (h < 14) return 'lunchtime';
+  if (h < 16) return 'afternoon';
+  if (h < 19) return 'late afternoon, dinner coming up';
+  if (h < 22) return 'evening';
+  return 'late evening';
+}
+
 // d: { now, ctx, pos {lat, lon}, place ('home'|'work'|''), weather, events, recent [titles shown lately] }
 function situation(d) {
   var t = new Date(d.now), lines = [];
-  lines.push('It is ' + DAYS[t.getDay()] + ' ' + t.toDateString().slice(4) + ', ' + hhmm(d.now) + '.');
+  lines.push('It is ' + DAYS[t.getDay()] + ' ' + t.toDateString().slice(4) + ', ' + hhmm(d.now) + ' (' + partOfDay(t.getHours()) + ').');
   var where = d.place === 'home' ? 'at home' : d.place === 'work' ? 'at work' : d.ctx === 'walk' ? 'out walking' : 'out';
   lines.push('I am ' + where + (d.pos ? ' (near ' + d.pos.lat.toFixed(3) + ', ' + d.pos.lon.toFixed(3) + ')' : '') + '.');
   if (d.weather) lines.push('Weather: ' + d.weather.temp + '° ' + d.weather.text + ', high ' + d.weather.high + '°, low ' + d.weather.low + '°.');
-  var ev = (d.events || []).slice(0, 4).map(function (e) { return hhmm(e.start) + ' ' + e.title + (e.location ? ' @ ' + e.location : ''); });
-  lines.push('Next on my calendar: ' + (ev.length ? ev.join('; ') : 'nothing') + '.');
+  var end = new Date(d.now); end.setHours(23, 59, 59, 999);
+  var ev = (d.events || []).filter(function (e) { return e.start <= end.getTime(); }).slice(0, 4)
+    .map(function (e) { return hhmm(e.start) + ' ' + e.title; });
+  lines.push('Still on my calendar today: ' + (ev.length ? ev.join('; ') : 'nothing') + '.');
   if (d.recent && d.recent.length) lines.push('Already shown lately (pick other things): ' + d.recent.slice(0, 8).join('; ') + '.');
   return lines.join(' ');
 }
 
 // What we ask your own Gemini account: written as you would type it into the Gemini app.
 function personalQuestion(d) {
-  return 'I\'m glancing at my smartwatch. ' + situation(d) + ' Using what you know about me (my interests, my plans, my ' +
-    'email, where I live and the places I go), pick 4 different things I\'d actually want to see on my watch right now: ' +
-    'e.g. a news headline I\'d care about, an idea for dinner tonight, something happening near me today or this weekend, ' +
-    'a reminder from my email or notes. Be specific (names, times, places) and only say what you know is true. Reply with ' +
-    'only this JSON and nothing else: ' + JSON_SHAPE;
+  return 'I\'m glancing at my smartwatch. ' + situation(d) + ' Using everything you know about me (saved info, our past ' +
+    'chats, my email and notes, the places I go), pick 4 different things I\'d actually want to see on my watch right now. ' +
+    GUIDE + ' Reply with only this JSON and nothing else: ' + JSON_SHAPE;
+}
+
+// Cards about another day (Friday's party on a Thursday, "this weekend", "tomorrow") don't belong
+// on today's watch, whatever the model says. Past days ("Tuesday's order") and deadlines ("book by
+// Friday") are fine: they're about something to do today.
+function otherDay(c, now) {
+  var today = DAYS[new Date(now).getDay()], title = String(c.title), all = title + ' ' + c.body;
+  if (/\b(tomorrow|this weekend|next week|weekend)\b/i.test(all)) return true;
+  return DAYS.some(function (day) {
+    if (day === today) return false;
+    var re = function (src) { return new RegExp(src.replace(/D/g, day), 'i'); };
+    return re("\\bD\\b(?!'s)").test(title) ||
+           re('\\b(?:on|this|next|coming)\\s+D\\b').test(all) ||
+           re('\\bD\\s+(?:night|morning|afternoon|evening|at\\b|@|\\d)').test(all);
+  });
 }
 
 function clean(obj, now) {
   var list = obj && Array.isArray(obj.cards) ? obj.cards : [];
-  return list.filter(function (c) { return c && c.title && c.body; }).slice(0, 6).map(function (c) {
+  return list.filter(function (c) { return c && c.title && c.body && !otherDay(c, now); }).slice(0, 6).map(function (c) {
     var until = null, m = /^(\d{1,2}):(\d\d)$/.exec(String(c.until || ''));
     if (m) {
       var t = new Date(now); t.setHours(+m[1], +m[2], 0, 0);
@@ -63,7 +104,7 @@ function clean(obj, now) {
     var icon = String(c.icon || '').toLowerCase();
     return {
       title: String(c.title).replace(/\s+/g, ' ').trim().slice(0, 31),
-      body: String(c.body).replace(/\s+/g, ' ').replace(/\*\*/g, '').trim().slice(0, 255),
+      body: text.noAddress(String(c.body).replace(/\s+/g, ' ').replace(/\*\*/g, '').trim()).slice(0, 255),
       icon: ICONS.indexOf(icon) >= 0 ? icon : 'spark',
       until: until
     };

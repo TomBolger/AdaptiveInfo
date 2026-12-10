@@ -195,7 +195,6 @@ void nav_message(DictionaryIterator *it) {
 }
 
 bool nav_showing(void) {
-  if (menu_covers()) return false;
   for (int i = 0; i < MAX_SLOTS; i++) {
     Card *c = &g.cards[i];
     if (c->used && c->kind == KIND_NAV && c->phase != PH_EXIT && !(g.animating && c->phase != PH_STATIC)) return true;

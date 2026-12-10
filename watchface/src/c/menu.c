@@ -2,6 +2,8 @@
 
 // The only input a watchface has is a shake. A shake opens a one-at-a-time list of questions:
 // shake again (after a short arming delay) for "yes", wait for "no". Doing nothing is always safe.
+// The questions: Refresh? Different cards? (then each choice in turn) Dismiss cards?
+// The pop-up sits in the middle with its timer ring round it; the face shows around the edge.
 
 #define BURST_MS 400      // taps closer than this are one shake (brushing snow off a sleeve)
 #define DOUBLE_MS 1500    // two shakes within this open the menu in high-motion contexts
@@ -44,7 +46,7 @@ static void show(int index) {
   ui_dirty();
 }
 
-static int picker_count(void) { return g.alt_count + 1; }
+static int picker_count(void) { return g.alt_count; }
 
 static void advance(void) {
   int total = s_state == M_PICKER ? picker_count() : s_count;
@@ -62,10 +64,10 @@ static void frame(void *ctx) {
 
 static void open_menu(void) {
   s_count = 0;
-  s_prompts[s_count++] = (Prompt){ A_REFRESH, ICON_REFRESH, "Refresh info?" };
+  s_prompts[s_count++] = (Prompt){ A_REFRESH, ICON_REFRESH, "Refresh?" };
+  if (g.alt_count > 0 && !g.dismissed) s_prompts[s_count++] = (Prompt){ A_DIFFERENT, ICON_SHUFFLE, "Different cards?" };
   if (g.dismissed) s_prompts[s_count++] = (Prompt){ A_RESTORE, ICON_REFRESH, "Bring cards back?" };
-  else if (ui_has_cards()) s_prompts[s_count++] = (Prompt){ A_DISMISS, ICON_DISMISS, "Dismiss all cards?" };
-  s_prompts[s_count++] = (Prompt){ A_DIFFERENT, ICON_SHUFFLE, "Different cards?" };
+  else if (ui_has_cards()) s_prompts[s_count++] = (Prompt){ A_DISMISS, ICON_DISMISS, "Dismiss cards?" };
   s_state = M_PROMPT;
   show(0);
 }
@@ -74,7 +76,6 @@ static void confirm(void) {
   if (g.cfg.vibe) vibes_short_pulse();
   if (s_state == M_PICKER) {
     if (s_index < g.alt_count) comm_send_event(EVT_PICK, s_index);
-    else comm_send_event(EVT_NONE, 0);
     close_menu();
     return;
   }
@@ -105,11 +106,6 @@ static void tap(AccelAxisType axis, int32_t direction) {
   if (now - s_shown_at >= ARM_MS) confirm();
 }
 
-// True once the pop-up fully covers the face, so the canvas can skip drawing what is under it.
-bool menu_covers(void) {
-  return s_state != M_IDLE && now_ms() - s_shown_at >= POP_MS && s_index >= 0;
-}
-
 // Timer colour: a warm yellow unless the face itself is yellow-ish, then a blue.
 static GColor wheel_color(void) {
   GColor bg = ui_bg(), r = ui_rail();
@@ -119,22 +115,31 @@ static GColor wheel_color(void) {
   return GColorChromeYellow;
 }
 
-#define RING_W 10
+#define RING_W 8
+#define MARGIN_ROUND 26     // face left showing round the pop-up
+#define MARGIN_RECT 12
 
-// Round: the whole bezel is the timer. Remaining time is the coloured arc, ending at 12 o'clock.
-static void ring_round(GContext *ctx, int32_t gone /*0..TRIG_MAX_ANGLE*/, bool armed) {
-  GRect o = grect_inset(geo.screen, GEdgeInsets(1));
+// The pop-up's full size (it springs out to this).
+static int pop_radius(void) { return geo.screen.size.w / 2 - MARGIN_ROUND - RING_W - 2; }
+static GRect pop_rect(void) {
+  int m = MARGIN_RECT + RING_W + 2;
+  return GRect(m, m, geo.screen.size.w - 2 * m, geo.screen.size.h - 2 * m);
+}
+
+// Round: a ring round the pop-up is the timer. Remaining time is the coloured arc, ending at 12.
+static void ring_round(GContext *ctx, int R, int32_t gone /*0..TRIG_MAX_ANGLE*/, bool armed) {
+  int Ro = R + 2 + RING_W;
+  GRect o = GRect(geo.center.x - Ro, geo.center.y - Ro, 2 * Ro, 2 * Ro);
   graphics_context_set_fill_color(ctx, GColorDarkGray);
   graphics_fill_radial(ctx, o, GOvalScaleModeFitCircle, RING_W, 0, TRIG_MAX_ANGLE);
   if (armed && gone < TRIG_MAX_ANGLE) {
     graphics_context_set_fill_color(ctx, wheel_color());
     graphics_fill_radial(ctx, o, GOvalScaleModeFitCircle, RING_W, gone, TRIG_MAX_ANGLE);
   }
-  // outline both edges, and the moving end, in black
   graphics_context_set_stroke_color(ctx, GColorBlack);
   graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_circle(ctx, geo.center, geo.screen.size.w / 2 - 1);
-  graphics_draw_circle(ctx, geo.center, geo.screen.size.w / 2 - 1 - RING_W);
+  graphics_draw_circle(ctx, geo.center, Ro);
+  graphics_draw_circle(ctx, geo.center, Ro - RING_W);
   if (armed && gone > 0 && gone < TRIG_MAX_ANGLE) {
     GPoint a = gpoint_from_polar(o, GOvalScaleModeFitCircle, gone);
     GPoint b = gpoint_from_polar(grect_inset(o, GEdgeInsets(RING_W)), GOvalScaleModeFitCircle, gone);
@@ -142,103 +147,111 @@ static void ring_round(GContext *ctx, int32_t gone /*0..TRIG_MAX_ANGLE*/, bool a
   }
 }
 
-// Rect: the same idea around the screen edge, clockwise from the top centre.
-static void edge_seg(GContext *ctx, int from, int to, int w, int h) {
-  // position p along the perimeter -> fill the strip between from and to
-  int W = w, H = h, t = RING_W;
+// Rect: the same round the pop-up's edge, clockwise from the top centre. p runs along the
+// perimeter of `o`; fills the band between from and to.
+static void edge_seg(GContext *ctx, GRect o, int from, int to) {
+  int W = o.size.w, H = o.size.h, t = RING_W, X = o.origin.x, Y = o.origin.y;
   int segs[5][2] = { { W / 2, W }, { W, W + H }, { W + H, 2 * W + H }, { 2 * W + H, 2 * W + 2 * H }, { 2 * W + 2 * H, 2 * W + 2 * H + W / 2 } };
   for (int i = 0; i < 5; i++) {
     int a = segs[i][0] > from ? segs[i][0] : from, b = segs[i][1] < to ? segs[i][1] : to;
     if (a >= b) continue;
     switch (i) {
-      case 0: graphics_fill_rect(ctx, GRect(a, 0, b - a, t), 0, GCornerNone); break;
-      case 1: graphics_fill_rect(ctx, GRect(W - t, a - W, t, b - a), 0, GCornerNone); break;
-      case 2: graphics_fill_rect(ctx, GRect(W - (b - W - H), H - t, b - a, t), 0, GCornerNone); break;
-      case 3: graphics_fill_rect(ctx, GRect(0, H - (b - 2 * W - H), t, b - a), 0, GCornerNone); break;
-      case 4: graphics_fill_rect(ctx, GRect(a - 2 * W - 2 * H, 0, b - a, t), 0, GCornerNone); break;
+      case 0: graphics_fill_rect(ctx, GRect(X + a, Y, b - a, t), 0, GCornerNone); break;
+      case 1: graphics_fill_rect(ctx, GRect(X + W - t, Y + a - W, t, b - a), 0, GCornerNone); break;
+      case 2: graphics_fill_rect(ctx, GRect(X + W - (b - W - H), Y + H - t, b - a, t), 0, GCornerNone); break;
+      case 3: graphics_fill_rect(ctx, GRect(X, Y + H - (b - 2 * W - H), t, b - a), 0, GCornerNone); break;
+      case 4: graphics_fill_rect(ctx, GRect(X + a - 2 * W - 2 * H, Y, b - a, t), 0, GCornerNone); break;
     }
   }
 }
 
-static void ring_rect(GContext *ctx, int32_t gone_k /*0..1000*/, bool armed) {
-  int w = geo.screen.size.w, h = geo.screen.size.h, per = 2 * (w + h);
+static void ring_rect(GContext *ctx, GRect pop, int32_t gone_k /*0..1000*/, bool armed) {
+  GRect o = grect_inset(pop, GEdgeInsets(-(RING_W + 2)));
+  int w = o.size.w, h = o.size.h, per = 2 * (w + h);
   int s = w / 2, e = s + per;
   graphics_context_set_fill_color(ctx, GColorDarkGray);
-  edge_seg(ctx, s, e, w, h);
+  edge_seg(ctx, o, s, e);
   if (armed) {
     graphics_context_set_fill_color(ctx, wheel_color());
-    edge_seg(ctx, s + per * gone_k / 1000, e, w, h);
+    edge_seg(ctx, o, s + per * gone_k / 1000, e);
   }
   graphics_context_set_stroke_color(ctx, GColorBlack);
   graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_rect(ctx, grect_inset(geo.screen, GEdgeInsets(RING_W)));
+  graphics_draw_rect(ctx, o);
+  graphics_draw_rect(ctx, grect_inset(o, GEdgeInsets(RING_W)));
 }
 
 void menu_draw(GContext *ctx) {
   if (s_state == M_IDLE) return;
   uint32_t el = now_ms() - s_shown_at;
-  const char *label;
+  const char *label, *kicker = NULL;
   char buf[TITLE_LEN + 8];
   uint8_t icon;
   if (s_state == M_PICKER) {
-    if (s_index < g.alt_count) { snprintf(buf, sizeof buf, "%s?", g.alts[s_index]); icon = ICON_PIN; }
-    else { snprintf(buf, sizeof buf, "None of these"); icon = ICON_DISMISS; }
+    snprintf(buf, sizeof buf, "%s?", s_index < g.alt_count ? g.alts[s_index] : "");
+    icon = ICON_SHUFFLE;
+    kicker = "Switch to";
     label = buf;
   } else {
     label = s_prompts[s_index].text;
     icon = s_prompts[s_index].icon;
   }
-  // The pop-up ignores the card layout: it pops out of the middle and covers the whole display,
-  // drawn in the face's opposite colour so it can never blend in.
+  // Drawn in the face's opposite colour so it can never blend in.
   GColor face = ui_bg(), pop_bg = ui_fg(), pop_fg = contrast(pop_bg), accent = ui_rail();
   if (gcolor_equal(accent, pop_bg) || gcolor_equal(accent, face)) accent = wheel_color();
   int32_t k = spring(el >= POP_MS ? 1000 : (int32_t)el * 1000 / POP_MS);
-  int W = geo.screen.size.w, H = geo.screen.size.h;
   graphics_context_set_antialiased(ctx, true);
+  GRect pop = pop_rect();
+  int R = pop_radius();
   if (geo.round) {
-    int R = (W / 2 - RING_W - 1) * k / 1000;
+    int r = R * k / 1000;
     graphics_context_set_fill_color(ctx, accent);
-    graphics_fill_circle(ctx, geo.center, R);
+    graphics_fill_circle(ctx, geo.center, r);
     graphics_context_set_fill_color(ctx, pop_bg);
-    graphics_fill_circle(ctx, geo.center, R > 5 ? R - 5 : 0);
+    graphics_fill_circle(ctx, geo.center, r > 4 ? r - 4 : 0);
   } else {
-    int iw = (W - 2 * RING_W) * k / 1000, ih = (H - 2 * RING_W) * k / 1000;
-    GRect r = GRect((W - iw) / 2, (H - ih) / 2, iw, ih);
+    int iw = pop.size.w * k / 1000, ih = pop.size.h * k / 1000;
+    GRect r = GRect(geo.center.x - iw / 2, geo.center.y - ih / 2, iw, ih);
     graphics_context_set_fill_color(ctx, accent);
     graphics_fill_rect(ctx, r, 10, GCornersAll);
     graphics_context_set_fill_color(ctx, pop_bg);
-    graphics_fill_rect(ctx, grect_inset(r, GEdgeInsets(5)), 6, GCornersAll);
+    graphics_fill_rect(ctx, grect_inset(r, GEdgeInsets(4)), 7, GCornersAll);
   }
+  if (el < POP_MS) return;   // ring and words once the pop-up has landed
   bool armed = el >= ARM_MS;
-  int32_t gone = 0;
-  if (armed) {
-    gone = (int32_t)(el - ARM_MS) * 1000 / PROMPT_MS;
-    if (gone > 1000) gone = 1000;
-  }
   if (geo.round) {
     int64_t ang = armed ? (int64_t)(el - ARM_MS) * TRIG_MAX_ANGLE / PROMPT_MS : 0;
-    ring_round(ctx, ang > TRIG_MAX_ANGLE ? TRIG_MAX_ANGLE : (int32_t)ang, armed);
+    ring_round(ctx, R, ang > TRIG_MAX_ANGLE ? TRIG_MAX_ANGLE : (int32_t)ang, armed);
+  } else {
+    int32_t gone = armed ? (int32_t)(el - ARM_MS) * 1000 / PROMPT_MS : 0;
+    ring_rect(ctx, pop, gone > 1000 ? 1000 : gone, armed);
   }
-  else ring_rect(ctx, gone, armed);
-  if (el < POP_MS) return;   // content appears once the pop-up has landed
 
-  // Big icon, big words, and what a shake does.
-  int cx = geo.center.x, top = geo.round ? 38 : 30;
-  icon_disc(ctx, icon, GPoint(cx, top + 22), 22, accent);
-  int tw = geo.round ? 196 : W - 2 * RING_W - 20;
-  GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
-  GRect tr = GRect(cx - tw / 2, top + 48, tw, 70);
-  GSize sz = graphics_text_layout_get_content_size(label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
-  if (sz.h > 62) big = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  // Icon, the question in big words, and what a shake does.
+  int cx = geo.center.x, cy = geo.center.y;
+  int tw = geo.round ? 2 * R - 34 : pop.size.w - 16;
+  icon_disc(ctx, icon, GPoint(cx, cy - 58), 18, accent);
   graphics_context_set_text_color(ctx, pop_fg);
+  int ty = cy - 34;
+  if (kicker) {
+    graphics_draw_text(ctx, kicker, fonts_get_system_font(FONT_KEY_GOTHIC_18), GRect(cx - tw / 2, ty - 4, tw, 22),
+                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    ty += 16;
+  }
+  GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+  GRect tr = GRect(cx - tw / 2, ty, tw, cy + 40 - ty);
+  GSize sz = graphics_text_layout_get_content_size(label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+  if (sz.h > tr.size.h - 4 || sz.h > 34 * 2) big = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  sz = graphics_text_layout_get_content_size(label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+  tr.origin.y += (tr.size.h - sz.h) / 2 - 4;   // centred in its space
   graphics_draw_text(ctx, label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   char hint[24];
-  if (s_state == M_PICKER && g.alt_count > 0)
+  if (s_state == M_PICKER && g.alt_count > 1)
     snprintf(hint, sizeof hint, armed ? "Shake: yes  %d/%d" : "%d/%d", s_index + 1, picker_count());
   else
     snprintf(hint, sizeof hint, armed ? "Shake: yes" : "...");
   graphics_draw_text(ctx, hint, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(cx - tw / 2, geo.round ? 176 : H - 58, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+                     GRect(cx - tw / 2, cy + 44, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
 void menu_init(void) { accel_tap_service_subscribe(tap); }

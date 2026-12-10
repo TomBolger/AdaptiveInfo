@@ -2,6 +2,10 @@
 // goes stale, never on every heartbeat. It writes card *content*; it never positions anything.
 var net = require('./net');
 var store = require('./store');
+var busy = require('./busy');
+
+// Every call to the model shows the watch's "thinking" dots until it answers.
+function post(url, body, opts) { return busy.track(net.postJson(url, body, opts)); }
 
 var USAGE_KEY = 'ai.agent.usage';
 var CACHE_KEY = 'ai.agent.cache';
@@ -69,7 +73,7 @@ function ask(system, prompt, opts) {
   var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   spend();
-  return net.postJson(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
+  return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
     var parts = (r.candidates && r.candidates[0] && r.candidates[0].content && r.candidates[0].content.parts) || [];
     var text = parts.map(function (p) { return p.text || ''; }).join('');
     return extractJson(text);
@@ -92,7 +96,7 @@ function turn(system, contents, declarations, opts) {
   var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   spend();
-  return net.postJson(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
+  return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
     var c = r.candidates && r.candidates[0] && r.candidates[0].content;
     return c && c.parts ? { role: 'model', parts: c.parts } : { role: 'model', parts: [] };
   });

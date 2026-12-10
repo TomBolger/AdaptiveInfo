@@ -12,6 +12,7 @@ enum {
   CMD_ALTS = 7,    // alts: "a\tb\tc" choices for "Different cards?"
   CMD_IMG = 8,     // imgSeq/imgTotal/imgData (+ imgW/imgH/imgPal/imgId first): 4-bit map picture
   CMD_NAV = 9,     // nav*: the driving view's next turn, time left, where you are on the picture
+  CMD_BUSY = 10,   // busy: 1 while the agent is working on cards (bouncing dots), 0 when done
 };
 
 // Turn-by-turn (as in the author's PebbleMaps; keep in sync with src/pkjs/protocol.js)
@@ -148,6 +149,7 @@ typedef struct {
   // alternatives for the picker
   char alts[MAX_ALTS][TITLE_LEN];
   int alt_count;
+  bool busy;                      // the agent is working on cards
   // animation progress 0..1000 (spring-eased per element)
   int32_t t;            // raw linear 0..1000
   bool animating;
@@ -185,6 +187,7 @@ GRect geom_card_rect(uint8_t size, uint8_t col, uint8_t row);
 int16_t geom_rail_left(int y, int grow);
 bool geom_span(GRect rc, int y, int k, int16_t *l, int16_t *r);
 GRect geom_content(GRect rc, int y, int h, int pad);
+void geom_rail_beside(const int16_t *ys, int n, GPoint *out);
 GPoint geom_rail_point(int index, int count, bool full);
 int isqrt(int v);
 
@@ -205,6 +208,7 @@ void icons_deinit(void);
 // ui.c
 void ui_init(Window *w);
 void ui_deinit(void);
+void ui_busy(bool on);
 void ui_dirty(void);
 void ui_apply_layout(void);
 GColor ui_bg(void);
@@ -245,7 +249,6 @@ void menu_init(void);
 void menu_deinit(void);
 void menu_draw(GContext *ctx);
 bool menu_active(void);
-bool menu_covers(void);
 
 // comm.c
 void comm_init(void);

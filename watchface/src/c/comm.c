@@ -79,6 +79,9 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     case CMD_NAV:
       nav_message(it);
       break;
+    case CMD_BUSY:
+      ui_busy(i32(it, MESSAGE_KEY_busy, 0) != 0);
+      break;
     case CMD_CFG: {
       Settings *c = &g.cfg;
       c->anim = i32(it, MESSAGE_KEY_anim, c->anim);

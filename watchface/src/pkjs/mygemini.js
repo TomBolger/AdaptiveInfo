@@ -21,6 +21,7 @@
 // working within the hour and can't be swapped anywhere else, hence the Firefox advice.
 var net = require('./net');
 var store = require('./store');
+var busy = require('./busy');
 
 var STATE = 'ai.mygemini';
 var LAST = 'ai.mygemini.last';
@@ -410,8 +411,11 @@ function once(question, lang, j) {
     });
 }
 
-// Ask your Gemini account. Resolves {text, images, model}; rejects with a reason to show.
-function ask(question) {
+// Ask your Gemini account. Resolves {text, images, model}; rejects with a reason to show. The watch
+// shows its "thinking" dots meanwhile.
+function ask(question) { return busy.track(askNow(question)); }
+
+function askNow(question) {
   var st0 = status();
   if (st0.state === 'off') return Promise.reject(new Error('The Gemini account link is turned off in settings.'));
   if (st0.state !== 'working') return Promise.reject(new Error(NEEDS_SIGN_IN + (st0.lastError ? ' (last problem: ' + st0.lastError + ')' : '')));

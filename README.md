@@ -69,11 +69,14 @@ server. Bring your own API keys.
   email. Without the link, your Gemini key does it with Google Search and your *About you* text. A
   new set every 50 minutes, two at a time, a different pair every 10 minutes.
 - Cards that have more to say than fits **grow into empty space** next to them, and text that still
-  doesn't fit **scrolls**, a line at a time (a word at a time on one-line cards), when the cards
-  change and every other minute.
-- **Shake** opens a one-at-a-time menu: *Refresh info?* → *Dismiss all cards?* (or *Bring cards
-  back?*) → *Different cards?*. Shake again to say yes; wait to say no. "Different cards" lets you
-  pick the right place or context, and the face remembers the correction.
+  doesn't fit **glides** up (sideways on one-line cards) at reading speed, pausing at the start and
+  end, when the cards change and every minute. No street addresses: a place's name is enough.
+- Card icons live on the rail, each level with the middle of its card; cards carry just a title.
+- Bouncing dots at the bottom while the agent is working on cards.
+- **Shake** opens a pop-up over the middle of the face: *Refresh?* → *Different cards?* →
+  *Dismiss cards?* (or *Bring cards back?*). Shake again to say yes; wait to say no. "Different
+  cards" asks "Switch to …?" for each other place or context in turn, and the face remembers the
+  correction.
 
 See [plan.md](plan.md) for the architecture, limits and roadmap.
 

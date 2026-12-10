@@ -321,31 +321,112 @@ static int line(GContext *ctx, GRect rc, int y, const char *s, const char *font,
 }
 
 // ---- Scrolling --------------------------------------------------------------------------
-// Text that doesn't fit its card scrolls up a line at a time (a one-line body, a word at a time),
-// pauses at the end, and returns to the top: once when the cards change, then every other minute.
-#define SCROLL_MS 2200
-static int s_scroll;          // steps into the current pass
-static int s_scroll_need;     // most steps any card needs (worked out as cards are drawn)
+// Text too long for its card glides up at reading speed (a one-line body glides sideways): it
+// waits a moment at the start, scrolls, waits at the end, then glides back. Once when the cards
+// change, then every minute. Rows outside the text's window are put back from a copy of the
+// frame buffer, so a line can slide half out of view instead of popping.
+#define SCROLL_FRAME 50     // ms between frames while gliding
+#define SCROLL_V 20         // px a second, up
+#define SCROLL_VX 34        // px a second, sideways
+#define HOLD_START 1600
+#define HOLD_END 1800
+#define BACK_FASTER 4       // gliding back is this much quicker
+static uint32_t s_pass_at;          // when the current pass started (0: none)
+static uint32_t s_pass_len;         // how long the slowest text needs (from the last frame)
+static uint32_t s_frame_need;       // ... worked out as this frame's cards are drawn
 static AppTimer *s_scroll_timer;
+
+static uint32_t ms_now(void) {
+  time_t t; uint16_t ms;
+  time_ms(&t, &ms);
+  return (uint32_t)t * 1000 + ms;
+}
 
 static void scroll_tick(void *ctx) {
   s_scroll_timer = NULL;
-  if (s_scroll_need <= 0 || s_scroll > s_scroll_need) {   // done (after a pause at the end)
-    if (s_scroll) { s_scroll = 0; ui_dirty(); }
-    return;
-  }
-  s_scroll++;
+  if (!s_pass_at) return;
+  if (!g.animating && ms_now() - s_pass_at > s_pass_len + SCROLL_FRAME) { s_pass_at = 0; ui_dirty(); return; }
   ui_dirty();
-  s_scroll_timer = app_timer_register(SCROLL_MS, scroll_tick, NULL);
+  s_scroll_timer = app_timer_register(SCROLL_FRAME, scroll_tick, NULL);
 }
 
-static void scroll_pass(int delay) {
-  if (s_scroll_timer) return;
-  s_scroll = 0;
-  s_scroll_timer = app_timer_register(delay, scroll_tick, NULL);
+static void scroll_start(void *ctx) {
+  s_scroll_timer = NULL;
+  s_pass_at = ms_now();
+  s_pass_len = 0;
+  ui_dirty();
+  s_scroll_timer = app_timer_register(SCROLL_FRAME, scroll_tick, NULL);
 }
 
-static void scroll_needs(int n) { if (n > s_scroll_need) s_scroll_need = n; }
+// restart: a new layout starts over (after a pause); otherwise a pass under way carries on.
+static void scroll_pass(int delay, bool restart) {
+  if (!restart && (s_scroll_timer || s_pass_at)) return;
+  if (s_scroll_timer) app_timer_cancel(s_scroll_timer);
+  s_pass_at = 0;
+  s_scroll_timer = app_timer_register(delay, scroll_start, NULL);
+}
+
+// How far (px) text that runs `over` px past its window has scrolled, now.
+static int scroll_off(int over, int speed) {
+  if (over <= 0) return 0;
+  uint32_t run = (uint32_t)over * 1000 / speed, back = run / BACK_FASTER + 1;
+  uint32_t need = HOLD_START + run + HOLD_END + back;
+  if (need > s_frame_need) s_frame_need = need;
+  if (!s_pass_at || g.animating) return 0;
+  uint32_t t = ms_now() - s_pass_at;
+  if (t < HOLD_START) return 0;
+  t -= HOLD_START;
+  if (t < run) return (int)((uint32_t)over * t / run);
+  t -= run;
+  if (t < HOLD_END) return over;
+  t -= HOLD_END;
+  if (t < back) { int32_t k = 1000 - (int32_t)(t * 1000 / back); return over * k * k / 1000000; }   // eases in
+  return 0;
+}
+
+// A copy of a rectangle of the frame buffer, to put back after drawing over it.
+typedef struct { GRect r; uint8_t *buf; } Saved;
+
+static bool fb_copy(GContext *ctx, Saved *sv, bool back) {
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) return false;
+  GBitmapFormat fmt = gbitmap_get_format(fb);
+  bool ok = fmt == GBitmapFormat8Bit || fmt == GBitmapFormat8BitCircular;
+  for (int y = 0; ok && y < sv->r.size.h; y++) {
+    GBitmapDataRowInfo ri = gbitmap_get_data_row_info(fb, sv->r.origin.y + y);
+    int x0 = sv->r.origin.x > ri.min_x ? sv->r.origin.x : ri.min_x;
+    int x1 = sv->r.origin.x + sv->r.size.w - 1 < ri.max_x ? sv->r.origin.x + sv->r.size.w - 1 : ri.max_x;
+    if (x1 < x0) continue;
+    uint8_t *row = sv->buf + y * sv->r.size.w + (x0 - sv->r.origin.x);
+    if (back) memcpy(ri.data + x0, row, x1 - x0 + 1);
+    else memcpy(row, ri.data + x0, x1 - x0 + 1);
+  }
+  graphics_release_frame_buffer(ctx, fb);
+  return ok;
+}
+
+// Keeps a copy of r (clipped to the screen). Returns false if it couldn't (then don't draw over it).
+static bool fb_save(GContext *ctx, GRect r, Saved *sv) {
+  sv->buf = NULL;
+  GRect scr = geo.screen;
+  int x0 = r.origin.x < 0 ? 0 : r.origin.x, y0 = r.origin.y < 0 ? 0 : r.origin.y;
+  int x1 = r.origin.x + r.size.w, y1 = r.origin.y + r.size.h;
+  if (x1 > scr.size.w) x1 = scr.size.w;
+  if (y1 > scr.size.h) y1 = scr.size.h;
+  sv->r = GRect(x0, y0, x1 - x0, y1 - y0);
+  if (sv->r.size.w <= 0 || sv->r.size.h <= 0) { sv->r.size = GSize(0, 0); return true; }
+  sv->buf = malloc(sv->r.size.w * sv->r.size.h);
+  if (!sv->buf) return false;
+  if (!fb_copy(ctx, sv, false)) { free(sv->buf); sv->buf = NULL; return false; }
+  return true;
+}
+
+static void fb_restore(GContext *ctx, Saved *sv) {
+  if (!sv->buf) return;
+  fb_copy(ctx, sv, true);
+  free(sv->buf);
+  sv->buf = NULL;
+}
 
 // Characters of p (whole words) that fit in width w; 0 if not even one word does.
 static int fit(const char *p, GFont f, int w) {
@@ -371,70 +452,112 @@ static const char *next_line(const char *p, GFont f, int w) {
   return p;
 }
 
-// Wrapped text from row y down to `bottom`, a line at a time so each fits the shape. What
-// doesn't fit scrolls.
+// Line breaks are worked out once and kept: gliding redraws the same text 20 times a second.
+#define MAX_LINES 24
+#define LAYOUTS 8
+typedef struct { uint32_t key; uint8_t n; uint16_t at[MAX_LINES]; } Layout;
+static Layout s_layouts[LAYOUTS];
+static int s_layout_next;
+
+static uint32_t hash_text(const char *s, uint32_t h) {
+  while (*s) h = (h ^ (uint8_t)*s++) * 16777619u;
+  return h;
+}
+
+// Line starts of s laid out at widths w[0..rows-1] (past the last row, at the last row's).
+static const Layout *layout(const char *s, GFont f, const int16_t *w, int rows) {
+  uint32_t key = hash_text(s, 2166136261u ^ (uint32_t)(uintptr_t)f);
+  for (int r = 0; r < rows; r++) key = (key ^ (uint16_t)w[r]) * 16777619u;
+  for (int i = 0; i < LAYOUTS; i++) if (s_layouts[i].key == key && s_layouts[i].n) return &s_layouts[i];
+  Layout *L = &s_layouts[s_layout_next];
+  s_layout_next = (s_layout_next + 1) % LAYOUTS;
+  L->key = key; L->n = 0;
+  for (const char *p = s; *p && L->n < MAX_LINES; L->n++) {
+    L->at[L->n] = p - s;
+    p = next_line(p, f, w[L->n < rows ? L->n : rows - 1]);
+  }
+  if (!L->n) { L->n = 1; L->at[0] = 0; }
+  return L;
+}
+
+static void draw_span(GContext *ctx, const char *s, const Layout *L, int i, const char *font, GRect box, GColor col, bool rest) {
+  char buf[BODY_LEN];
+  int from = L->at[i], to = rest || i + 1 >= L->n ? (int)strlen(s) : L->at[i + 1];
+  int len = to - from;
+  if (len >= (int)sizeof buf) len = sizeof buf - 1;
+  memcpy(buf, s + from, len); buf[len] = 0;
+  text(ctx, buf, font, box, GTextAlignmentLeft, col);
+}
+
+// Wrapped text from row y down to `bottom`. Text that fits follows the card's shape a line at a
+// time; text that doesn't is laid out at the narrowest row's width and glides.
 static void para(GContext *ctx, GRect rc, int y, int bottom, const char *s, const char *font, GColor col) {
-  int h = font_h(font), lh = h + 6;
+  int h = font_h(font), lh = h + 6, dy = font_dy(font);
   GFont f = fonts_get_system_font(font);
   int rows = 0;
   for (int yy = y; yy + h <= bottom; yy += lh) rows++;
   if (rows <= 0 || !*s) return;
-  // Lay it all out at these rows' widths (past the last row, at the last row's) to see how far over it runs.
-  const char *starts[24];
-  int lines = 0;
-  for (const char *p = s; *p && lines < 24; lines++) {
-    starts[lines] = p;
-    int r = lines < rows ? lines : rows - 1;
-    p = next_line(p, f, geom_content(rc, y + r * lh, h, PAD).size.w);
+  if (rows > MAX_LINES) rows = MAX_LINES;
+  int16_t w[MAX_LINES];
+  for (int r = 0; r < rows; r++) w[r] = geom_content(rc, y + r * lh, h, PAD).size.w;
+  const Layout *L = layout(s, f, w, rows);
+  if (L->n <= rows) {
+    for (int r = 0; r < L->n; r++) {
+      GRect c = geom_content(rc, y + r * lh, h, PAD);
+      draw_span(ctx, s, L, r, font, GRect(c.origin.x, y + r * lh - dy, c.size.w, lh + 4), col, false);
+    }
+    return;
   }
-  int over = lines - rows;
-  if (over > 0) scroll_needs(over);
-  const char *p = starts[over > 0 ? (s_scroll < over ? s_scroll : over) : 0];
-  char buf[BODY_LEN];
-  for (int r = 0; r < rows && *p; r++, y += lh) {
-    GRect c = geom_content(rc, y, h, PAD);
-    const char *q = next_line(p, f, c.size.w);
-    // the last row takes the rest, cut with an ellipsis if there's still more
-    int len = r == rows - 1 ? (int)strlen(p) : (int)(q - p);
-    if (len >= (int)sizeof buf) len = sizeof buf - 1;
-    memcpy(buf, p, len); buf[len] = 0;
-    text(ctx, buf, font, GRect(c.origin.x, y - font_dy(font), c.size.w, lh + 4), GTextAlignmentLeft, col);
-    p = q;
+  GRect band = geom_content(rc, y, bottom - y, PAD);
+  int16_t bw = band.size.w;
+  L = layout(s, f, &bw, 1);
+  int over = L->n * lh - (bottom - y) + 2;
+  int off = scroll_off(over, SCROLL_V);
+  // Keep what's just above and below the window, draw, put it back.
+  Saved above, below;
+  int pad = lh + dy + 8;
+  bool clip = fb_save(ctx, GRect(band.origin.x - 2, y - pad, band.size.w + 4, pad), &above);
+  clip = fb_save(ctx, GRect(band.origin.x - 2, bottom, band.size.w + 4, pad), &below) && clip;
+  for (int i = 0; i < L->n; i++) {
+    int yi = y + i * lh - off;
+    bool whole = yi >= y && yi + h <= bottom;
+    if (clip ? (yi <= y - lh || yi >= bottom) : !whole) continue;
+    draw_span(ctx, s, L, i, font, GRect(band.origin.x, yi - dy, band.size.w, lh + 4), col, false);
   }
+  fb_restore(ctx, &below);
+  fb_restore(ctx, &above);
 }
 
-// One line that may be too long: it scrolls along a word at a time.
+// One line that may be too long: it glides sideways.
 static int line_scroll(GContext *ctx, GRect rc, int y, const char *s, const char *font, GTextAlignment al,
                        GColor col, int x_from) {
-  int h = font_h(font);
+  int h = font_h(font), dy = font_dy(font);
   GRect c = geom_content(rc, y, h, PAD);
   if (x_from > c.origin.x) { c.size.w -= x_from - c.origin.x; c.origin.x = x_from; }
   GFont f = fonts_get_system_font(font);
-  const char *p = s;
-  int words = 0;
-  while (*p && words < 40 &&
-         graphics_text_layout_get_content_size(p, f, GRect(0, 0, 600, 40), GTextOverflowModeFill, GTextAlignmentLeft).w > c.size.w) {
-    while (*p && *p != ' ') p++;
-    while (*p == ' ') p++;
-    words++;
+  int tw = graphics_text_layout_get_content_size(s, f, GRect(0, 0, 3000, 40), GTextOverflowModeFill, GTextAlignmentLeft).w;
+  if (tw <= c.size.w || c.size.w < 10) return line(ctx, rc, y, s, font, al, col, x_from);
+  int over = tw - c.size.w + 6;
+  int off = scroll_off(over, SCROLL_VX);
+  GRect box = GRect(c.origin.x - off, y - dy, tw + 8, h + dy + 6);
+  Saved left, right;
+  bool clip = fb_save(ctx, GRect(box.origin.x - 2, box.origin.y, c.origin.x - box.origin.x + 2, box.size.h), &left);
+  clip = fb_save(ctx, GRect(c.origin.x + c.size.w, box.origin.y, box.origin.x + box.size.w - c.origin.x - c.size.w + 2, box.size.h), &right) && clip;
+  if (clip) {
+    graphics_context_set_text_color(ctx, col);
+    graphics_draw_text(ctx, s, f, box, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   }
-  if (words) scroll_needs(words);
-  int skip = s_scroll < words ? s_scroll : words;
-  p = s;
-  for (int k = 0; k < skip && *p; k++) { while (*p && *p != ' ') p++; while (*p == ' ') p++; }
-  return line(ctx, rc, y, p, font, al, col, x_from);
+  fb_restore(ctx, &right);
+  fb_restore(ctx, &left);
+  if (!clip) return line(ctx, rc, y, s, font, al, col, x_from);
+  return y + h;
 }
 
-// Icon disc and title across the top of a card. Returns the row below it.
+// The title across the top of a card (its icon is already on the rail). Returns the row below it.
+#define HEADER_H 20
 static int header(GContext *ctx, GRect rc, const Card *c, GColor accent, GColor tc, int y) {
-  GRect row = geom_content(rc, y, DISC_R * 2, PAD);
-  int x = row.origin.x;
-  if (c->icon) {
-    icon_disc(ctx, c->icon, GPoint(x + DISC_R, y + DISC_R), DISC_R, accent);
-    x += DISC_R * 2 + 5;
-  }
-  if (c->title[0]) line(ctx, rc, y + DISC_R - 6, c->title, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, tc, x);
-  return y + DISC_R * 2;
+  if (c->title[0]) line_scroll(ctx, rc, y + 3, c->title, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, tc, 0);
+  return y + HEADER_H;
 }
 
 static void metric(GContext *ctx, GRect box, const char *label, const char *value, const char *vfont,
@@ -479,8 +602,7 @@ static void draw_card(GContext *ctx, Card *c) {
   // One-row cards: disc, then the line or two beside it.
   if (sz == SZ_T || sz == SZ_S) {
     GRect row = geom_content(rc, mid - DISC_R, DISC_R * 2, PAD);
-    int x = row.origin.x;
-    if (c->icon) { icon_disc(ctx, c->icon, GPoint(x + DISC_R, mid), DISC_R, accent); x += DISC_R * 2 + 5; }
+    int x = row.origin.x;   // no icon disc: the card's icon is on the rail
     if (c->kind == KIND_METRICS && sz == SZ_S) {
       GRect span = geom_content(rc, mid - 14, 30, PAD);
       int w = (span.origin.x + span.size.w - x) / 2;
@@ -591,13 +713,49 @@ static void draw_rail(GContext *ctx) {
   if (!any && g.time_mode == 0) widgets_draw(ctx);
 }
 
+// ---- Thinking dots ---------------------------------------------------------------------------
+// Three dots bouncing at the bottom while the agent works on cards. Gives up after two minutes in
+// case the "done" message never comes.
+#define BUSY_FRAME 70
+#define BUSY_MAX_MS 120000
+static AppTimer *s_busy_timer;
+static uint32_t s_busy_at;
+
+static void busy_tick(void *ctx) {
+  s_busy_timer = NULL;
+  if (g.busy && ms_now() - s_busy_at > BUSY_MAX_MS) g.busy = false;
+  ui_dirty();
+  if (g.busy) s_busy_timer = app_timer_register(BUSY_FRAME, busy_tick, NULL);
+}
+
+void ui_busy(bool on) {
+  if (on && !g.busy) s_busy_at = ms_now();
+  g.busy = on;
+  if (on && !s_busy_timer) s_busy_timer = app_timer_register(BUSY_FRAME, busy_tick, NULL);
+  ui_dirty();
+}
+
+static void busy_draw(GContext *ctx) {
+  if (!g.busy) return;
+  int cx = geo.round ? geo.center.x : geo.rail_x / 2, by = geo.screen.size.h - (geo.round ? 13 : 9);
+  uint32_t t = ms_now() - s_busy_at;
+  graphics_context_set_fill_color(ctx, ui_bg());
+  graphics_fill_rect(ctx, GRect(cx - 19, by - 11, 38, 17), 8, GCornersAll);
+  graphics_context_set_fill_color(ctx, ui_fg());
+  for (int i = 0; i < 3; i++) {
+    int32_t a = (int32_t)(((t + (uint32_t)(2 - i) * 140) % 900) * TRIG_MAX_ANGLE / 900);
+    int32_t s = sin_lookup(a);
+    int lift = s > 0 ? 6 * s / TRIG_MAX_RATIO : 0;   // up half the cycle, resting the other half
+    graphics_fill_circle(ctx, GPoint(cx - 10 + i * 10, by - lift), 3);
+  }
+}
+
 // ---- Canvas -------------------------------------------------------------------------------
 static void canvas_update(Layer *layer, GContext *ctx) {
-  s_scroll_need = 0;
+  s_frame_need = 0;
   graphics_context_set_fill_color(ctx, ui_bg());
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
   graphics_context_set_antialiased(ctx, true);
-  if (menu_covers()) { menu_draw(ctx); return; }   // nothing under the pop-up shows
   // exiting cards first so live ones sit on top
   for (int pass = 0; pass < 2; pass++)
     for (int i = 0; i < MAX_SLOTS; i++) {
@@ -609,8 +767,10 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     draw_rail(ctx);
     status_draw(ctx);
     clock_draw(ctx);
+    busy_draw(ctx);
   }
-  menu_draw(ctx);
+  s_pass_len = s_frame_need;
+  menu_draw(ctx);   // a pop-up over the face, which still shows around it
 }
 
 void ui_dirty(void) { if (s_canvas) layer_mark_dirty(s_canvas); }
@@ -654,12 +814,25 @@ void ui_apply_layout(void) {
     if (g.pending[k].size == SZ_FULL) full = true;
     if (g.pending[k].icon) icons++;
   }
+  // Icons sit level with the middle of their cards (the full-screen view keeps its fixed slots).
+  int16_t ys[MAX_SLOTS];
+  int order[MAX_SLOTS], n = 0;
+  GPoint beside[MAX_SLOTS];
+  for (int k = 0; k < g.pending_count && n < MAX_SLOTS; k++) {
+    if (!g.pending[k].icon) continue;
+    GRect r = geom_card_rect(g.pending[k].size, g.pending[k].col, g.pending[k].row);
+    int y = r.origin.y + r.size.h / 2, j = n++;
+    while (j > 0 && ys[j - 1] > y) { ys[j] = ys[j - 1]; order[j] = order[j - 1]; j--; }   // top to bottom
+    ys[j] = y; order[j] = k;
+  }
+  geom_rail_beside(ys, n, beside);
   int icon_i = 0;
   for (int k = 0; k < g.pending_count; k++) {
     Card *p = &g.pending[k];
     GRect rect = geom_card_rect(p->size, p->col, p->row);
     GPoint rail = geom_rail_point(icon_i, icons, full);
     if (p->icon) icon_i++;
+    if (!full) for (int j = 0; j < n; j++) if (order[j] == k) rail = beside[j];
     Card *c = find_live(p->id);
     if (c) {
       bool moved = !grect_equal(&c->to, &rect);
@@ -696,7 +869,7 @@ void ui_apply_layout(void) {
   g.time_mode_from = g.time_mode;
   g.time_mode = full ? 2 : (g.pending_count > 0 ? 1 : 0);
   anim_start();
-  scroll_pass(4000);   // after the cards have settled
+  scroll_pass(4000, true);   // after the cards have settled
 }
 
 void ui_dismiss_all(void) {
@@ -727,7 +900,7 @@ static void tick(struct tm *t, TimeUnits changed) {
       (t->tm_min == 0 || (g.cfg.hourly == 2 && t->tm_min == 30)))
     vibes_short_pulse();
   ui_dirty();
-  if (t->tm_min % 2 == 0) scroll_pass(1500);
+  scroll_pass(1500, false);
   comm_send_heartbeat();
 }
 
@@ -747,6 +920,7 @@ void ui_init(Window *w) {
 void ui_deinit(void) {
   tick_timer_service_unsubscribe();
   if (s_scroll_timer) { app_timer_cancel(s_scroll_timer); s_scroll_timer = NULL; }
+  if (s_busy_timer) { app_timer_cancel(s_busy_timer); s_busy_timer = NULL; }
   icons_deinit();
   clock_deinit();
   layer_destroy(s_canvas);

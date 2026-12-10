@@ -1,5 +1,6 @@
 // Cards for a context, then packed into the watch's 2×4 grid. Pure: runs in Node tests.
 // The AI agent may add cards, but never positions: the packer owns geometry.
+var text = require('./text');
 var P = require('./protocol');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
@@ -59,10 +60,11 @@ function items(pairs) {
 }
 
 // ---- cards -----------------------------------------------------------------------
+// No street addresses on the watch (text.js): the place's name is enough.
 function card(o) {
   return {
     id: o.id, kind: o.kind || KIND.TEXT, size: o.size, icon: o.icon || 0, color: o.color || COLOR.cerulean,
-    title: trim(o.title, 31), body: trim(o.body, 255), items: trim(o.items || '', 199),
+    title: trim(text.noAddress(o.title), 31), body: trim(text.noAddress(o.body), 255), items: trim(o.items || '', 199),
     value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null
   };
 }
@@ -86,7 +88,7 @@ function nextEventCard(events, now, twelve) {
   var live = e.start <= now;
   var title = live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now);
   return card({ id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
-                body: e.title + (e.location ? ' · ' + e.location : ''), prio: 9 });
+                body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: 9 });
 }
 
 function agendaCard(events, now, twelve) {

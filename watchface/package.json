@@ -207,7 +207,8 @@
       "navY",
       "navHead",
       "navImg",
-      "navSpeed"
+      "navSpeed",
+      "busy"
     ],
     "resources": {
       "media": [

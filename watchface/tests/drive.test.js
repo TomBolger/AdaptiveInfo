@@ -195,16 +195,22 @@ test('the feed: personal question, cleaned cards, a different pair every 10 minu
     { title: 'Dinner: miso salmon', body: '**20 min**, you have salmon from Tuesday\'s FreshDirect order', icon: 'fork', until: '19:00' },
     { title: 'Tree lighting', body: 'Bryant Park, 6pm tonight', icon: 'unknown' },
     { title: 'No body' },
-    { title: 'Flu shot', body: 'CVS reminder from your email: book by Friday', icon: 'alert' }
+    { title: 'Flu shot', body: 'CVS reminder from your email: book by Friday', icon: 'alert' },
+    { title: 'Holiday party', body: 'Friday at 7 at Dana\'s', icon: 'calendar' },
+    { title: 'Snow Saturday', body: '6-9 in. forecast', icon: 'mountain' },
+    { title: 'Pho Basil', body: 'Pho Basil, 177A Massachusetts Ave, Boston, MA 02115. Big bowls, 10 min away', icon: 'fork' }
   ] }, now);
-  assert.equal(cards.length, 3);
+  assert.equal(cards.length, 4, 'no cards about other days');
+  assert.equal(cards[3].body, 'Pho Basil. Big bowls, 10 min away', 'no street address');
   assert.equal(cards[0].body, '20 min, you have salmon from Tuesday\'s FreshDirect order');
   assert.equal(cards[1].icon, 'spark');
   assert.equal(new Date(cards[0].until).getHours(), 19);
   const a = feed.pick({ cards }, now, 2), b = feed.pick({ cards }, now + 600000, 2);
   assert.equal(a.length, 2);
   assert.notDeepEqual(a.map(c => c.title), b.map(c => c.title));
-  assert.equal(feed.pick({ cards }, new Date(2026, 11, 10, 19, 30).getTime(), 5).length, 2, 'dinner idea expires at 19:00');
+  assert.equal(feed.pick({ cards }, new Date(2026, 11, 10, 19, 30).getTime(), 5).length, 3, 'dinner idea expires at 19:00');
+  assert.match(q, /15:40 \(afternoon\)/);
+  assert.match(q, /news headline only as a last resort/i);
 });
 
 test('with your Gemini account linked, the feed asks it (not the API) and shows what it says', () => {
@@ -217,12 +223,37 @@ test('with your Gemini account linked, the feed asks it (not the API) and shows 
   const realEnabled = mygemini.enabled, realAsk = mygemini.ask;
   let asked = null;
   mygemini.enabled = () => true;
-  mygemini.ask = q => { asked = q; return Promise.resolve({ text: '```json\n{"cards":[{"title":"Snow Saturday","body":"6-9 in. forecast; your ski trip to Hunter is on","icon":"mountain"}]}\n```', images: [] }); };
+  mygemini.ask = q => { asked = q; return Promise.resolve({ text: '```json\n{"cards":[{"title":"Pad see ew tonight","body":"You have rice noodles and broccoli; 20 minutes","icon":"fork"}]}\n```', images: [] }); };
   feed.forget();
   return feed.get({ now: Date.now(), ctx: 'home', place: 'home', events: [] }).then(set => {
     assert.match(asked, /I'm glancing at my smartwatch/);
     assert.equal(set.source, 'my-gemini');
-    assert.equal(set.cards[0].title, 'Snow Saturday');
+    assert.equal(set.cards[0].title, 'Pad see ew tonight');
     assert.equal(feed.status().cards, 1);
   }).finally(() => { mygemini.enabled = realEnabled; mygemini.ask = realAsk; store.set({ myGemini: false, myGeminiCookies: '' }); });
+});
+
+test('busy: the watch hears "thinking" once when asks start and once when the last one ends', async () => {
+  const busy = require('../src/pkjs/busy');
+  busy._reset();
+  const heard = [];
+  busy.onChange(on => heard.push(on));
+  let finish;
+  const a = busy.track(new Promise(r => { finish = r; }));
+  const b = busy.track(Promise.reject(new Error('x'))).catch(() => {});
+  await b;
+  assert.deepEqual(heard, [true]);
+  finish(1);
+  await a;
+  assert.deepEqual(heard, [true, false]);
+  busy._reset();
+});
+
+test('no street addresses on cards', () => {
+  const text = require('../src/pkjs/text');
+  assert.equal(text.noAddress('Dinner at Shake Shack (200 Boylston St)'), 'Dinner at Shake Shack');
+  assert.equal(text.noAddress("Mani's Thai on Commonwealth Avenue has pad see ew"), "Mani's Thai has pad see ew");
+  assert.equal(text.noAddress('Bake 25 min at 400°F; serves 4'), 'Bake 25 min at 400°F; serves 4');
+  assert.equal(text.placeName("Joe's Pizza, 12 Main St, Town"), "Joe's Pizza");
+  assert.equal(text.placeName('12 Main St, Town'), '');
 });

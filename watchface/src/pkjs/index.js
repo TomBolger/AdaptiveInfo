@@ -24,6 +24,7 @@ var drive = require('./drive');
 var feed = require('./feed');
 var demo = require('./demo');
 var sender = require('./sender');
+var busy = require('./busy');
 
 var CTX = P.CTX;
 
@@ -126,6 +127,10 @@ function sendMap(bytes, force) {
     return { cmd: P.CMD.MAP, mapSeq: i, mapTotal: parts.length, mapData: p };
   }), 'map');
 }
+
+// The watch's bouncing dots while the agent is working on cards.
+function sendBusy() { sender.send({ cmd: P.CMD.BUSY, busy: busy.busy() ? 1 : 0 }, 'busy'); }
+busy.onChange(sendBusy);
 
 function sendAlts(names, force) {
   var s = names.slice(0, 5).map(function (n) { return String(n).replace(/\t/g, ' ').slice(0, 30); }).join('\t');
@@ -566,14 +571,15 @@ function render(force) {
 
 function alternatives() {
   var names = { };
-  names[CTX.IDLE] = 'Just the clock'; names[CTX.HOME] = 'At home'; names[CTX.DESK] = 'At my desk'; names[CTX.RUN] = 'Running';
-  names[CTX.WALK] = 'Walking'; names[CTX.DRIVE] = 'Driving'; names[CTX.SKI] = 'Skiing'; names[CTX.VENUE] = 'At a restaurant';
+  // The watch asks "Switch to <label>?"
+  names[CTX.IDLE] = 'Picked for you'; names[CTX.HOME] = 'Home cards'; names[CTX.DESK] = 'Desk cards'; names[CTX.RUN] = 'Running';
+  names[CTX.WALK] = 'Walking'; names[CTX.DRIVE] = 'Driving'; names[CTX.SKI] = 'Skiing'; names[CTX.VENUE] = 'Restaurant';
   names[CTX.SLEEP] = 'Sleeping';
   var actions = [];
   if (S.decision.ctx === CTX.VENUE) {
     S.venues.slice(1, 4).forEach(function (v, i) { actions.push({ type: 'venue', idx: i + 1, label: v.name }); });
   } else if (S.venues.length) {
-    actions.push({ type: 'venue', idx: 0, label: S.venues[0].name });
+    actions.push({ type: 'venue', idx: 0, label: S.venues[0].name });   // "Switch to Joe's Pizza?": you're there
   }
   S.decision.alts.forEach(function (c) {
     if (actions.length < 4 && c !== CTX.VENUE) actions.push({ type: 'ctx', ctx: c, label: names[c] });
@@ -615,6 +621,7 @@ function onEvent(evt, arg) {
     case P.EVT.HELLO:
       sendCfg();
       sendRail(true);
+      sendBusy();
       if (settings().demo) showDemo(true);
       else { render(true); beat(true); }
       break;
