@@ -291,4 +291,38 @@ function test() {
   return call('Say hello as one card titled "Agent ready" with a 6-word body.', {});
 }
 
-module.exports = { ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+// ---- The models each company offers you, listed live from its API with your key (for settings) ----
+var modelCache = {};
+var NOT_CHAT = /audio|realtime|tts|transcribe|image|embedding|moderation|search|dall|whisper|babbage|davinci|instruct|computer|codex/i;
+function models(who) {
+  var s = store.get(), hit = modelCache[who];
+  if (hit && Date.now() - hit.at < 3600000) return Promise.resolve(hit.list);
+  var get = function (url, headers) {
+    return net.request('GET', url, { headers: headers, timeoutMs: 15000, full: true }).then(function (r) {
+      var j = null;
+      try { j = JSON.parse(r.text); } catch (e) {}
+      if (r.status >= 200 && r.status < 300 && j) return j;
+      throw new Error(NAMES[who] + ': ' + (j && j.error && j.error.message ? String(j.error.message).slice(0, 120) : 'HTTP ' + r.status));
+    });
+  };
+  var p;
+  if (who === 'claude' && s.claudeKey) {
+    p = get('https://api.anthropic.com/v1/models?limit=100', { 'x-api-key': s.claudeKey, 'anthropic-version': '2026-10-21',
+                                                               'anthropic-dangerous-direct-browser-access': 'true' })
+      .then(function (j) { return (j.data || []).map(function (m) { return { id: m.id, name: m.display_name || m.id }; }); });
+  } else if (who === 'openai' && s.openaiKey) {
+    p = get('https://api.openai.com/v1/models', { Authorization: 'Bearer ' + s.openaiKey }).then(function (j) {
+      return (j.data || []).filter(function (m) { return /^(gpt|o\d|chatgpt)/.test(m.id) && !NOT_CHAT.test(m.id); })
+        .sort(function (a, b) { return (b.created || 0) - (a.created || 0); }).map(function (m) { return { id: m.id, name: m.id }; });
+    });
+  } else if (who === 'gemini' && s.geminiKey) {
+    p = get('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { 'x-goog-api-key': s.geminiKey }).then(function (j) {
+      return (j.models || []).filter(function (m) {
+        return (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0 && !NOT_CHAT.test(m.name);
+      }).map(function (m) { return { id: String(m.name).replace(/^models\//, ''), name: m.displayName || m.name }; });
+    });
+  } else return Promise.reject(new Error('no ' + (NAMES[who] || who) + ' key'));
+  return p.then(function (list) { modelCache[who] = { at: Date.now(), list: list.slice(0, 60) }; return modelCache[who].list; });
+}
+
+module.exports = { models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };

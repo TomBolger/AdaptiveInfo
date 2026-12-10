@@ -51,6 +51,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       c->icon = i32(it, MESSAGE_KEY_icon, 0);
       c->color = i32(it, MESSAGE_KEY_color, 0);
       c->value = i32(it, MESSAGE_KEY_value, -1);
+      c->photo = i32(it, MESSAGE_KEY_photo, 0);
       copy_str(c->title, TITLE_LEN, dict_find(it, MESSAGE_KEY_title));
       copy_str(c->body, BODY_LEN, dict_find(it, MESSAGE_KEY_body));
       copy_str(c->items, ITEMS_LEN, dict_find(it, MESSAGE_KEY_items));

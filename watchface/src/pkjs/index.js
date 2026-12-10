@@ -33,6 +33,7 @@ var trips = require('./trips');
 var chats = require('./chats');
 var notes = require('./notes');
 var talk = require('./talk');
+var gplaces = require('./gplaces');
 
 var CTX = P.CTX;
 
@@ -122,7 +123,7 @@ function sendLayout(layout, force) {
   var msgs = [{ cmd: P.CMD.BEGIN, ctx: layout.ctx, count: layout.cards.length, railColor: layout.railColor, calm: layout.calm ? 1 : 0 }];
   layout.cards.forEach(function (c) {
     msgs.push({ cmd: P.CMD.CARD, cid: c.id, kind: c.kind, size: c.size, col: c.col, row: c.row, icon: c.icon,
-                color: c.color, value: c.value, title: c.title, body: c.body, items: c.items });
+                color: c.color, value: c.value, title: c.title, body: c.body, items: c.items, photo: c.photo || 0 });
   });
   msgs.push({ cmd: P.CMD.COMMIT });
   sender.sendAll(msgs, 'layout');
@@ -335,9 +336,11 @@ function contextData() {
   return Promise.all(jobs).then(maybeAgent);
 }
 
-// ---- the feed: cards picked for you when nothing else needs the screen ---------------------------
+// ---- the agent's check-in (feed.js): it sets the rules and builds its own cards -------------------
+// How many of its cards each context has room for. Where you're busy only its 8+ cards show (compose.js).
 var FEED_CTX = {};
-FEED_CTX[CTX.IDLE] = 2; FEED_CTX[CTX.HOME] = 2; FEED_CTX[CTX.DESK] = 1; FEED_CTX[CTX.WALK] = 1;
+FEED_CTX[CTX.IDLE] = 3; FEED_CTX[CTX.HOME] = 3; FEED_CTX[CTX.DESK] = 2; FEED_CTX[CTX.WALK] = 2;
+FEED_CTX[CTX.RUN] = 1; FEED_CTX[CTX.SKI] = 1; FEED_CTX[CTX.VENUE] = 1;
 
 function placeNow() {
   var s = settings();
@@ -347,16 +350,64 @@ function placeNow() {
   return '';
 }
 
-// Doesn't hold up the beat: My Gemini can take half a minute. The cards show when they arrive.
-function maybeFeed() {
+// What the face would show on its own right now, for the agent to weigh: its own cards, not the agent's.
+function candidates() {
+  if (!S.lastData) return [];
+  var seen = {};
+  return composer.build(Object.assign({}, S.lastData, { feed: [], boost: {}, hidden: [] })).filter(function (c) {
+    if (!c.rate || /^idea\./.test(c.rate) || seen[c.rate]) return false;
+    seen[c.rate] = true;
+    return true;
+  }).map(function (c) {
+    return { key: c.rate, title: String(c.title || (c.items || '').split('\t')[0] || '').slice(0, 40), body: c.body || '', prio: c.prio };
+  });
+}
+
+// The topics the agent named for its cards, with what you did with them.
+function agentTopics(R) {
+  return ratings.list(null, R).filter(function (t) { return t.agent; }).map(function (t) {
+    return { key: t.key, label: t.label, shown: t.stats.shown, dismissed: t.stats.dismissed, hidden: t.stats.hidden, score: ratings.score(R, t.key) };
+  });
+}
+
+// Doesn't hold up the beat: a check-in can take half a minute. Its cards show when they arrive.
+function maybeFeed(force) {
   var ctx = S.decision.ctx;
-  if (!FEED_CTX[ctx] && S.showAll !== ctx) return;
-  feed.get({ now: now(), ctx: P.CTX_NAMES[ctx], pos: S.pos, place: placeNow(), weather: S.weather,
-             events: calendar.upcoming(now(), 12 * 3600000), ratings: settings().ratings }).then(function (set) {
-    var before = JSON.stringify(S.feed && S.feed.cards);
+  if (ctx === CTX.SLEEP || drive.active()) return;
+  var R = settings().ratings || {};
+  feed.get({ now: now(), ctx: P.CTX_NAMES[ctx], pos: S.pos, place: placeNow(), weather: S.weather, force: !!force,
+             events: calendar.upcoming(now(), 12 * 3600000), ratings: R, candidates: candidates(), topics: agentTopics(R) }).then(function (set) {
+    var before = JSON.stringify(S.feed);
     S.feed = set;
-    if (set && JSON.stringify(set.cards) !== before) render();
+    if (set && JSON.stringify(set) !== before) { render(); lookUpPlaces(set.cards); }
   }).catch(function (e) { log('feed: ' + e.message); });
+}
+
+// A card that names a place gets what Google Maps knows about it (rating, reviews, how far, a photo)
+// when you have a Maps key. The agent chose the place and what to show; this only fetches it.
+S.found = {};
+function lookUpPlaces(cards) {
+  if (!settings().mapsKey) return;
+  (cards || []).forEach(function (c) {
+    if (!c.place || S.found[c.place] !== undefined) return;
+    S.found[c.place] = null;
+    gplaces.find(c.place, S.pos).then(function (info) {
+      S.found[c.place] = info;
+      render();
+    }).catch(function (e) { log('place ' + c.place + ': ' + e.message); });
+  });
+}
+
+// The agent's picks for now, with what Google Maps found for their places.
+function feedNow(ctx, n, R) {
+  return feed.pick(S.feed, now(), n, R, P.CTX_NAMES[ctx]).map(function (c) {
+    var info = c.place && S.found[c.place];
+    if (!info) return c;
+    var km = S.pos && info.lat != null ? geo.distance(S.pos, { lat: info.lat, lon: info.lon }) / 1000 : null;
+    var wants = c.show || [];
+    return Object.assign({}, c, { found: { rating: info.rating, count: info.count, km: km,
+                                           photo: wants.indexOf('photo') >= 0 && info.photo ? info.photo : null } });
+  });
 }
 
 // Once you've linked your Gemini account, a broken link is shown, not hidden.
@@ -453,6 +504,36 @@ function sendImg(pic, force) {
     msgs.push(m);
   }
   sender.sendAll(msgs, 'img');
+}
+
+// A card the agent built with a photo: the photo goes to the watch's second picture slot, cut to
+// the banner across the card's top (ui_banner_h in ui.c, plus the outline). One photo at a time.
+var BANNER_H = {};
+BANNER_H[P.SIZE.M] = 40; BANNER_H[P.SIZE.FULL] = 84;
+function sendPhoto(layout, force) {
+  var c = layout.cards.filter(function (x) { return x.photo && x.photoKey && x.size !== P.SIZE.T && x.size !== P.SIZE.S; })[0];
+  var w = platform() === 'emery' ? 160 : 200, h = c ? (BANNER_H[c.size] || 62) + 2 : 0;
+  var key = c ? c.photoKey + ':' + w + 'x' + h + ':' + c.id : 'none';
+  if (!force && key === S.lastPhoto) return;
+  if (!c) {
+    if (S.lastPhoto && S.lastPhoto !== 'none') sender.send({ cmd: P.CMD.IMG, imgSlot: 1, imgSeq: 0, imgTotal: 0 }, 'photo');
+    S.lastPhoto = 'none';
+    return;
+  }
+  S.lastPhoto = key;
+  (c.photoKey === 'demo' ? Promise.resolve(demo.photo(w, h)) : gplaces.picture(c.photoKey, w, h)).then(function (pic) {
+    if (S.lastPhoto !== key) return;
+    var CH = 1000, n = Math.ceil(pic.data.length / CH), msgs = [];
+    for (var i = 0; i < n; i++) {
+      var m = { cmd: P.CMD.IMG, imgSlot: 1, imgSeq: i, imgTotal: n, imgData: Array.prototype.slice.call(pic.data.subarray(i * CH, (i + 1) * CH)) };
+      if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; m.imgId = c.id; }
+      msgs.push(m);
+    }
+    sender.sendAll(msgs, 'photo');
+  }).catch(function (e) {
+    log('photo: ' + e.message);
+    setTimeout(function () { if (S.lastPhoto === key) S.lastPhoto = null; }, 10 * 60000);   // try again in a while
+  });
 }
 
 // ---- driving ------------------------------------------------------------------------------------
@@ -570,7 +651,7 @@ function screen() {
 }
 
 function minutesText(m) { return m < 90 ? m + ' minutes' : Math.round(m / 60) + ' hours'; }
-function label(key) { var c = ratings.CATALOG.filter(function (x) { return x.key === key; })[0]; return c ? c.label : null; }
+function label(key) { return ratings.labelOf(key); }
 
 function findPlace(name) {
   var n = String(name).toLowerCase().trim(), list = knownPlaces();
@@ -622,6 +703,7 @@ function act(a, cards) {
     var list = hiddenNow().filter(function (h) { return h.key !== key; });
     list.push({ key: key, title: c.title, until: now() + min * 60000 });
     store.setJson(HIDDEN, list);
+    if (/^idea\./.test(key)) ratings.feedback(key, 'hidden');
     if (!settings().demo) render(true);
     return 'Hid "' + c.title + '" for ' + minutesText(min) + '.';
   }
@@ -782,13 +864,14 @@ function render(force) {
     ski: { name: S.ski && S.ski.name, lifts: nearestLifts() },
     map: m ? m.card : null, agent: S.agent.cards, idleCards: S.showAll === ctx ? 'both' : s.idleCards,
     drive: drive.active() ? { to: drive.dest() ? drive.dest().name : '' } : null,
-    feed: FEED_CTX[ctx] || S.showAll === ctx ? feed.pick(S.feed, now(), FEED_CTX[ctx] || 2, s.ratings) : [],
-    feedAll: feed.live(S.feed, now(), s.ratings), ratings: s.ratings || {}, linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
+    feed: FEED_CTX[ctx] || S.showAll === ctx ? feedNow(ctx, FEED_CTX[ctx] || 2, s.ratings) : [],
+    feedAll: feed.live(S.feed, now(), s.ratings), boost: feed.boost(S.feed, now()), ratings: s.ratings || {}, linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
     trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
     signals: s.signals === false ? [] : signals.collect(signalState()),
     hidden: hiddenNow().map(function (h) { return h.key; })
   };
+  S.lastData = data;
   var layout = dismissedFilter(composer.compose(data), ctx);
   ratings.saw(layout.cards, now());
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
@@ -796,6 +879,7 @@ function render(force) {
   // the picture goes before the layout that shows it (while driving, drive.js sends its own)
   if (!drive.active()) sendImg(hasMap && m.pic ? m.pic : null, force);
   sendLayout(layout, force);
+  sendPhoto(layout, force);
   sendAlts(alternatives(), force);
 }
 
@@ -901,12 +985,14 @@ function onEvent(evt, arg, payload) {
       store.setJson('ai.plan', null);
       feed.forget(true);
       if (S.trip) S.trip.at = 0;
-      if (settings().demo) { S.demoIndex++; showDemo(true); } else { beat(true); maybeFeed(); }
+      if (settings().demo) { S.demoIndex++; showDemo(true); } else { beat(true); maybeFeed(true); }
       break;
     case P.EVT.DISMISS: {
       var ids = {};
       try { (JSON.parse(S.lastLayout || '{}').cards || []).forEach(function (c) { ids[c.id] = true; }); } catch (e) {}
       S.dismissed = { ctx: S.decision.ctx, ids: ids };
+      // The agent hears which of its topics you waved away, and builds fewer of them.
+      screenCards().forEach(function (c) { if (c.rate && /^idea\./.test(c.rate)) ratings.feedback(c.rate, 'dismissed'); });
       log('cards dismissed until there is a new reason');
       if (!settings().demo) render(true);
       break;
@@ -960,6 +1046,7 @@ function showDemo(force) {
   var layout = composer.compose(sc.data);
   if (sc.map) sendMap(maps.encode(sc.map.center, sc.map.radius, sc.map.layers), force);
   sendLayout(layout, force);
+  sendPhoto(layout, force);
   S.altActions = sc.alts.map(function (l) { return { type: 'demo', label: l }; });
   sendAlts(sc.alts, force);
   log('demo: ' + sc.name);
@@ -990,7 +1077,7 @@ function status() {
     ski: S.ski ? { ski: S.ski.ski, name: S.ski.name } : null,
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
-    agent: { provider: agent.name(), used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
+    agent: { id: agent.provider(), provider: agent.name(), used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
     mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
     drive: drive.status(), feed: feed.status(),
     plan: S.plan, trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
@@ -1109,6 +1196,22 @@ if (typeof Pebble !== 'undefined') {
           store.setJson(HIDDEN, []);
           render(true);
           e.respond({ hidden: [] });
+          return;
+        case 'models': {   // what the chosen company offers, listed live (settings polls until it's here)
+          var who = String(m.provider || '');
+          S.models = S.models || {};
+          if (!S.models[who] || S.models[who].error && m.retry) {
+            S.models[who] = { pending: true };
+            agent.models(who).then(function (list) { S.models[who] = { list: list }; },
+                                   function (err) { S.models[who] = { error: err.message }; });
+          }
+          e.respond(S.models[who]);
+          return;
+        }
+        case 'checkin':    // "Check in now"
+          feed.forget(true);
+          maybeFeed(true);
+          e.respond(status());
           return;
         case 'testAgent':
           agent.test().then(function (c) { S.agent.error = c.length ? null : 'empty answer'; })

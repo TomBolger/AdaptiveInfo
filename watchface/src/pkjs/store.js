@@ -40,7 +40,8 @@ var DEFAULTS = {
   contexts: { desk: true, run: true, walk: true, drive: true, ski: true, venue: true, sleep: true },
   geminiKey: '',
   geminiModel: 'gemini-3.1-flash-lite',
-  agentProvider: 'auto',   // auto | gemini | claude | openai: which of your keys writes the cards
+  agentProvider: 'auto',   // auto | mygemini | gemini | claude | openai: who checks in and writes the cards
+  checkinMin: 30,          // minutes between the agent's check-ins; the rules run the face in between
   claudeKey: '',
   claudeModel: 'claude-opus-5-5',
   openaiKey: '',

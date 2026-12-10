@@ -102,6 +102,28 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <h2>Right now</h2>
 <div class="card status" id="now">—</div>
 
+<h2>The agent</h2>
+<div class="card">
+  <p class="hint">The face's rules pick cards every minute on their own. With an AI, an agent also <b>checks in</b> now and then: it reads
+    your day, tells the rules what matters until next time (more of this card, less of that) and builds cards of its own: a place with
+    its Google Maps photo and stars, a reminder, an idea. Between check-ins the rules carry on with what it said.</p>
+  <div class="row"><label for="feed">Let the agent check in</label><input type="checkbox" id="feed"></div>
+  <div class="stack" id="whoBox">
+    <label for="agentProvider"><b>Who</b></label>
+    <select id="agentProvider"></select>
+    <p class="hint" id="whoHint"></p>
+    <div class="row" id="modelRow"><label for="modelPick">Model</label><select id="modelPick" style="width:60%"></select></div>
+    <div class="row" id="modelOtherRow" style="display:none"><label for="modelOther">Model id</label><input type="text" id="modelOther" style="width:60%"></div>
+  </div>
+  <p class="hint" id="noAgent" style="display:none">Add an AI key under <i>Your keys</i>, or link your Gemini account, and the agent can
+    start checking in. Until then the rules run the face alone.</p>
+  <div class="row"><label for="checkinMin">Check in every</label>
+    <select id="checkinMin"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">hour</option>
+      <option value="120">2 hours</option><option value="240">4 hours</option></select></div>
+  <p class="hint" id="checkinInfo"></p>
+  <span><button class="ghost" id="checkinNow">Check in now</button></span>
+</div>
+
 <svg id="preview" width="180" height="180" viewBox="0 0 260 260"></svg>
 
 <h2>Clock</h2>
@@ -130,7 +152,6 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <div class="row"><label for="w2">Bottom</label><select id="w2" class="widget"></select></div>
   <div class="row"><label for="idleCards">Cards anyway</label>
     <select id="idleCards"><option value="none">None (just the time)</option><option value="weather">Weather</option><option value="next">Next event</option><option value="both">Weather + next event</option></select></div>
-  <div class="row"><label for="feed">Cards picked for you (headlines, dinner ideas, what's on nearby) from your Gemini account or your AI key</label><input type="checkbox" id="feed"></div>
   <div class="row"><label for="signals">Cards about where you are and what's coming (tides, exchange rates abroad, rain in 20 minutes, air quality, meteor showers, your parked car...). Free services, no keys</label><input type="checkbox" id="signals"></div>
   <div class="row"><label for="stepGoal">Daily step goal (for the evening nudge)</label><input type="number" id="stepGoal" min="1000" max="50000" step="500"></div>
   <div class="row"><label for="statusIcons">Show when the phone is away or quiet time is on</label><input type="checkbox" id="statusIcons"></div>
@@ -143,8 +164,9 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <summary>Your score for each card type <span id="ratingsCount" class="hint"></span></summary>
   <p class="hint">Most recently shown first. 0 leaves it to the face; up makes a type show more, down less.
     <b>+10 pins it</b>: on screen whenever there's one to show (in every context but sleep and the full-screen driving view);
-    with more than 3 pinned, the 3 most useful of them stay pinned. <b>−10 never shows it again</b>. Picked-for-you
-    scores are passed on to the AI too.</p>
+    with more than 3 pinned, the 3 most useful of them stay pinned. <b>−10 never shows it again</b>. Your
+    scores are passed on to the agent too. The agent names its own kinds of card (place reviews, cooking, a show tonight...); they
+    appear here as it makes them, with how often you dismissed or hid them. It hears that, and so does −10.</p>
   <div id="ratings"></div>
 </details>
 
@@ -247,31 +269,24 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <h2>Your keys (bring your own)</h2>
 <div class="card">
-  <div class="stack">
-    <label for="agentProvider"><b>Which AI writes your cards</b>: what to order, mountain news, meeting prep, your plan for the day.</label>
-    <p class="hint">Add a key for any of the three; <i>Automatic</i> uses the first one you added. Each answer is a plain API call: it doesn't
-      show up in your ChatGPT, Claude or Gemini chats.</p>
-    <select id="agentProvider"><option value="auto">Automatic</option><option value="openai">ChatGPT (OpenAI)</option><option value="claude">Claude (Anthropic)</option><option value="gemini">Gemini (Google)</option></select>
-  </div>
+  <p class="hint">Each answer is a plain API call with your key: it doesn't show up in your ChatGPT, Claude or Gemini chats. Pick which
+    one the agent uses, and its model, under <i>The agent</i>.</p>
   <div class="stack">
     <label for="openaiKey"><b>OpenAI API key</b> (ChatGPT)</label>
     <p class="hint">platform.openai.com → API keys. Paid by usage, separate from a ChatGPT Plus subscription. Stored only on this phone.</p>
     <input type="password" id="openaiKey" placeholder="sk-…" autocomplete="off">
-    <div class="row"><label for="openaiModel">Model</label><input type="text" id="openaiModel" style="width:60%"></div>
     <div class="row"><label for="openaiQuickModel">Quick model (shake menu); empty: the model above</label><input type="text" id="openaiQuickModel" style="width:45%"></div>
   </div>
   <div class="stack">
     <label for="claudeKey"><b>Anthropic API key</b> (Claude)</label>
     <p class="hint">platform.claude.com → API keys. Paid by usage, separate from a Claude subscription. Stored only on this phone.</p>
     <input type="password" id="claudeKey" placeholder="sk-ant-…" autocomplete="off">
-    <div class="row"><label for="claudeModel">Model</label><input type="text" id="claudeModel" style="width:60%"></div>
     <div class="row"><label for="claudeQuickModel">Quick model (shake menu); empty: the model above</label><input type="text" id="claudeQuickModel" style="width:45%"></div>
   </div>
   <div class="stack">
     <label for="geminiKey"><b>Gemini API key</b></label>
     <p class="hint">Free at aistudio.google.com → Get API key. Stored only on this phone.</p>
     <input type="password" id="geminiKey" placeholder="AIza…" autocomplete="off">
-    <div class="row"><label for="geminiModel">Model</label><input type="text" id="geminiModel" style="width:60%"></div>
   </div>
   <div class="stack">
     <div class="row"><label for="agentDailyLimit">Max AI calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
@@ -286,8 +301,8 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <div class="stack">
     <label for="mapsKey"><b>Google Maps Platform key</b>: the map picture and live traffic on trip cards, the moving map while you
       drive, and better address lookups.</label>
-    <p class="hint">console.cloud.google.com, enable <i>Maps Static API</i>, <i>Routes API</i> and <i>Geocoding API</i>, then create a key
-      (restrict it to those three). Your PebbleMaps key works if it has them. Without a key, trips still get a drawn route from the public
+    <p class="hint">console.cloud.google.com, enable <i>Maps Static API</i>, <i>Routes API</i>, <i>Geocoding API</i> and
+      <i>Places API (New)</i> (for the agent's place cards: rating, reviews and a photo), then create a key (restrict it to those four). Your PebbleMaps key works if it has them. Without a key, trips still get a drawn route from the public
       OSRM router and OpenStreetMap lookups, but no map picture and no traffic. Turn-by-turn works either way; without a key the
       driving map is drawn from OpenStreetMap roads.</p>
     <input type="password" id="mapsKey" placeholder="optional" autocomplete="off">
@@ -307,7 +322,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentProvider', 'openaiKey', 'openaiModel', 'claudeKey', 'claudeModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'checkinMin'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -318,6 +333,7 @@ function place(p) { return p ? p.lat.toFixed(4) + ', ' + p.lon.toFixed(4) : 'not
 function render(st) {
   state = st;
   var s = st.settings;
+  renderAgent(st);
   FIELDS.forEach(function (f) {
     var e = el(f); if (!e || e === document.activeElement) return;
     if (e.type === 'checkbox') e.checked = !!s[f]; else e.value = s[f] == null ? '' : String(s[f]);
@@ -355,6 +371,8 @@ function render(st) {
   el('now').innerHTML = lines.join('<br>');
   renderGem(st);
   renderRatings(st);
+  renderModels(st);
+  renderCheckin(st);
   el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' + (st.agent.provider ? ' (' + st.agent.provider + ')' : '') : '');
 }
 
@@ -363,10 +381,100 @@ FIELDS.forEach(function (f) {
   e.onchange = function () {
     var v = e.type === 'checkbox' ? e.checked : (e.type === 'number' ? Number(e.value) : e.value.trim());
     if (v === 'true') v = true; else if (v === 'false') v = false;
+    if (f === 'checkinMin') v = Number(v);
     var patch = {}; patch[f] = v;
     send({ type: 'set', patch: patch });
   };
 });
+
+// ---- the agent: who checks in, with which model, how often ------------------------------
+var WHO = [['mygemini', 'Your Gemini account (signed in)'], ['claude', 'Claude (Anthropic)'], ['openai', 'ChatGPT (OpenAI)'], ['gemini', 'Gemini API (Google)']];
+var MODEL_FIELD = { claude: 'claudeModel', openai: 'openaiModel', gemini: 'geminiModel' };
+function available(s, st) {
+  return { mygemini: !!(s.myGemini && st.myGeminiCookieSet), claude: !!s.claudeKey, openai: !!s.openaiKey, gemini: !!s.geminiKey };
+}
+// The choices appear once you have a key or a session for them; Automatic is always there.
+function renderAgent(st) {
+  var s = st.settings, have = available(s, st), sel = el('agentProvider');
+  var opts = [['auto', 'Automatic']].concat(WHO.filter(function (w) { return have[w[0]] || s.agentProvider === w[0]; }).map(function (w) {
+    return [w[0], w[1] + (have[w[0]] ? '' : ' (no key)')];
+  }));
+  var html = opts.map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('');
+  if (sel.innerHTML !== html) sel.innerHTML = html;
+  var any = opts.length > 1;
+  el('whoBox').style.display = any ? '' : 'none';
+  el('noAgent').style.display = any ? 'none' : '';
+}
+// The model list for whichever company the agent uses now (Automatic: the key it picked).
+function current(st) {
+  var s = st.settings;
+  if (s.agentProvider && s.agentProvider !== 'auto') return s.agentProvider;
+  return st.feed && st.feed.source === 'my-gemini' ? 'mygemini' : st.agent.id || null;
+}
+var modelLists = {}, modelAsked = {};
+function renderModels(st) {
+  var who = current(st), field = MODEL_FIELD[who], s = st.settings;
+  el('whoHint').textContent = who === 'mygemini' ? 'Asks your own Gemini, with what it knows about you; its model is whatever gemini.google.com uses.' :
+    s.agentProvider === 'auto' && who ? 'Automatic: ' + (who === 'mygemini' ? 'your Gemini account' : (st.agent.provider || who)) + ' right now.' : '';
+  el('modelRow').style.display = field ? '' : 'none';
+  if (!field) { el('modelOtherRow').style.display = 'none'; return; }
+  if (!modelLists[who] && !modelAsked[who]) askModels(who, 0);
+  var list = (modelLists[who] && modelLists[who].list) || [], now = s[field] || '';
+  var ids = list.map(function (m) { return m.id; });
+  var html = (now && ids.indexOf(now) < 0 ? '<option value="' + esc(now) + '">' + esc(now) + '</option>' : '') +
+    list.map(function (m) { return '<option value="' + esc(m.id) + '">' + esc(m.name === m.id ? m.id : m.name + ' · ' + m.id) + '</option>'; }).join('') +
+    '<option value="__other">Other…</option>' +
+    (modelLists[who] && modelLists[who].pending ? '<option disabled>Listing models…</option>' : '') +
+    (modelLists[who] && modelLists[who].error ? '<option disabled>' + esc(modelLists[who].error) + '</option>' : '');
+  var sel = el('modelPick');
+  if (sel !== document.activeElement && sel.innerHTML !== html) sel.innerHTML = html;
+  if (sel.value !== '__other' && sel !== document.activeElement) sel.value = now;
+}
+function askModels(who, n) {
+  modelAsked[who] = true;
+  Pebble.sendMessage('pkjs', { type: 'models', provider: who, retry: n === 0 }).then(function (r) {
+    modelLists[who] = r || { error: 'no answer' };
+    if (r && r.pending && n < 12) setTimeout(function () { askModels(who, n + 1); }, 1500);
+    if (state) renderModels(state);
+  });
+}
+el('modelPick').onchange = function () {
+  var who = current(state), field = MODEL_FIELD[who], v = el('modelPick').value;
+  if (!field) return;
+  if (v === '__other') { el('modelOtherRow').style.display = ''; el('modelOther').value = state.settings[field] || ''; el('modelOther').focus(); return; }
+  el('modelOtherRow').style.display = 'none';
+  var p = {}; p[field] = v; send({ type: 'set', patch: p });
+};
+el('modelOther').onchange = function () {
+  var who = current(state), field = MODEL_FIELD[who], v = el('modelOther').value.trim();
+  if (!field || !v) return;
+  var p = {}; p[field] = v; send({ type: 'set', patch: p });
+};
+function hm(ms) { return new Date(ms).toTimeString().slice(0, 5); }
+function renderCheckin(st) {
+  var f = st.feed || {}, lines = [], labels = {};
+  (st.cardTypes || []).forEach(function (t) { labels[t.key] = t.label; });
+  if (!st.settings.feed) lines.push('Off: the rules run the face alone.');
+  else if (!f.source) lines.push('No one to check in yet.');
+  else {
+    lines.push(f.at ? 'Last check-in ' + hm(f.at) + ' (' + (f.source === 'my-gemini' ? 'your Gemini account' : st.agent.provider || 'AI') + '), next about ' +
+      hm(f.at + (f.error ? 15 : f.every) * 60000) + '. ' + f.cards + ' card' + (f.cards === 1 ? '' : 's') + ' of its own.' : 'Checks in on the next update.');
+    if (f.why) lines.push('Its read on things: ' + esc(f.why));
+    var b = Object.keys(f.boost || {});
+    if (b.length) lines.push('Told the rules: ' + b.map(function (k) { var v = f.boost[k]; return esc(labels[k] || k) + ' ' + (v > 0 ? '+' + v : '−' + (-v)); }).join(', ') + '.');
+    if (f.digestAt) lines.push('What your Gemini account says about your day: read ' + hm(f.digestAt) + '.');
+    if (f.error) lines.push('Last problem: ' + esc(f.error));
+  }
+  el('checkinInfo').innerHTML = lines.join('<br>');
+  el('checkinNow').disabled = !st.settings.feed || !f.source;
+}
+el('checkinNow').onclick = function () {
+  el('checkinNow').textContent = 'Checking in…';
+  send({ type: 'checkin' }).then(function () {
+    [8000, 25000, 50000].forEach(function (ms) { setTimeout(function () { send({ type: 'get' }); }, ms); });
+    setTimeout(function () { el('checkinNow').textContent = 'Check in now'; }, 8000);
+  });
+};
 
 // ---- card type scores ------------------------------------------------------------------
 var rates = null, ratesPending = 0;
@@ -386,7 +494,8 @@ function renderRatings(st) {
     if (v) set++;
     var row = document.createElement('div');
     row.className = 'rate' + (v <= -10 ? ' never' : '');
-    row.innerHTML = '<span class="name">' + esc(t.label) + '<small>' + ago(t.seen) + '</small></span><button aria-label="Less">▼</button>' +
+    var by = t.agent ? ' · the agent\'s' + (t.stats ? ': shown ' + t.stats.shown + ', dismissed ' + t.stats.dismissed + ', hidden ' + t.stats.hidden : '') : '';
+    row.innerHTML = '<span class="name">' + esc(t.label) + '<small>' + ago(t.seen) + esc(by) + '</small></span><button aria-label="Less">▼</button>' +
                     '<span class="score' + (v >= 10 ? ' pin' : v <= -10 ? ' never' : '') + '">' + scoreText(v) + '</span><button aria-label="More">▲</button>';
     var b = row.querySelectorAll('button');
     b[0].disabled = v <= -10; b[1].disabled = v >= 10;

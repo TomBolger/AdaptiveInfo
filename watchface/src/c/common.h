@@ -10,7 +10,7 @@ enum {
   CMD_CFG = 5,     // theme, anim, showDate, dbl, vibe
   CMD_RAIL = 6,    // wxIcon, wxText: idle complications
   CMD_ALTS = 7,    // alts: "a\tb\tc" choices for "Different cards?"
-  CMD_IMG = 8,     // imgSeq/imgTotal/imgData (+ imgW/imgH/imgPal/imgId first): 4-bit map picture
+  CMD_IMG = 8,     // imgSeq/imgTotal/imgData (+ imgW/imgH/imgPal/imgId first): 4-bit picture; imgSlot 1: a card's photo
   CMD_NAV = 9,     // nav*: the driving view's next turn, time left, where you are on the picture
   CMD_BUSY = 10,   // busy: 1 while the agent is working on cards (bouncing dots), 0 when done
   CMD_ASK = 11,    // qText/qId/qIcon: the agent's next yes/no question; no qText: done, qSay to show
@@ -43,7 +43,7 @@ enum {
 // Contexts (rail colour/behaviour hints; keep in sync with src/pkjs/protocol.js)
 enum { CTX_IDLE = 0, CTX_HOME, CTX_DESK, CTX_RUN, CTX_WALK, CTX_DRIVE, CTX_SKI, CTX_VENUE, CTX_SLEEP, CTX_TRAVEL };
 
-enum { KIND_TEXT = 0, KIND_METRICS = 1, KIND_LIST = 2, KIND_MAP = 3, KIND_NAV = 4, KIND_HOURLY = 5 };
+enum { KIND_TEXT = 0, KIND_METRICS = 1, KIND_LIST = 2, KIND_MAP = 3, KIND_NAV = 4, KIND_HOURLY = 5, KIND_RICH = 6 };
 // Weather conditions with the Weather app's icons (keep in sync with src/pkjs/protocol.js)
 enum { WX_SUN, WX_PARTLY, WX_CLOUDY, WX_LIGHT_RAIN, WX_HEAVY_RAIN, WX_LIGHT_SNOW, WX_HEAVY_SNOW, WX_RAIN_SNOW, WX_GENERIC, WX_COUNT };
 enum { SZ_T = 0, SZ_Q = 1, SZ_S = 2, SZ_M = 3, SZ_L = 4, SZ_V3 = 5, SZ_V4 = 6, SZ_FULL = 7 };
@@ -84,7 +84,8 @@ typedef struct {
   bool used;
   uint8_t id, kind, size, col, row, icon;
   uint8_t color;   // GColor8 argb
-  int16_t value;   // map: heading in degrees (-1 none); metrics: progress
+  int16_t value;   // map: heading in degrees (-1 none); metrics: progress; rich: stars x10 (-1 none)
+  uint8_t photo;   // rich: shows picture `photo` when its id is this card's
   char title[TITLE_LEN];
   char body[BODY_LEN];
   char items[ITEMS_LEN];
@@ -140,6 +141,8 @@ typedef struct {
   uint16_t map_stage_len;
   GBitmap *img;                   // a map picture (Google Static Maps): the trip card's or the driving view's
   uint16_t img_id;                // which picture it is (the driving view's puck positions name one)
+  GBitmap *photo;                 // a photo for a rich card the agent built (a Google Maps place's)
+  uint16_t photo_id;              // ... the card it belongs to
   // the driving view
   struct {
     bool have;

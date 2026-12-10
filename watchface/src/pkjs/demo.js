@@ -85,6 +85,12 @@ var SCENES = [
   { name: 'Picked for you', ctx: CTX.HOME, data: { idleCards: 'none', feed: [
     { title: 'Dinner idea', icon: 'fork', type: 'recipe', useful: 7, body: 'Sheet-pan miso salmon with broccoli: 25 minutes, and you bought salmon on Tuesday. Rice is in the pantry.' },
     { title: 'Tree lighting tonight', icon: 'pin', type: 'outing', useful: 6, body: 'Bryant Park, 6pm, a 12 min walk from you. Free, no tickets.' }] } },
+  // A card the agent built from parts: a place it named, with what Google Maps knows about it.
+  { name: 'Picked for you (a place)', ctx: CTX.HOME, data: { idleCards: 'none', events: [], feed: [
+    { title: 'Trattoria Lucia', icon: 'fork', type: 'maps-review', useful: 7, show: ['photo', 'stars', 'distance'],
+      body: 'Friday pasta night: reviews this week rave about the cacio e pepe. Book before 6; it fills by 7.',
+      found: { rating: 4.6, count: 1843, km: 0.9, photo: 'demo' } },
+    { title: 'Leftover rice', icon: 'fork', type: 'cooking', useful: 5, body: 'Fried rice tonight: the rice from Tuesday is perfect for it.' }] } },
   { name: 'Desk', ctx: CTX.DESK, data: {} },
   { name: 'School run', ctx: CTX.DESK, data: { events: [], trip: 'school',
     tripWeather: { temp: 38, feels: 31, icon: P.ICON.RAIN, text: 'Light rain', pop: 70, wind: 14 } },
@@ -127,4 +133,25 @@ function scene(i, now) {
            alts: ALTS[s.ctx] || ['Walking', 'Desk cards', 'Driving'] };
 }
 
-module.exports = { scene: scene, count: SCENES.length };
+// A made-up photo for the demo's place card: a street at dusk, lit windows and an awning.
+function photo(w, h) {
+  var W = w * 2, H = h * 2, rgb = new Uint8Array(W * H * 3);
+  for (var y = 0; y < H; y++) {
+    for (var x = 0; x < W; x++) {
+      var t = y / H, i = (y * W + x) * 3;
+      var r = 250 - 120 * t, g = 150 - 90 * t, b = 90 + 60 * t;                       // dusk sky
+      var roof = H * (0.35 + 0.12 * Math.sin(x / W * 9) + (x % 70 < 35 ? 0.05 : 0));  // rooftops
+      if (y > roof) {
+        r = 70; g = 40; b = 45;                                                        // brick
+        var wx = x % 28, wy = (y - Math.floor(roof)) % 24;
+        if (wx > 8 && wx < 20 && wy > 6 && wy < 18) { r = 255; g = 205; b = 90; }       // lit windows
+        if (y > H * 0.7 && y < H * 0.78) { var s = (x >> 4) & 1; r = s ? 200 : 245; g = s ? 30 : 240; b = s ? 40 : 230; }   // awning
+        if (y >= H * 0.78) { r = 40 + 20 * Math.sin(x / 7); g = 30; b = 35; }           // the street
+      }
+      rgb[i] = Math.max(0, Math.min(255, r)); rgb[i + 1] = Math.max(0, Math.min(255, g)); rgb[i + 2] = Math.max(0, Math.min(255, b));
+    }
+  }
+  return require('./photo').toWatch({ width: W, height: H, rgb: rgb }, w, h);
+}
+
+module.exports = { scene: scene, count: SCENES.length, photo: photo };

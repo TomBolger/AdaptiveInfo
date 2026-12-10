@@ -678,10 +678,15 @@ static void draw_hourly(GContext *ctx, GRect rc, const Card *c, int top, int bot
   // An hour: its time (14), the disc, its temperature (18 bold); in one row, the disc beside the
   // temperature.
   int lab_h = font_h(FONT_KEY_GOTHIC_14_BOLD), tmp_h = font_h(FONT_KEY_GOTHIC_18_BOLD);
-  int block = one_row ? WX_R * 2 : lab_h + 2 + WX_R * 2 + 2 + tmp_h;
+  int R = WX_R;   // the discs' radius; smaller in a short row (Emery's)
+  int block = one_row ? R * 2 : lab_h + 2 + R * 2 + 2 + tmp_h;
   bool note = c->size == SZ_L && c->body[0];
   int room = bottom - y - (note ? 22 : 0);
-  if (room < block) { if (!one_row) block = room; else return; }
+  if (room < block) {
+    if (!one_row) block = room;
+    else if (room >= 16) { R = room / 2; block = R * 2; }
+    else return;
+  }
   int by = y + (room - block) / 2;
   // Columns stand straight, in the room every row of the block has.
   int16_t l = 0, r = 999;
@@ -693,7 +698,7 @@ static void draw_hourly(GContext *ctx, GRect rc, const Card *c, int top, int bot
     if (yy >= by + block - 1) break;
   }
   int w = r - l;
-  int col_w = one_row ? WX_R * 2 + 30 : WX_R * 2 + 6;
+  int col_w = one_row ? R * 2 + 30 : R * 2 + 6;
   int cols = w / col_w;
   if (cols > n) cols = n;
   if (cols < 1) return;
@@ -708,9 +713,9 @@ static void draw_hourly(GContext *ctx, GRect rc, const Card *c, int top, int bot
     snprintf(t, sizeof t, "%d\u00b0", temp);
     int x = l + k * cw;
     if (one_row) {
-      int cy = by + WX_R;
-      wx_draw(ctx, cond, moon, GPoint(x + WX_R, cy), WX_R);
-      text(ctx, t, FONT_KEY_GOTHIC_18_BOLD, GRect(x + WX_R * 2 + 2, cy - 7 - font_dy(FONT_KEY_GOTHIC_18_BOLD), cw - WX_R * 2 - 2, 24),
+      int cy = by + R;
+      wx_draw(ctx, cond, moon, GPoint(x + R, cy), R);
+      text(ctx, t, FONT_KEY_GOTHIC_18_BOLD, GRect(x + R * 2 + 2, cy - 7 - font_dy(FONT_KEY_GOTHIC_18_BOLD), cw - R * 2 - 2, 24),
            GTextAlignmentLeft, fg);
       continue;
     }
@@ -720,6 +725,137 @@ static void draw_hourly(GContext *ctx, GRect rc, const Card *c, int top, int bot
     text(ctx, t, FONT_KEY_GOTHIC_18_BOLD, GRect(x - 4, ty - font_dy(FONT_KEY_GOTHIC_18_BOLD), cw + 8, 24), GTextAlignmentCenter, fg);
   }
   if (note) line_scroll(ctx, rc, bottom - 16, c->body, FONT_KEY_GOTHIC_18, GTextAlignmentLeft, fg, 0);
+}
+
+// ---- Rich cards: the ones the agent builds -------------------------------------------------
+// From parts, not a template: a photo across the top when the card has one (a place's, from Google
+// Maps) and room for it, the title, then rows (the first is stars when `value` holds a rating x10),
+// then the body. The agent decides which parts a card gets (src/pkjs/feed.js, compose.js).
+int ui_banner_h(int sz) { return sz == SZ_M ? 40 : sz == SZ_FULL ? 84 : 62; }
+
+static void draw_cropped(GContext *ctx, GBitmap *bmp, GRect box) {
+  GSize is = gbitmap_get_bounds(bmp).size;
+  int w = is.w < box.size.w ? is.w : box.size.w, h = is.h < box.size.h ? is.h : box.size.h;
+  if (w <= 0 || h <= 0) return;
+  GBitmap *part = gbitmap_create_as_sub_bitmap(bmp, GRect((is.w - w) / 2, (is.h - h) / 2, w, h));
+  if (!part) return;
+  graphics_context_set_compositing_mode(ctx, GCompOpAssign);
+  graphics_draw_bitmap_in_rect(ctx, part, GRect(box.origin.x + (box.size.w - w) / 2, box.origin.y + (box.size.h - h) / 2, w, h));
+  gbitmap_destroy(part);
+}
+
+// After a picture was drawn edge to edge over rows y0..y1 of a card: the background outside its
+// shape again, and its outline on top.
+static void outline_rows(GContext *ctx, GRect rc, int y0, int y1) {
+  GColor bg = ui_bg(), fg = ui_fg();
+  int x0 = rc.origin.x, x1 = rc.origin.x + rc.size.w;
+  for (int y = y0; y < y1; y++) {
+    int16_t l0, r0, l2, r2;
+    graphics_context_set_fill_color(ctx, bg);
+    if (!shape_span(rc, y, 0, &l0, &r0)) { graphics_fill_rect(ctx, GRect(x0, y, x1 - x0, 1), 0, GCornerNone); continue; }
+    if (l0 > x0) graphics_fill_rect(ctx, GRect(x0, y, l0 - x0, 1), 0, GCornerNone);
+    if (r0 + 1 < x1) graphics_fill_rect(ctx, GRect(r0 + 1, y, x1 - r0 - 1, 1), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, fg);
+    if (y < rc.origin.y + STROKE || !shape_span(rc, y, STROKE, &l2, &r2)) {
+      graphics_fill_rect(ctx, GRect(l0, y, r0 - l0 + 1, 1), 0, GCornerNone);
+      continue;
+    }
+    graphics_fill_rect(ctx, GRect(l0, y, l2 - l0, 1), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(r2 + 1, y, r0 - r2, 1), 0, GCornerNone);
+  }
+}
+
+static const GPoint STAR_PTS[10] = { {0, -6}, {1, -2}, {6, -2}, {2, 1}, {4, 5}, {0, 3}, {-4, 5}, {-2, 1}, {-6, -2}, {-1, -2} };
+#define STAR_W 13
+
+// Five stars at x (centre row y): `tenths` of 50 filled, to the nearest half star.
+static int stars(GContext *ctx, int x, int y, int tenths, GColor fg) {
+  GPoint pts[10];
+  GPathInfo info = { 10, pts };
+  int halves = (tenths + 2) / 5;
+  GColor gold = GColorOrange;
+  graphics_context_set_antialiased(ctx, false);   // small stars stay their colour
+  for (int k = 0; k < 5; k++) {
+    int cx = x + k * STAR_W + 6;
+    for (int i = 0; i < 10; i++) pts[i] = GPoint(cx + STAR_PTS[i].x, y + STAR_PTS[i].y);
+    GPath *path = gpath_create(&info);
+    if (!path) continue;
+    int have = halves - k * 2;
+    if (have > 0) {
+      graphics_context_set_fill_color(ctx, gold);
+      gpath_draw_filled(ctx, path);
+      if (have == 1) {   // half a star: the right half back to the card
+        graphics_context_set_fill_color(ctx, ui_bg());
+        graphics_fill_rect(ctx, GRect(cx + 1, y - 7, 7, 14), 0, GCornerNone);
+      }
+    }
+    graphics_context_set_stroke_color(ctx, have > 0 ? gold : fg);
+    graphics_context_set_stroke_width(ctx, 1);
+    gpath_draw_outline(ctx, path);
+    gpath_destroy(path);
+  }
+  graphics_context_set_antialiased(ctx, true);
+  return x + 5 * STAR_W;
+}
+
+static void draw_rich(GContext *ctx, GRect rc, const Card *c, int top, int bottom, GColor accent, GColor fg, GColor tc) {
+  char left[40], right[40];
+  int sz = c->size, y = top;
+  bool narrow = sz == SZ_Q || sz == SZ_V3 || sz == SZ_V4;
+  if (c->photo && g.photo && g.photo_id == c->id) {
+    int bh = ui_banner_h(sz);
+    if (bh > (bottom - top) / 2 + 12) bh = (bottom - top) / 2 + 12;
+    int x0 = rc.origin.x < 0 ? 0 : rc.origin.x, x1 = rc.origin.x + rc.size.w;
+    if (x1 > geo.screen.size.w) x1 = geo.screen.size.w;
+    draw_cropped(ctx, g.photo, GRect(x0, rc.origin.y, x1 - x0, STROKE + bh));
+    outline_rows(ctx, rc, rc.origin.y, rc.origin.y + STROKE + bh);
+    y = header(ctx, rc, c, accent, tc, rc.origin.y + STROKE + bh);
+  } else {
+    y = header(ctx, rc, c, accent, tc, top) + 4;
+    dotted_rule(ctx, rc, y);
+    y += 7;
+  }
+  for (int k = 0; k < 6; k++) {
+    if (!item_at(c->items, k, left, sizeof left, right, sizeof right)) break;
+    if (k == 0 && c->value >= 0) {   // rating, stars, then what's left (reviews, distance)
+      if (y + 15 > bottom + 2) break;
+      GRect span = geom_content(rc, y, 15, PAD);
+      int x = span.origin.x, end = span.origin.x + span.size.w;
+      if (left[0]) {
+        GSize ls = graphics_text_layout_get_content_size(left, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GRect(0, 0, 40, 18),
+                                                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+        text(ctx, left, FONT_KEY_GOTHIC_14_BOLD, GRect(x, y - 3, ls.w + 2, 18), GTextAlignmentLeft, fg);
+        x += ls.w + 4;
+      }
+      if (x + 5 * STAR_W <= end) x = stars(ctx, x, y + 7, c->value, fg) + 4;
+      // what's left (reviews, distance), or as much of it as fits from the end: the distance
+      const char *rest = right;
+      GFont f14 = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+      while (*rest && graphics_text_layout_get_content_size(rest, f14, GRect(0, 0, 300, 18), GTextOverflowModeWordWrap,
+                                                            GTextAlignmentLeft).w > end - x) {
+        const char *sp = strchr(rest, ' ');
+        rest = sp ? sp + 1 : "";
+      }
+      if (*rest) text(ctx, rest, FONT_KEY_GOTHIC_14, GRect(x, y - 3, end - x, 18), GTextAlignmentLeft, tc);
+      y += 18;
+      continue;
+    }
+    if (narrow) {
+      if (y + 30 > bottom) break;
+      line(ctx, rc, y, left, FONT_KEY_GOTHIC_14, GTextAlignmentLeft, tc, 0);
+      line(ctx, rc, y + 13, right, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, fg, 0);
+      y += 34;
+    } else {
+      if (y + 13 > bottom) break;
+      GRect span = geom_content(rc, y, 13, PAD);
+      GSize rs = graphics_text_layout_get_content_size(right, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                                                       GRect(0, 0, span.size.w / 2, 22), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
+      text(ctx, right, FONT_KEY_GOTHIC_18_BOLD, GRect(span.origin.x + span.size.w - rs.w - 1, y - 6, rs.w + 2, 24), GTextAlignmentRight, tc);
+      text(ctx, left, FONT_KEY_GOTHIC_18, GRect(span.origin.x, y - 6, span.size.w - rs.w - 6, 24), GTextAlignmentLeft, fg);
+      y += 21;
+    }
+  }
+  if (c->body[0]) para(ctx, rc, y + 2, bottom, c->body, (sz == SZ_FULL || sz == SZ_L) && y < (top + bottom) / 2 ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14, fg);
 }
 
 static void draw_card(GContext *ctx, Card *c) {
@@ -755,6 +891,7 @@ static void draw_card(GContext *ctx, Card *c) {
   int mid = (top + bottom) / 2;
 
   if (c->kind == KIND_HOURLY) { draw_hourly(ctx, rc, c, top, bottom, fg, tc); return; }
+  if (c->kind == KIND_RICH && sz != SZ_T && sz != SZ_S) { draw_rich(ctx, rc, c, top, bottom, accent, fg, tc); return; }
 
   // One-row cards: disc, then the line or two beside it.
   if (sz == SZ_T || sz == SZ_S) {
@@ -769,7 +906,7 @@ static void draw_card(GContext *ctx, Card *c) {
       return;
     }
     const char *a = c->title, *b = c->body;
-    if (c->kind != KIND_TEXT && item_at(c->items, 0, left, sizeof left, right, sizeof right)) {
+    if (c->kind != KIND_TEXT && c->kind != KIND_RICH && item_at(c->items, 0, left, sizeof left, right, sizeof right)) {
       if (c->kind == KIND_METRICS) { a = left; b = right; }
       else { b = left; }
     }
@@ -947,7 +1084,7 @@ static Card *alloc_slot(void) {
 }
 
 static bool same_content(const Card *a, const Card *b) {
-  return a->kind == b->kind && a->value == b->value && a->icon == b->icon && a->color == b->color &&
+  return a->kind == b->kind && a->value == b->value && a->icon == b->icon && a->color == b->color && a->photo == b->photo &&
          !strcmp(a->title, b->title) && !strcmp(a->body, b->body) && !strcmp(a->items, b->items);
 }
 

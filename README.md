@@ -83,16 +83,28 @@ server. Bring your own API keys.
   past your closest) or it reroutes three times in eight minutes, and isn't guessed again that trip.
   No good guess: a moving map with the road name and your speed, no route. Say where in the shake
   menu or the settings chat and the route holds through detours.
-- **Picked for you:** when nothing else needs the screen (idle, home, a quiet desk, a walk), your
-  own Gemini account (if linked) picks a few cards for right now, using what it knows about you and
-  the web: a headline you'd care about, an idea for dinner, something on nearby, a reminder from your
-  email. Without the link, your AI key does it with web search and your *About you* text. A
-  new set every 50 minutes. The agent gives each pick a type (recipe, project, news...) and a
-  **usefulness score**; the face never shows two of a type, and equally good picks take turns.
+- **The agent checks in:** the face's rules pick cards every minute on their own. With an AI, an
+  agent also checks in at an interval you choose (every 30 minutes by default; sooner when you move
+  somewhere new; *New cards* in the shake menu or *Check in now* in settings forces one). It sees
+  your day (time, place, weather, calendar, what the face would show, your notes and *About you*),
+  then does two things until the next check-in: it **tells the rules what matters** (raises or
+  lowers the face's own cards, -5 to +5) and **builds cards of its own** from generic parts: a
+  title, a body, an icon, rows of label and value, and optionally a place, which the face looks up
+  in Google Maps (with your Maps key) for its **photo, stars, review count and distance**. Nothing
+  is a fixed card type: the agent names a topic for each card ("maps-review", "cooking", "flight"),
+  says when and where it belongs (from, until, which contexts), and how useful it is. You choose
+  who checks in: your own Gemini account (signed in; it knows your saved info, past chats, Gmail and
+  Maps), or ChatGPT, Claude or Gemini with your API key, and which model (listed live from each
+  company). With a key, your Gemini account's own read on your day is still added every 3 hours.
+  Without either, the rules run the face alone.
+- **It learns what you wave away:** each topic it invents shows up under *Card types* with how
+  often it was shown, dismissed (*Dismiss cards* in the shake menu) or hidden. The agent sees those
+  counts at every check-in and builds fewer of what you dismiss; -10 on a topic, or telling it in
+  the settings chat ("stop showing Google Maps reviews"), and it stops.
 - **Usefulness:** every card has a score from 0 to 10, and the most useful get placed first and
   given the most room: what you're doing (10), a meeting within the hour (9), a trip to leave for or
   rain on its way (7-8), the weather (5, more in the morning or when it changes your plans), the
-  agent's picks (its own score; news never above 3).
+  agent's cards (its own score; news never above 3), then the agent's nudges for now.
 - **Your score for each card type** (settings, *Card types*, most recently shown first): from -10 to
   +10, added to the card's usefulness. +10 pins a type: on screen whenever there's one to show, in
   every context but sleep and the full-screen driving view (3 at most; with more pinned, the 3 most
@@ -145,6 +157,12 @@ server. Bring your own API keys.
 ![The shake menu's agent questions](docs/screenshots/shake-agent.png)
 ![Talking to the agent in settings](docs/screenshots/settings-chat.png)
 
+A card the agent built from parts (a place it named, with its Google Maps photo, stars and distance),
+on Pebble Round 2 and Pebble Time 2, and where you choose who checks in:
+
+![A place card the agent built](docs/screenshots/place-card.png)
+![The agent's check-in settings](docs/screenshots/settings-agent.png)
+
 **Which model does what.** Code decides the context (rules on motion, place and calendar), gives
 every card its usefulness score and lays out the screen; nothing positions cards but the packer.
 Models write: the planner's trip, the picked-for-you cards with their types and scores, the agent's
@@ -168,7 +186,8 @@ See [plan.md](plan.md) for the architecture, limits and roadmap.
 | Trip routes | Google Routes API (traffic), else the public OSRM router (no traffic) | yours, optional |
 | Trip map picture, driving map | Google Maps Static API, as in PebbleMaps | yours, optional |
 | Turn-by-turn | Google Routes API steps, else OSRM steps (converted) | yours, optional |
-| Picked for you | your Gemini account, else your AI key with web search | yours, optional |
+| The agent's check-ins | your Gemini account, or ChatGPT, Claude or Gemini with your key and web search | yours, optional |
+| Place photos, stars, reviews | Google Places API (New): text search and place photos, resized to PNG by Google | yours, optional |
 | Addresses | Google Geocoding, else Photon (OpenStreetMap) | yours, optional |
 | Your Gemini account | gemini.google.com (unofficial, session cookies) | your sign-in, optional |
 | Tides, sea temperature, waves | Open-Meteo marine | none |

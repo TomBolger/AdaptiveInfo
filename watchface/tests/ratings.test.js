@@ -19,7 +19,8 @@ function base(extra) {
 const rates = cards => cards.map(c => c.rate);
 
 test('every type in the catalog has a label; card builders tag their cards', () => {
-  assert.ok(R.CATALOG.length > 50);
+  assert.ok(R.CATALOG.length > 35);
+  assert.ok(!R.CATALOG.some(c => /^idea\./.test(c.key)), "the agent names its own topics");
   assert.equal(new Set(R.CATALOG.map(c => c.key)).size, R.CATALOG.length);
   signals.KEYS.forEach(k => assert.ok(R.CATALOG.some(c => c.key === 'sig.' + k), k));
   const built = C.build(base({ feed: [idea('recipe', 5)], signals: [sig('moon', 3)], idleCards: 'weather' }));
@@ -85,4 +86,21 @@ test('settings list: most recently shown first, then the rest', () => {
   assert.equal(list[0].seen, at(10));
   assert.equal(list.length, R.CATALOG.length);
   assert.equal(list[2].seen, 0);
+});
+
+test('the agent names its topics; they join the list with what you did about them', () => {
+  const key = R.topic('Maps review', 'Google Maps reviews');
+  assert.equal(key, 'idea.maps-review');
+  assert.equal(R.labelOf(key), 'Google Maps reviews');
+  R.saw([{ rate: key }], at(9));
+  R.saw([{ rate: key }], at(9) + 5 * 60000);     // still the same showing
+  R.saw([{ rate: key }], at(11));                // back two hours later
+  R.feedback(key, 'dismissed');
+  const t = R.list(null, { 'idea.legacy-thing': -3 });
+  const row = t.find(x => x.key === key);
+  assert.deepEqual(row.stats, { shown: 2, dismissed: 1, hidden: 0 });
+  assert.equal(row.agent, true);
+  assert.equal(t.find(x => x.key === 'idea.legacy-thing').label, 'Legacy thing');
+  assert.equal(R.labelOf('idea.recipe'), 'Recipe ideas', 'old topics keep their names');
+  assert.deepEqual(R.ideaTaste({ 'idea.maps-review': -10 }).never, ['maps-review']);
 });

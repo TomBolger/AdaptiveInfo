@@ -65,7 +65,8 @@ function card(o) {
   return {
     id: o.id, kind: o.kind || KIND.TEXT, size: o.size, icon: o.icon || 0, color: o.color || COLOR.cerulean,
     title: trim(text.noAddress(o.title), 31), body: trim(text.noAddress(o.body), 255), items: trim(o.items || '', 199),
-    value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null, type: o.type || '', rate: o.rate || ''
+    value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null, type: o.type || '', rate: o.rate || '',
+    photo: o.photo ? 1 : 0
   };
 }
 
@@ -184,18 +185,35 @@ function agentCards(list, color) {
   });
 }
 
-// Picked-for-you cards (feed.js): sized to what they say; the packer may grow or shrink them.
-// Their usefulness is the agent's own score (feed.js), less a little elsewhere than home (`cap`).
-function feedCards(list, color, cap) {
+// The agent's cards (feed.js): sized to what they say; the packer may grow or shrink them. Their
+// usefulness is the agent's own score, less a little elsewhere than home (`cap`). A card with a
+// place the face found in Google Maps (index.js adds f.place: { rating, count, km, photo }) is a
+// rich card: its photo, its stars and how far, then the agent's words; plain text otherwise.
+function stars(info, imperial) {
+  if (!info || info.rating == null) return null;
+  var n = info.count >= 1000 ? (Math.round(info.count / 100) / 10) + 'k' : String(info.count || '');
+  return [String(Math.round(info.rating * 10) / 10), (n ? '(' + n + ')' : '') + (info.km != null && info.showDistance !== false ? ' ' + dist(info.km * 1000, imperial) : '')];
+}
+
+function feedCards(list, color, cap, imperial) {
   return (list || []).map(function (f, i) {
     var n = String(f.body || '').length;
-    var size = n <= 34 ? SIZE.S : n <= 100 ? SIZE.M : SIZE.L;
+    var info = f.found || null, photo = !!(info && info.photo), rows = [];
+    var st = info && (f.show || []).indexOf('stars') >= 0 ? stars(info, imperial) : null;
+    if (!st && info && info.km != null && (f.show || []).indexOf('distance') >= 0) st = ['', dist(info.km * 1000, imperial)];
+    if (st) rows.push(st);
+    (f.items || []).forEach(function (r) { rows.push(r); });
+    var size = n <= 34 && !rows.length ? SIZE.S : n <= 100 ? SIZE.M : SIZE.L;
+    if (photo) size = n > 40 ? SIZE.L : SIZE.M;   // the photo, the title, the stars, and room to say why
     var score = (f.useful || 4) - i * 0.1;
     if (cap != null && score > cap) score = cap;
-    var c = card({ id: ID.FEED + i, size: size, icon: ICON[String(f.icon || 'spark').toUpperCase()] || ICON.SPARK,
-                   color: color || COLOR.yellow, title: f.title, body: f.body, prio: score, fallback: SIZE.S });
+    var rich = photo || rows.length;
+    var c = card({ id: ID.FEED + i, kind: rich ? KIND.RICH : KIND.TEXT, size: size, icon: ICON[String(f.icon || 'spark').toUpperCase()] || ICON.SPARK,
+                   color: color || COLOR.yellow, title: f.title, body: f.body, prio: score, fallback: SIZE.S,
+                   items: rows.length ? items(rows) : '', value: st && st[0] ? Math.round(Number(st[0]) * 10) : -1, photo: photo });
     c.type = f.type || 'other';
     c.rate = 'idea.' + c.type;
+    if (photo) c.photoKey = info.photo;
     return c;
   });
 }
@@ -296,7 +314,7 @@ function build(d) {
       add(insightCard(d.insight));
       agentCards(d.agent, COLOR.purple).forEach(add);
       // At your desk only real ideas: "take a walk" or "go to lunch" isn't worth a glance there.
-      feedCards(d.feed, COLOR.purple, 5).forEach(function (c) { if (c.prio >= 3) add(c); });
+      feedCards(d.feed, COLOR.purple, 5, imp).forEach(function (c) { if (c.prio >= 3) add(c); });
       break;
     }
 
@@ -317,7 +335,7 @@ function build(d) {
       add(weatherCard(d.weather, SIZE.S, now, twelve));
       add(nextEventCard(upcoming, now, twelve));
       agentCards(d.agent, COLOR.jaeger).forEach(add);
-      feedCards(d.feed, COLOR.jaeger, 5).forEach(add);
+      feedCards(d.feed, COLOR.jaeger, 5, imp).forEach(add);
       break;
 
     case CTX.DRIVE: {
@@ -377,7 +395,7 @@ function build(d) {
       var homeTrip = tripCard(d.trip, d.map, now, twelve);
       if (homeTrip) { add(homeTrip); add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp)); }
       if (d.linkTrouble) { var lt = insightCard(d.linkTrouble); if (lt) { lt.prio = 6; lt.rate = ''; add(lt); } }
-      var picks = feedCards(d.feed, COLOR.cerulean);
+      var picks = feedCards(d.feed, COLOR.cerulean, null, imp);
       picks.forEach(add);
       // The weather is always worth a look next to the agent's ideas, and on its own when it will
       // change your plans.
@@ -390,8 +408,18 @@ function build(d) {
     }
   }
   var urgentOnly = BUSY.indexOf(d.ctx) >= 0, R = d.ratings || {};
+  // The agent's cards where you're busy (a run, the slopes, a restaurant): only what it rates 8+.
+  if (d.ctx === CTX.RUN || d.ctx === CTX.SKI || d.ctx === CTX.VENUE)
+    feedCards(d.feed, P.CTX_COLOR[d.ctx], null, imp).forEach(function (c) { if (c.prio >= 8) add(c); });
   signalCards(d.signals).forEach(function (c) { if (!urgentOnly || c.prio >= 8 || ratings.pinned(R, c.rate)) add(c); });
   if (d.ctx !== CTX.SLEEP) pinnedExtras(d, cards, upcoming).forEach(add);
+  // The agent's say on the face's own cards until its next check-in (feed.js). Urgent ones can't be pushed down.
+  var B = d.boost || {};
+  cards.forEach(function (c) {
+    var b = B[c.rate];
+    if (!b || (b < 0 && c.prio >= 9)) return;
+    c.prio = Math.max(0, Math.min(10, c.prio + b));
+  });
   // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
   var hidden = d.hidden || [];
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0; });

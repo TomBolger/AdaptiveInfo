@@ -215,7 +215,9 @@
       "qIcon",
       "qSay",
       "voice",
-      "voiceOn"
+      "voiceOn",
+      "photo",
+      "imgSlot"
     ],
     "resources": {
       "media": [
