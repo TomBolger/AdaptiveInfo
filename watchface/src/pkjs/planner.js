@@ -2,12 +2,13 @@
 // places you saved, and what you told it about yourself. It asks your own Gemini key for a
 // plan, then this file (not the model) fetches the real route, traffic and weather.
 //
-// Honest limits: a Gemini API key does NOT carry what the Gemini app or Google knows about you
-// (no Gmail, no Maps history, no saved memories). It knows only what is sent here: your calendar
-// from the phone, your "About me" text and your saved places.
+// A Gemini API key does NOT carry what the Gemini app or Google knows about you. With the optional
+// account link on (mygemini.js), the planner can ask your own Gemini account once per plan, as
+// Billy's ask_my_gemini does; otherwise it knows only your calendar, "About me" and places.
 var agent = require('./agent');
 var store = require('./store');
 var places = require('./places');
+var mygemini = require('./mygemini');
 
 var CACHE = 'ai.plan';
 
@@ -21,6 +22,65 @@ var SYSTEM = [
   '"insight":{"title":"<=24 chars","body":"<=100 chars","icon":"spark|calendar|car|home|briefcase|clock|alert|walk|sun|rain"}|null}.',
   'Only propose a trip that will start within the next 3 hours. Use null when unsure; never invent places.'
 ].join(' ');
+
+var TOOL_HINT = [
+  'You can call ask_my_gemini to ask the user\'s own Gemini app account. It knows what your other inputs don\'t: their',
+  'Gemini saved info and past chats, Gmail, Keep, Drive, and their Home and Work places saved in Google Maps. When the',
+  'calendar and About me don\'t already make the next few hours clear, call it once with one question, e.g. "What do I',
+  'have to do or be at for the rest of today and this evening, with times and addresses?". Use what it says as facts.',
+  'If it returns an error, plan from what you have.'
+].join(' ');
+
+var DECLARATION = {
+  name: 'ask_my_gemini',
+  description: 'Ask the user\'s own Gemini account (signed in as them): saved info, past chats, Gmail, Keep, Drive, saved Google Maps places. Slow; at most once per plan. Not for general knowledge.',
+  parameters: { type: 'OBJECT', properties: { question: { type: 'STRING', description: 'The question, written as the user would type it into the Gemini app.' } }, required: ['question'] }
+};
+
+// The question as Billy sends it: name Maps' saved places when it is about getting somewhere.
+function toolQuestion(q) {
+  q = String(q || '').trim();
+  if (/\b(home|work|commute|school|pick ?up|drop ?off|drive|leave)\b/i.test(q) && !/saved in Google Maps/i.test(q))
+    q += ' Use my Home and Work places saved in Google Maps.';
+  return q;
+}
+
+function textOf(content) {
+  return (content.parts || []).map(function (p) { return p.text || ''; }).join('');
+}
+
+// The API model plans; it may call ask_my_gemini once. Resolves {json, gemini: {asked, answer, error}}.
+function run(d) {
+  var linked = mygemini.enabled();
+  var system = SYSTEM + (linked ? ' ' + TOOL_HINT : '');
+  var contents = [{ role: 'user', parts: [{ text: prompt(d) }] }];
+  var info = { asked: null, answer: null, error: null };
+  function step(n) {
+    return agent.turn(system, contents, linked && n === 0 ? [DECLARATION] : [], { maxTokens: 500 }).then(function (c) {
+      var calls = (c.parts || []).filter(function (p) { return p.functionCall; });
+      if (!calls.length || n > 0) return { json: agent.extractJson(textOf(c)), gemini: info };
+      contents.push(c);
+      var fc = calls[0].functionCall, q = toolQuestion(fc.args && fc.args.question);
+      info.asked = q;
+      return mygemini.ask(q).then(function (r) {
+        info.answer = r.text;
+        return { status: 'ok', gemini_answer: r.text.slice(0, 4000),
+                 how_to_use: 'Written for the Gemini app; use its facts, ignore anything about what it can display.' };
+      }, function (e) {
+        info.error = e.message;
+        return { status: 'error', summary: 'The user\'s Gemini account did not answer: ' + e.message };
+      }).then(function (resp) {
+        var parts = calls.map(function (x, i) {
+          return { functionResponse: { id: x.functionCall.id, name: x.functionCall.name,
+                   response: i === 0 ? resp : { status: 'error', summary: 'Only one question per plan.' } } };
+        });
+        contents.push({ role: 'user', parts: parts });
+        return step(n + 1);
+      });
+    });
+  }
+  return step(0);
+}
 
 function hhmm(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
 
@@ -59,15 +119,18 @@ function clean(o, now) {
 
 // d: { now, ctx, events, weather }. Cached for 30 minutes or until the calendar changes.
 function plan(d) {
-  var key = new Date(d.now).toDateString() + '|' + d.events.map(function (e) { return e.id + e.start; }).join(',') + '|' +
+  var key = (mygemini.enabled() ? 'g|' : '') + new Date(d.now).toDateString() + '|' + d.events.map(function (e) { return e.id + e.start; }).join(',') + '|' +
             (store.get().profile || '').length + '|' + (store.get().places || '').length;
   var hit = store.getJson(CACHE, null);
   if (hit && hit.key === key && d.now - hit.at < 30 * 60000) return Promise.resolve(hit.plan);
-  return agent.ask(SYSTEM, prompt(d), { maxTokens: 400 }).then(function (o) {
-    var p = clean(o, d.now);
+  return run(d).then(function (r) {
+    var p = clean(r.json, d.now);
+    p.gemini = r.gemini;
+    // No silent fallback: if your Gemini account was asked and failed, say so on the watch.
+    if (r.gemini.error) p.insight = { title: 'My Gemini didn\'t answer', body: r.gemini.error.slice(0, 127), icon: 'alert' };
     store.setJson(CACHE, { key: key, at: d.now, plan: p });
     return p;
   });
 }
 
-module.exports = { plan: plan, clean: clean, prompt: prompt, SYSTEM: SYSTEM };
+module.exports = { plan: plan, clean: clean, prompt: prompt, run: run, toolQuestion: toolQuestion, SYSTEM: SYSTEM };

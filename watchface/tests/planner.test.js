@@ -57,3 +57,33 @@ test('desk ignores shift-long blocks and tomorrow', () => {
   assert.equal(cards[0].title, 'No meetings left');
   assert.equal(cards[0].body, 'Clear until 5pm');
 });
+
+test('planner asks my Gemini through the tool, and says so when it fails', async () => {
+  const agent = require('../src/pkjs/agent');
+  const mygemini = require('../src/pkjs/mygemini');
+  const store = require('../src/pkjs/store');
+  store.set({ myGemini: true, geminiKey: 'k' });
+  const turns = [];
+  agent.turn = (system, contents, decl) => {
+    turns.push({ system, n: contents.length, decl: decl.length, last: contents[contents.length - 1] });
+    if (turns.length === 1) return Promise.resolve({ role: 'model', parts: [{ functionCall: { name: 'ask_my_gemini', args: { question: 'When do I pick up Ava?' } }, thoughtSignature: 'sig' }] });
+    return Promise.resolve({ role: 'model', parts: [{ text: '{"trip":{"to":"School","label":"School","leave":"14:50","why":"Ava"},"insight":null}' }] });
+  };
+  let asked = null;
+  mygemini.ask = q => { asked = q; return Promise.resolve({ text: 'Ava gets out at 3:15 at Lincoln Elementary.', images: [], model: 'Flash' }); };
+  const now = new Date(2026, 11, 9, 14, 0).getTime();
+  const r = await planner.run({ now, ctx: 'desk', events: [], weather: null });
+  assert.match(turns[0].system, /ask_my_gemini/);
+  assert.equal(turns[0].decl, 1);
+  assert.match(asked, /When do I pick up Ava\? Use my Home and Work places saved in Google Maps\./);
+  assert.equal(turns[1].n, 3);
+  assert.equal(turns[1].last.parts[0].functionResponse.response.status, 'ok');
+  assert.equal(r.json.trip.to, 'School');
+
+  turns.length = 0;
+  mygemini.ask = () => Promise.reject(new Error('Your Gemini account is signed out (paste fresh cookies in settings).'));
+  const p = await planner.plan({ now: now + 1, ctx: 'desk', events: [{ id: 'x', start: now + 1e6, end: now + 2e6, title: 'x' }], weather: null });
+  assert.equal(p.insight.title, "My Gemini didn't answer");
+  assert.match(p.insight.body, /signed out/);
+  store.set({ myGemini: false });
+});

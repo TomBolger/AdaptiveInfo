@@ -41,6 +41,12 @@ server. Bring your own API keys.
   carry what the Gemini app or Google knows about you (no Gmail, Maps history or saved memories):
   the planner sees only what's listed here. Without Gemini, the next calendar event with a location
   becomes the trip.
+- **Your Gemini account (optional, unofficial).** Turn on *Let the planner ask my Gemini account* and
+  paste your gemini.google.com session cookies. The planner can then ask your own Gemini (saved info,
+  past chats, Gmail, Keep, Drive, your Home and Work places in Google Maps) once per plan, like Billy's
+  `ask_my_gemini`, with no companion app: the Pebble app makes PebbleKit JS requests natively, so they
+  can carry the cookies. It can break whenever Google changes the website and may be against Google's
+  terms. The cookies are your sign-in: they stay on the phone and go only to Google.
 - **Shake** opens a one-at-a-time menu: *Refresh info?* → *Dismiss all cards?* (or *Bring cards
   back?*) → *Different cards?*. Shake again to say yes; wait to say no. "Different cards" lets you
   pick the right place or context, and the face remembers the correction.
@@ -59,6 +65,7 @@ See [plan.md](plan.md) for the architecture, limits and roadmap.
 | Running loops | GraphHopper | yours |
 | Trip routes | Google Routes API (traffic), else the public OSRM router (no traffic) | yours, optional |
 | Addresses | Google Geocoding, else Photon (OpenStreetMap) | yours, optional |
+| Your Gemini account | gemini.google.com (unofficial, session cookies) | your sign-in, optional |
 
 ## Build
 

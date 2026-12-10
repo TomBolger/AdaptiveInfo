@@ -13,3 +13,9 @@
 No code is copied from TimeStyle: its settings (clock typeface and per-line weight, colours and presets, leading zero, sidebar widgets, status icons, disconnect and hourly buzzes, restful sleep) were reimplemented here. The rail and card shapes follow PebbleOS-NS's round timeline list and Weather app (the author's own firmware); the drawing code here is written fresh. The spring curve in `anim.c` is our own
 (an exponentially damped cosine), written to feel like PebbleOS's "moook" motion; no PebbleOS code
 is ported yet. If any is, keep its `SPDX` Apache-2.0 header and add it here.
+
+## Gemini account link
+
+`watchface/src/pkjs/mygemini.js` is ported from the author's own Billy (`GeminiAccountBridge.kt`,
+`GeminiWebResponse.kt`, `MyGeminiCompanionTool.kt`). The request and reply layouts follow what
+github.com/HanaokaYuzu/Gemini-API documents; no code from that project (AGPL-3.0) is copied.

@@ -76,6 +76,28 @@ function ask(system, prompt, opts) {
   });
 }
 
+// One turn with function calling. contents: Gemini API contents so far. Resolves the model's
+// content ({role, parts}), which may hold functionCall parts; send it back verbatim (Gemini 3
+// needs its thought signatures returned).
+function turn(system, contents, declarations, opts) {
+  var s = store.get();
+  if (!s.geminiKey) return Promise.reject(new Error('no Gemini key'));
+  if (budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
+  var body = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: contents,
+    generationConfig: { temperature: 0.4, maxOutputTokens: (opts && opts.maxTokens) || 700 }
+  };
+  if (declarations && declarations.length) body.tools = [{ functionDeclarations: declarations }];
+  var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  spend();
+  return net.postJson(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
+    var c = r.candidates && r.candidates[0] && r.candidates[0].content;
+    return c && c.parts ? { role: 'model', parts: c.parts } : { role: 'model', parts: [] };
+  });
+}
+
 function call(prompt, opts) {
   return ask(SYSTEM, prompt, opts).then(validate);
 }
@@ -101,4 +123,4 @@ function test() {
   return call('Say hello as one card titled "Agent ready" with a 6-word body.', {});
 }
 
-module.exports = { ask: ask, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+module.exports = { ask: ask, turn: turn, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };

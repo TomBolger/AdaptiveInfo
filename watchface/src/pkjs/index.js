@@ -18,6 +18,7 @@ var route = require('./route');
 var directions = require('./directions');
 var places = require('./places');
 var planner = require('./planner');
+var mygemini = require('./mygemini');
 var demo = require('./demo');
 var sender = require('./sender');
 
@@ -258,6 +259,13 @@ function contextData() {
   return Promise.all(jobs).then(maybeAgent);
 }
 
+// Once you've linked your Gemini account, a broken link is shown, not hidden.
+function gemTrouble() {
+  var st = mygemini.status();
+  if (st.state !== 'needs_attention' && st.state !== 'not_signed_in') return null;
+  return { title: 'Gemini link needs you', body: st.lastError || 'Paste fresh cookies in settings.', icon: 'alert' };
+}
+
 // ---- trips (the desk planner) ------------------------------------------------------------------
 var TRIP_CTX = [CTX.DESK, CTX.HOME, CTX.IDLE];
 
@@ -420,7 +428,7 @@ function render(force) {
     speed: S.speed, run: S.run, venue: venue,
     ski: { name: S.ski && S.ski.name, lifts: nearestLifts() },
     map: m ? m.card : null, agent: S.agent.cards, idleCards: s.idleCards,
-    trip: S.trip, insight: S.plan && S.plan.insight, tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
+    trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd
   };
   var layout = composer.compose(data);
@@ -557,8 +565,10 @@ function stopDemo() {
 // ---- settings page ------------------------------------------------------------------------------------
 function status() {
   var s = settings();
+  var shown = JSON.parse(JSON.stringify(s));
+  shown.myGeminiCookies = '';   // the sign-in never goes back to the page
   return {
-    settings: s,
+    settings: shown, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies,
     ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
     speed: S.speed, cadence: S.cadence, steps: S.steps,
@@ -646,6 +656,19 @@ if (typeof Pebble !== 'undefined') {
         case 'forget':
           store.setJson(CORR_KEY, []);
           e.respond(status());
+          return;
+        case 'testMyGemini':
+          mygemini.ask(String(m.question || 'What do I have going on for the rest of today? Use my Home and Work places saved in Google Maps.'))
+            .then(function (r) { S.gemTest = { ok: true, text: r.text, model: r.model, images: r.images.length }; },
+                  function (err) { S.gemTest = { ok: false, text: err.message }; });
+          S.gemTest = { pending: true };
+          e.respond({ pending: true });
+          return;
+        case 'myGeminiResult':
+          e.respond({ result: S.gemTest || null, status: mygemini.status() });
+          return;
+        case 'myGeminiLast':
+          e.respond({ last: mygemini.lastReply() });
           return;
         case 'testAgent':
           agent.test().then(function (c) { S.agent.error = c.length ? null : 'empty answer'; })

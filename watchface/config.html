@@ -10,6 +10,7 @@ body { font: 16px system-ui, -apple-system, sans-serif; margin: 0; padding: 16px
 h1 { font-size: 24px; margin: 8px 0 2px; }
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; opacity: .6; margin: 28px 0 8px; }
 p.hint { font-size: 13px; opacity: .7; margin: 4px 0 10px; }
+ol.hint { font-size: 13px; opacity: .7; margin: 4px 0 10px; padding-left: 20px; }
 .card { border-radius: 12px; background: rgba(128,128,128,.12); padding: 4px 14px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(128,128,128,.18); }
 .row:last-child { border-bottom: 0; }
@@ -128,6 +129,31 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <h2>Contexts</h2>
 <div class="card" id="contexts"></div>
 
+<h2>Your Gemini account (unofficial)</h2>
+<div class="card">
+  <div class="row"><label for="myGemini">Let the planner ask my Gemini account</label><input type="checkbox" id="myGemini"></div>
+  <p class="hint">Your Gemini account knows what the API key can't: saved info, past chats, Gmail, Keep, Drive and the Home and
+    Work places saved in Google Maps. The planner asks it at most once per plan. Without a companion app the face can't show
+    Google's sign-in, so it uses your gemini.google.com session cookies instead:</p>
+  <ol class="hint">
+    <li>On a computer, open a <b>private/incognito</b> window in Chrome and sign in at gemini.google.com.</li>
+    <li>Open DevTools (F12), go to the Network tab, reload, right-click the first <i>app</i> request, then <i>Copy → Copy as cURL</i>.
+      (Or, under Application → Cookies, copy <i>__Secure-1PSID</i> and <i>__Secure-1PSIDTS</i> as <i>name=value; name=value</i>.)</li>
+    <li>Paste it below, then close the private window <b>without signing out</b>. Signing out ends this session too.</li>
+  </ol>
+  <p class="hint"><b>These cookies are your Google sign-in.</b> They're stored only in this app on your phone and sent only to
+    gemini.google.com and accounts.google.com. This is unofficial: it can break whenever Google changes the site, and it may be
+    against Google's terms. To revoke it, sign out of that session from your Google account's devices page.</p>
+  <textarea id="myGeminiCookies" rows="3" autocomplete="off" spellcheck="false" placeholder="curl 'https://gemini.google.com/app' -H 'cookie: …'  or  __Secure-1PSID=…; __Secure-1PSIDTS=…"></textarea>
+  <div class="row"><span id="gemState" class="hint">—</span><span><button class="ghost" id="gemForget">Forget</button></span></div>
+  <div class="stack">
+    <input type="text" id="gemQuestion" placeholder="What do I have going on for the rest of today?">
+    <span><button class="ghost" id="gemTest">Ask my Gemini</button> <button class="ghost" id="gemLast">Show last raw reply</button></span>
+    <div id="gemAnswer" class="hint" style="white-space:pre-wrap"></div>
+    <textarea id="gemRaw" rows="8" readonly style="display:none;font-family:monospace;font-size:11px"></textarea>
+  </div>
+</div>
+
 <h2>Your keys (bring your own)</h2>
 <div class="card">
   <div class="stack">
@@ -165,7 +191,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiCookies'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -205,6 +231,7 @@ function render(st) {
   if (st.plan && st.plan.insight) lines.push('Insight: ' + esc(st.plan.insight.title) + ': ' + esc(st.plan.insight.body));
   lines.push('Agent calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
   el('now').innerHTML = lines.join('<br>');
+  renderGem(st);
   el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' : '');
 }
 
@@ -217,6 +244,40 @@ FIELDS.forEach(function (f) {
     send({ type: 'set', patch: patch });
   };
 });
+
+// ---- Gemini account link --------------------------------------------------------------
+var GEM_STATES = { off: 'Off', not_signed_in: 'Not signed in', working: 'Linked', needs_attention: 'Needs attention' };
+function renderGem(st) {
+  var g = st.myGemini || { state: 'off' };
+  var t = GEM_STATES[g.state] || g.state;
+  if (g.state === 'working' && g.lastOk) t += ' · last answer ' + new Date(g.lastOk).toLocaleTimeString().slice(0, 5) + ' · model ' + (g.model || 'default');
+  if (g.lastError) t += ' · ' + g.lastError;
+  el('gemState').textContent = t;
+  el('myGeminiCookies').placeholder = st.myGeminiCookieSet ? 'Cookies saved. Paste again to replace them.' :
+    "curl 'https://gemini.google.com/app' -H 'cookie: …'  or  __Secure-1PSID=…; __Secure-1PSIDTS=…";
+}
+el('gemForget').onclick = function () { send({ type: 'set', patch: { myGeminiCookies: '', myGemini: false } }); };
+el('gemTest').onclick = function () {
+  el('gemAnswer').textContent = 'Asking your Gemini…';
+  send({ type: 'testMyGemini', question: el('gemQuestion').value.trim() || undefined }).then(function () {
+    var tries = 0;
+    (function poll() {
+      Pebble.sendMessage('pkjs', { type: 'myGeminiResult' }).then(function (r) {
+        var res = r && r.result;
+        if ((!res || res.pending) && tries++ < 40) { setTimeout(poll, 1000); return; }
+        el('gemAnswer').textContent = !res ? 'No answer.' : res.ok ? res.text + '\n(' + res.model + (res.images ? ', ' + res.images + ' picture(s)' : '') + ')' : 'Didn\'t answer: ' + res.text;
+        if (state) { state.myGemini = r.status; renderGem(state); }
+      });
+    })();
+  });
+};
+el('gemLast').onclick = function () {
+  Pebble.sendMessage('pkjs', { type: 'myGeminiLast' }).then(function (r) {
+    var l = r && r.last, box = el('gemRaw');
+    box.style.display = 'block';
+    box.value = l ? '=== ' + new Date(l.at).toString() + ' · HTTP ' + l.status + ' ===\n' + l.question + '\n\n' + l.body : 'Nothing yet.';
+  });
+};
 
 // ---- Look: colours, widgets, preview ----------------------------------------------------
 var LEVELS = ['00', '55', 'AA', 'FF'];

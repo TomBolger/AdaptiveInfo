@@ -41,7 +41,9 @@ var DEFAULTS = {
   graphhopperKey: '',
   mapsKey: '',             // Google Maps Platform (Routes + Geocoding): traffic on trip cards
   places: '',              // 'Name: address' per line
-  profile: '',             // 'About you' for the planner, <= 1200 chars
+  profile: '',
+  myGemini: false,         // link to your own Gemini account (unofficial, see mygemini.js)
+  myGeminiCookies: '',     // pasted gemini.google.com cookies; never shown back in settings             // 'About you' for the planner, <= 1200 chars
   runLoopKm: 5,
   demo: false
 };

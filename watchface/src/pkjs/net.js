@@ -18,6 +18,10 @@ function request(method, url, opts) {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      if (opts.full) {   // status, text and headers, whatever the status
+        resolve({ status: xhr.status, text: xhr.responseText || '', headers: xhr.getAllResponseHeaders() || '' });
+        return;
+      }
       if (xhr.status < 200 || xhr.status >= 300) {
         var err = new Error('HTTP ' + xhr.status + ' ' + url.split('?')[0]);
         err.status = xhr.status;
