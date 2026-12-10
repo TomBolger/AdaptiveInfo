@@ -27,7 +27,8 @@ server. Bring your own API keys.
    - Set **Home** and **Work** (stand there and tap *Here*) and your work hours.
    - Under **Your places**, add the places you drive to (`School: 1200 Oak St, Springfield`), and
      under **About you**, describe your routine the way you'd brief an assistant.
-   - Optional keys: **Gemini** (the planner and smart cards), **Google Maps Platform** (live traffic
+   - Optional keys: an AI key, **ChatGPT (OpenAI)**, **Claude (Anthropic)** or **Gemini** (the planner
+     and smart cards; pick which under *Which AI writes your cards*), **Google Maps Platform** (live traffic
      on trip cards, the driving map) and **GraphHopper** (running loops). Linking your **Gemini
      account** makes the cards picked for you personal.
 
@@ -39,14 +40,22 @@ server. Bring your own API keys.
 - Cards for that context are composed and packed into a 2×4 grid (sizes T, Q, S, M, L, V3, V4, FULL).
   The watch animates the difference: cards stretch out of the rail, move with a spring, and zip away
   with speed lines.
-- Gemini (your key) writes card content when the context changes (what to order, today's mountain
-  news), with a daily call limit.
+- Your AI key writes card content when the context changes (what to order, today's mountain news),
+  with a daily call limit. Use ChatGPT (OpenAI Responses API, default `gpt-6.2-sol`), Claude (Anthropic
+  Messages API, default `claude-opus-5-5` at low effort) or Gemini; each can search the web. These are
+  plain API calls from your phone with your key: they don't appear in your ChatGPT, Claude or Gemini
+  chats, and they don't use your subscription (API use is billed separately by each company).
+- **What ChatGPT knows about you.** An API key doesn't carry the app's memory. Under *About you*,
+  *Bring over what ChatGPT already knows about you* gives a prompt to paste into the ChatGPT app; paste
+  its answer back into *About you* (up to 4000 characters) and every AI the face uses gets it.
+  ChatGPT's and Claude's own app plugins (connectors, MCP) need a hosted server for the app to call,
+  and the face has none by design, so this copy-and-paste is the way in.
 - At your desk or at home, a **planner** works out what's next from your calendar, your places and
   your "About you" text: e.g. *leave at 2:50 for school*. The face then shows the route on a little
   Google map (with your Maps key; a drawn route without one) coloured by traffic, the drive time, and the weather for the hour you'll be out. The model only
-  proposes the trip; the route, traffic and weather come from real APIs. A Gemini API key does not
-  carry what the Gemini app or Google knows about you (no Gmail, Maps history or saved memories):
-  the planner sees only what's listed here. Without Gemini, the next calendar event with a location
+  proposes the trip; the route, traffic and weather come from real APIs. An API key does not carry
+  what the ChatGPT, Claude or Gemini app knows about you (no saved memories, Gmail or Maps history):
+  the planner sees only what's listed here. Without an AI key, the next calendar event with a location
   becomes the trip.
 - **Your Gemini account (optional, unofficial).** Turn on *Let the planner ask my Gemini account* and
   paste your gemini.google.com session cookies. The planner can then ask your own Gemini (saved info,
@@ -68,7 +77,7 @@ server. Bring your own API keys.
 - **Picked for you:** when nothing else needs the screen (idle, home, a quiet desk, a walk), your
   own Gemini account (if linked) picks a few cards for right now, using what it knows about you and
   the web: a headline you'd care about, an idea for dinner, something on nearby, a reminder from your
-  email. Without the link, your Gemini key does it with Google Search and your *About you* text. A
+  email. Without the link, your AI key does it with web search and your *About you* text. A
   new set every 50 minutes. The agent gives each pick a type (recipe, project, news...) and a
   **usefulness score**; the face never shows two of a type, and equally good picks take turns.
 - **Usefulness:** every card has a score from 0 to 10, and the most useful get placed first and
@@ -78,7 +87,7 @@ server. Bring your own API keys.
 - **Your score for each card type** (settings, *Card types*, most recently shown first): from -10 to
   +10, added to the card's usefulness. +10 pins a type: on screen whenever there's one to show, in
   every context but sleep and the full-screen driving view (3 at most; with more pinned, the 3 most
-  useful). -10 never shows it again. Scores for picked-for-you types are passed on to Gemini.
+  useful). -10 never shows it again. Scores for picked-for-you types are passed on to the AI.
 - **Calm main screen:** at home or idle, when nothing scores 6 or more, the face shows just the most
   useful card, near the bottom at the size it needs, under a bigger clock, and the rail keeps its
   widgets.
@@ -118,12 +127,12 @@ See [plan.md](plan.md) for the architecture, limits and roadmap.
 | Meetings | Pebble app's built-in calendar source (your phone calendars) | none |
 | Maps, ski runs & lifts, venues & opening hours | OpenStreetMap (Overpass API) | none |
 | Run, walk, sleep | Pebble Health on the watch | none |
-| Smart cards | Gemini | yours |
+| Smart cards, planner | ChatGPT (OpenAI), Claude (Anthropic) or Gemini | yours |
 | Running loops | GraphHopper | yours |
 | Trip routes | Google Routes API (traffic), else the public OSRM router (no traffic) | yours, optional |
 | Trip map picture, driving map | Google Maps Static API, as in PebbleMaps | yours, optional |
 | Turn-by-turn | Google Routes API steps, else OSRM steps (converted) | yours, optional |
-| Picked for you | your Gemini account, else your Gemini key with Google Search | yours, optional |
+| Picked for you | your Gemini account, else your AI key with web search | yours, optional |
 | Addresses | Google Geocoding, else Photon (OpenStreetMap) | yours, optional |
 | Your Gemini account | gemini.google.com (unofficial, session cookies) | your sign-in, optional |
 | Tides, sea temperature, waves | Open-Meteo marine | none |

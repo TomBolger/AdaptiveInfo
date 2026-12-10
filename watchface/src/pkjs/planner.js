@@ -1,8 +1,8 @@
 // The desk planner: what is actually useful in the next few hours, given your calendar, the
-// places you saved, and what you told it about yourself. It asks your own Gemini key for a
-// plan, then this file (not the model) fetches the real route, traffic and weather.
+// places you saved, and what you told it about yourself. It asks your own AI key (Gemini, Claude or
+// ChatGPT) for a plan, then this file (not the model) fetches the real route, traffic and weather.
 //
-// A Gemini API key does NOT carry what the Gemini app or Google knows about you. With the optional
+// An API key (Gemini, Claude or OpenAI) does NOT carry what that app knows about you. With the optional
 // account link on (mygemini.js), the planner can ask your own Gemini account once per plan, as
 // Billy's ask_my_gemini does; otherwise it knows only your calendar, "About me" and places.
 var agent = require('./agent');
@@ -97,7 +97,7 @@ function prompt(d) {
   if (s.work) pl = [{ name: 'Work', address: 'saved' }].concat(pl);
   lines.push('Saved places: ' + (pl.length ? pl.map(function (p) { return p.name; }).join(', ') : 'none') + '.');
   lines.push('Work hours: ' + s.workStart + ':00-' + s.workEnd + ':00.');
-  if (s.profile) lines.push('About me: ' + String(s.profile).slice(0, 1200));
+  if (s.profile) lines.push('About me: ' + String(s.profile).slice(0, store.PROFILE_MAX));
   if (d.weather) lines.push('Weather now: ' + d.weather.temp + '° ' + d.weather.text + ', high ' + d.weather.high + '°.');
   return lines.join('\n');
 }

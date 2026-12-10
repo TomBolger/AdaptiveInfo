@@ -40,15 +40,20 @@ var DEFAULTS = {
   contexts: { desk: true, run: true, walk: true, drive: true, ski: true, venue: true, sleep: true },
   geminiKey: '',
   geminiModel: 'gemini-3.1-flash-lite',
+  agentProvider: 'auto',   // auto | gemini | claude | openai: which of your keys writes the cards
+  claudeKey: '',
+  claudeModel: 'claude-opus-5-5',
+  openaiKey: '',
+  openaiModel: 'gpt-6.2-sol',
   agentDailyLimit: 60,
   graphhopperKey: '',
   mapsKey: '',             // Google Maps Platform (Routes + Geocoding): traffic on trip cards
   places: '',              // 'Name: address' per line
-  profile: '',
+  profile: '',             // 'About you' for the planner and the AI, up to PROFILE_MAX characters
   ratings: {},             // your score for each type of card, -10..+10 (ratings.js); 0 when absent
   myGemini: false,         // link to your own Gemini account (unofficial, see mygemini.js)
   myGeminiChats: 'delete', // the chats its questions start: 'delete' after each answer, 'temporary', or 'keep'
-  myGeminiCookies: '',     // pasted gemini.google.com cookies; never shown back in settings             // 'About you' for the planner, <= 1200 chars
+  myGeminiCookies: '',     // pasted gemini.google.com cookies; never shown back in settings
   runLoopKm: 5,
   demo: false
 };
@@ -86,4 +91,6 @@ function getJson(key, def) {
 }
 function setJson(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
 
-module.exports = { get: get, set: set, DEFAULTS: DEFAULTS, getJson: getJson, setJson: setJson };
+var PROFILE_MAX = 4000;
+
+module.exports = { PROFILE_MAX: PROFILE_MAX, get: get, set: set, DEFAULTS: DEFAULTS, getJson: getJson, setJson: setJson };

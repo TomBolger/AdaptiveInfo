@@ -1,4 +1,4 @@
-// The AI agent: your own Gemini API key (BYO-API). Called when the context changes or content
+// The AI agent: your own Gemini, Claude or OpenAI API key (BYO-API). Called when the context changes or content
 // goes stale, never on every heartbeat. It writes card *content*; it never positions anything.
 var net = require('./net');
 var store = require('./store');
@@ -59,46 +59,200 @@ function validate(obj) {
   });
 }
 
-// Any JSON answer under a system prompt; counts against the daily budget.
-function ask(system, prompt, opts) {
-  var s = store.get();
-  if (!s.geminiKey) return Promise.reject(new Error('no Gemini key'));
-  if (budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
-  var body = {
-    systemInstruction: { parts: [{ text: system }] },
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.4, maxOutputTokens: (opts && opts.maxTokens) || 700 }
-  };
-  if (opts && opts.search) body.tools = [{ google_search: {} }];
-  var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
-  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-  spend();
-  return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
-    var parts = (r.candidates && r.candidates[0] && r.candidates[0].content && r.candidates[0].content.parts) || [];
-    var text = parts.map(function (p) { return p.text || ''; }).join('');
-    return extractJson(text);
+// ---- Which AI: your own key for Gemini, Claude or ChatGPT (OpenAI). ----
+// agentProvider 'auto' (or a choice whose key is missing) uses the first key you added, in this order.
+var ORDER = ['gemini', 'claude', 'openai'];
+var NAMES = { gemini: 'Gemini', claude: 'Claude', openai: 'ChatGPT' };
+var KEYS = { gemini: 'geminiKey', claude: 'claudeKey', openai: 'openaiKey' };
+
+function provider() {
+  var s = store.get(), want = s.agentProvider;
+  if (want && KEYS[want] && s[KEYS[want]]) return want;
+  for (var i = 0; i < ORDER.length; i++) if (s[KEYS[ORDER[i]]]) return ORDER[i];
+  return null;
+}
+function ready() { return !!provider(); }
+function name() { var p = provider(); return p ? NAMES[p] : null; }
+
+function textOf(parts) { return (parts || []).map(function (p) { return p.text || ''; }).join(''); }
+
+// The provider's own error message ("invalid x-api-key", "model not found") beats "HTTP 400".
+function apiPost(who, url, body, headers, timeoutMs) {
+  headers['Content-Type'] = 'application/json';
+  return busy.track(net.request('POST', url, { headers: headers, body: JSON.stringify(body), timeoutMs: timeoutMs, full: true })).then(function (r) {
+    var j = null;
+    try { j = JSON.parse(r.text); } catch (e) {}
+    if (r.status >= 200 && r.status < 300 && j) return j;
+    var msg = j && j.error && (j.error.message || j.error.type);
+    throw new Error(who + ': ' + (msg ? String(msg).slice(0, 120) : 'HTTP ' + r.status));
   });
 }
 
-// One turn with function calling. contents: Gemini API contents so far. Resolves the model's
-// content ({role, parts}), which may hold functionCall parts; send it back verbatim (Gemini 3
-// needs its thought signatures returned).
-function turn(system, contents, declarations, opts) {
+// Gemini's function declarations use OBJECT/STRING; JSON Schema wants object/string.
+function schema(o) {
+  if (Array.isArray(o)) return o.map(schema);
+  if (!o || typeof o !== 'object') return o;
+  var out = {};
+  Object.keys(o).forEach(function (k) { out[k] = k === 'type' && typeof o[k] === 'string' ? o[k].toLowerCase() : schema(o[k]); });
+  return out;
+}
+
+// -- Gemini (generateContent). Contents in Gemini's own format are the common currency here.
+function gemini(system, contents, declarations, opts) {
   var s = store.get();
-  if (!s.geminiKey) return Promise.reject(new Error('no Gemini key'));
-  if (budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
   var body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: contents,
-    generationConfig: { temperature: 0.4, maxOutputTokens: (opts && opts.maxTokens) || 700 }
+    generationConfig: { temperature: 0.4, maxOutputTokens: opts.maxTokens || 700 }
   };
-  if (declarations && declarations.length) body.tools = [{ functionDeclarations: declarations }];
+  var tools = [];
+  if (opts.search) tools.push({ google_search: {} });
+  if (declarations && declarations.length) tools.push({ functionDeclarations: declarations });
+  if (tools.length) body.tools = tools;
   var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   spend();
   return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
     var c = r.candidates && r.candidates[0] && r.candidates[0].content;
     return c && c.parts ? { role: 'model', parts: c.parts } : { role: 'model', parts: [] };
+  });
+}
+
+// -- Claude (Messages API, raw HTTP: PKJS can't load the SDK and this face has no dependencies).
+var CLAUDE_FALLBACKS = /^claude-(fable-5-[12]|opus-5(-5)?|sonnet-5-5)$/;   // models that take server-side refusal fallbacks
+
+function claudeMessages(contents) {
+  return contents.map(function (c) {
+    if (c.role === 'model') {
+      if (c.raw && c.raw.provider === 'claude') return { role: 'assistant', content: c.raw.content };   // unchanged, thinking included
+      return { role: 'assistant', content: (c.parts || []).map(function (p) {
+        return p.functionCall ? { type: 'tool_use', id: p.functionCall.id, name: p.functionCall.name, input: p.functionCall.args || {} }
+                              : { type: 'text', text: p.text || '' };
+      }) };
+    }
+    var blocks = (c.parts || []).map(function (p) {
+      return p.functionResponse ? { type: 'tool_result', tool_use_id: p.functionResponse.id, content: JSON.stringify(p.functionResponse.response) }
+                                : { type: 'text', text: p.text || '' };
+    });
+    return { role: 'user', content: blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks };
+  });
+}
+
+function claude(system, contents, declarations, opts) {
+  var s = store.get();
+  var model = (s.claudeModel || 'claude-opus-5-5').replace(/\s+/g, '');
+  var body = {
+    model: model,
+    max_tokens: 16000,               // a ceiling; it thinks a little, then writes a short answer
+    system: system,
+    messages: claudeMessages(contents),
+    output_config: { effort: 'low' } // short glanceable cards; thinking is always on, effort sets how much
+  };
+  var tools = [];
+  if (opts.search) tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: 3 });
+  (declarations || []).forEach(function (d) {
+    tools.push({ name: d.name, description: d.description, input_schema: schema(d.parameters) });
+  });
+  if (tools.length) body.tools = tools;
+  var headers = {
+    'x-api-key': s.claudeKey,
+    'anthropic-version': '2026-10-21',
+    'anthropic-dangerous-direct-browser-access': 'true'   // your own key, called from your own phone
+  };
+  if (CLAUDE_FALLBACKS.test(model)) {
+    headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+    body.fallbacks = 'default';     // if it declines, the API retries on another model in the same call
+  }
+  function send(n) {
+    spend();
+    return apiPost('Claude', 'https://api.anthropic.com/v1/messages', body, Object.assign({}, headers), 90000).then(function (r) {
+      if (r.stop_reason === 'refusal') throw new Error('Claude declined to answer');
+      // A long web search can pause the turn; send it back and it carries on.
+      if (r.stop_reason === 'pause_turn' && n < 2) {
+        body.messages = body.messages.concat([{ role: 'assistant', content: r.content }]);
+        return send(n + 1);
+      }
+      var parts = [];
+      (r.content || []).forEach(function (b) {
+        if (b.type === 'text') parts.push({ text: b.text });
+        else if (b.type === 'tool_use') parts.push({ functionCall: { id: b.id, name: b.name, args: b.input || {} } });
+      });
+      return { role: 'model', parts: parts, raw: { provider: 'claude', content: r.content } };
+    });
+  }
+  return send(0);
+}
+
+// -- ChatGPT (OpenAI Responses API).
+function openaiInput(contents) {
+  var items = [];
+  contents.forEach(function (c) {
+    if (c.role === 'model') {
+      if (c.raw && c.raw.provider === 'openai') { items = items.concat(c.raw.output); return; }
+      (c.parts || []).forEach(function (p) {
+        if (p.functionCall) items.push({ type: 'function_call', call_id: p.functionCall.id, name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args || {}) });
+        else if (p.text) items.push({ role: 'assistant', content: p.text });
+      });
+      return;
+    }
+    (c.parts || []).forEach(function (p) {
+      if (p.functionResponse) items.push({ type: 'function_call_output', call_id: p.functionResponse.id, output: JSON.stringify(p.functionResponse.response) });
+      else if (p.text) items.push({ role: 'user', content: p.text });
+    });
+  });
+  return items;
+}
+
+function openai(system, contents, declarations, opts) {
+  var s = store.get();
+  var body = {
+    model: (s.openaiModel || 'gpt-6.2-sol').replace(/\s+/g, ''),
+    instructions: system,
+    input: openaiInput(contents),
+    max_output_tokens: 16000,
+    reasoning: { effort: 'low' }
+  };
+  var tools = [];
+  if (opts.search) tools.push({ type: 'web_search' });
+  (declarations || []).forEach(function (d) {
+    tools.push({ type: 'function', name: d.name, description: d.description, parameters: schema(d.parameters) });
+  });
+  if (tools.length) body.tools = tools;
+  spend();
+  return apiPost('ChatGPT', 'https://api.openai.com/v1/responses', body, { Authorization: 'Bearer ' + s.openaiKey }, 90000).then(function (r) {
+    var parts = [];
+    (r.output || []).forEach(function (o) {
+      if (o.type === 'message') (o.content || []).forEach(function (c) {
+        if (c.type === 'output_text') parts.push({ text: c.text });
+        else if (c.type === 'refusal') parts.push({ text: '' });
+      });
+      else if (o.type === 'function_call') {
+        var args = {};
+        try { args = JSON.parse(o.arguments || '{}'); } catch (e) {}
+        parts.push({ functionCall: { id: o.call_id, name: o.name, args: args } });
+      }
+    });
+    return { role: 'model', parts: parts, raw: { provider: 'openai', output: r.output || [] } };
+  });
+}
+
+var IMPL = { gemini: gemini, claude: claude, openai: openai };
+
+// One turn with function calling. contents: the conversation so far in Gemini's format
+// ({role:'user'|'model', parts:[{text}|{functionCall:{id,name,args}}|{functionResponse:{id,name,response}}]}).
+// Resolves the model's content in that format; push it back verbatim. For Claude and ChatGPT it
+// also carries the provider's own reply (raw), which goes back unchanged on the next turn.
+function turn(system, contents, declarations, opts) {
+  var p = provider();
+  if (!p) return Promise.reject(new Error('no AI key'));
+  if (budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
+  return IMPL[p](system, contents, declarations, opts || {});
+}
+
+// Any JSON answer under a system prompt; counts against the daily budget.
+function ask(system, prompt, opts) {
+  return turn(system, [{ role: 'user', parts: [{ text: prompt }] }], [], opts).then(function (c) {
+    return extractJson(textOf(c.parts));
   });
 }
 
@@ -127,4 +281,4 @@ function test() {
   return call('Say hello as one card titled "Agent ready" with a 6-word body.', {});
 }
 
-module.exports = { ask: ask, turn: turn, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+module.exports = { ask: ask, turn: turn, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };

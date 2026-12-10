@@ -1,0 +1,113 @@
+const test = require('node:test');
+const assert = require('node:assert');
+
+global.localStorage = { _d: {}, getItem(k) { return this._d[k] || null; }, setItem(k, v) { this._d[k] = String(v); } };
+const net = require('../src/pkjs/net');
+const store = require('../src/pkjs/store');
+const agent = require('../src/pkjs/agent');
+
+function fake(replies) {
+  const sent = [];
+  net.request = (method, url, opts) => {
+    sent.push({ url, headers: opts.headers, body: JSON.parse(opts.body) });
+    const r = replies.shift();
+    return Promise.resolve({ status: r.status || 200, text: JSON.stringify(r.json), headers: '' });
+  };
+  return sent;
+}
+
+const DECL = { name: 'ask_my_gemini', description: 'Ask my Gemini.',
+  parameters: { type: 'OBJECT', properties: { question: { type: 'STRING' } }, required: ['question'] } };
+
+test('the provider follows your choice, else the first key you added', () => {
+  store.set({ geminiKey: '', claudeKey: '', openaiKey: '', agentProvider: 'auto' });
+  assert.equal(agent.ready(), false);
+  store.set({ openaiKey: 'sk-o' });
+  assert.equal(agent.provider(), 'openai');
+  store.set({ claudeKey: 'sk-a' });
+  assert.equal(agent.provider(), 'claude');
+  store.set({ agentProvider: 'openai' });
+  assert.equal(agent.name(), 'ChatGPT');
+  store.set({ agentProvider: 'gemini' });          // chosen, but no Gemini key: the first key you have
+  assert.equal(agent.provider(), 'claude');
+});
+
+test('Claude: Messages API, web search, low effort, refusal fallbacks', async () => {
+  store.set({ agentProvider: 'claude', claudeKey: 'sk-a', claudeModel: 'claude-opus-5-5' });
+  const sent = fake([
+    { json: { stop_reason: 'pause_turn', content: [{ type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: 'x' } }] } },
+    { json: { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '', signature: 'z' }, { type: 'text', text: '{"cards":[{"title":"Hi","body":"There"}]}' }] } }
+  ]);
+  const r = await agent.ask('sys', 'what now', { search: true });
+  assert.equal(r.cards[0].title, 'Hi');
+  assert.equal(sent.length, 2);                     // a paused search turn is sent back once
+  const b = sent[0];
+  assert.equal(b.url, 'https://api.anthropic.com/v1/messages');
+  assert.equal(b.headers['x-api-key'], 'sk-a');
+  assert.equal(b.headers['anthropic-version'], '2026-10-21');
+  assert.equal(b.headers['anthropic-beta'], 'server-side-fallback-2026-07-01');
+  assert.equal(b.body.fallbacks, 'default');
+  assert.equal(b.body.model, 'claude-opus-5-5');
+  assert.deepEqual(b.body.output_config, { effort: 'low' });
+  assert.equal(b.body.thinking, undefined);
+  assert.equal(b.body.system, 'sys');
+  assert.deepEqual(b.body.messages, [{ role: 'user', content: 'what now' }]);
+  assert.equal(b.body.tools[0].type, 'web_search_20260318');
+  assert.equal(sent[1].body.messages[1].role, 'assistant');
+  assert.equal(sent[1].body.messages[1].content[0].type, 'server_tool_use');
+
+  fake([{ json: { stop_reason: 'refusal', content: [] } }]);
+  await assert.rejects(agent.ask('sys', 'x', {}), /declined/);
+  fake([{ status: 401, json: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } } }]);
+  await assert.rejects(agent.ask('sys', 'x', {}), /Claude: invalid x-api-key/);
+  store.set({ claudeModel: 'claude-haiku-5-5' });   // no server-side fallbacks there: don't send them
+  const h = fake([{ json: { stop_reason: 'end_turn', content: [{ type: 'text', text: '{}' }] } }]);
+  await agent.ask('sys', 'x', {});
+  assert.equal(h[0].body.fallbacks, undefined);
+  assert.equal(h[0].headers['anthropic-beta'], undefined);
+  store.set({ claudeModel: 'claude-opus-5-5' });
+});
+
+test('Claude: a tool call goes out and its result comes back as tool_result, the reply unchanged', async () => {
+  store.set({ agentProvider: 'claude', claudeKey: 'sk-a' });
+  const reply = [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 'toolu_1', name: 'ask_my_gemini', input: { question: 'When?' } }];
+  const sent = fake([{ json: { stop_reason: 'tool_use', content: reply } }, { json: { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"trip":null}' }] } }]);
+  const contents = [{ role: 'user', parts: [{ text: 'plan' }] }];
+  const c = await agent.turn('sys', contents, [DECL], {});
+  assert.deepEqual(c.parts[0].functionCall, { id: 'toolu_1', name: 'ask_my_gemini', args: { question: 'When?' } });
+  assert.deepEqual(sent[0].body.tools[0], { name: 'ask_my_gemini', description: 'Ask my Gemini.',
+    input_schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] } });
+  contents.push(c);
+  contents.push({ role: 'user', parts: [{ functionResponse: { id: 'toolu_1', name: 'ask_my_gemini', response: { status: 'ok' } } }] });
+  await agent.turn('sys', contents, [], {});
+  const m = sent[1].body.messages;
+  assert.deepEqual(m[1], { role: 'assistant', content: reply });
+  assert.deepEqual(m[2], { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '{"status":"ok"}' }] });
+});
+
+test('ChatGPT: Responses API, web search, function call round trip', async () => {
+  store.set({ agentProvider: 'openai', openaiKey: 'sk-o', openaiModel: 'gpt-6.2-sol' });
+  const out = [{ type: 'reasoning', id: 'rs_1', summary: [] }, { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'ask_my_gemini', arguments: '{"question":"When?"}' }];
+  const sent = fake([
+    { json: { output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"cards":[{"title":"A","body":"B"}]}' }] }] } },
+    { json: { output: out } },
+    { json: { output: [{ type: 'message', content: [{ type: 'output_text', text: '{"trip":null}' }] }] } }
+  ]);
+  const r = await agent.ask('sys', 'what now', { search: true });
+  assert.equal(r.cards[0].body, 'B');
+  assert.equal(sent[0].url, 'https://api.openai.com/v1/responses');
+  assert.equal(sent[0].headers.Authorization, 'Bearer sk-o');
+  assert.equal(sent[0].body.instructions, 'sys');
+  assert.deepEqual(sent[0].body.input, [{ role: 'user', content: 'what now' }]);
+  assert.deepEqual(sent[0].body.tools, [{ type: 'web_search' }]);
+
+  const contents = [{ role: 'user', parts: [{ text: 'plan' }] }];
+  const c = await agent.turn('sys', contents, [DECL], {});
+  assert.deepEqual(c.parts[0].functionCall, { id: 'call_1', name: 'ask_my_gemini', args: { question: 'When?' } });
+  assert.equal(sent[1].body.tools[0].type, 'function');
+  assert.equal(sent[1].body.tools[0].parameters.type, 'object');
+  contents.push(c);
+  contents.push({ role: 'user', parts: [{ functionResponse: { id: 'call_1', name: 'ask_my_gemini', response: { status: 'ok' } } }] });
+  await agent.turn('sys', contents, [], {});
+  assert.deepEqual(sent[2].body.input, [{ role: 'user', content: 'plan' }].concat(out, [{ type: 'function_call_output', call_id: 'call_1', output: '{"status":"ok"}' }]));
+});

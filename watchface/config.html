@@ -86,7 +86,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <div class="row"><label for="w2">Bottom</label><select id="w2" class="widget"></select></div>
   <div class="row"><label for="idleCards">Cards anyway</label>
     <select id="idleCards"><option value="none">None (just the time)</option><option value="weather">Weather</option><option value="next">Next event</option><option value="both">Weather + next event</option></select></div>
-  <div class="row"><label for="feed">Cards picked for you (headlines, dinner ideas, what's on nearby) from your Gemini account or key</label><input type="checkbox" id="feed"></div>
+  <div class="row"><label for="feed">Cards picked for you (headlines, dinner ideas, what's on nearby) from your Gemini account or your AI key</label><input type="checkbox" id="feed"></div>
   <div class="row"><label for="signals">Cards about where you are and what's coming (tides, exchange rates abroad, rain in 20 minutes, air quality, meteor showers, your parked car...). Free services, no keys</label><input type="checkbox" id="signals"></div>
   <div class="row"><label for="stepGoal">Daily step goal (for the evening nudge)</label><input type="number" id="stepGoal" min="1000" max="50000" step="500"></div>
   <div class="row"><label for="statusIcons">Show when the phone is away or quiet time is on</label><input type="checkbox" id="statusIcons"></div>
@@ -100,7 +100,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <p class="hint">Most recently shown first. 0 leaves it to the face; up makes a type show more, down less.
     <b>+10 pins it</b>: on screen whenever there's one to show (in every context but sleep and the full-screen driving view);
     with more than 3 pinned, the 3 most useful of them stay pinned. <b>−10 never shows it again</b>. Picked-for-you
-    scores are passed on to Gemini too.</p>
+    scores are passed on to the AI too.</p>
   <div id="ratings"></div>
 </details>
 
@@ -141,11 +141,19 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <div class="card">
   <div class="stack">
     <label for="profile"><b>Your routine</b>: what the planner should know.</label>
-    <p class="hint">A Gemini API key does <b>not</b> carry what the Gemini app or Google knows about you: no Gmail, Maps history or saved memories.
+    <p class="hint">An API key (Gemini, Claude or ChatGPT) does <b>not</b> carry what that app knows about you: no saved memories, past chats,
+      Gmail or Maps history.
       The planner only sees your phone's calendar, your places and this text. Write it the way you'd brief an assistant, e.g.
       <i>"Weekdays I leave work at 2:50 to pick up my daughter Ava from School at 3:15. Wednesdays she has swim at the Y until 5."</i>
-      Up to 1200 characters, stored only on this phone and sent only to Gemini with your key.</p>
-    <textarea id="profile" rows="6" maxlength="1200"></textarea>
+      Up to 4000 characters, stored only on this phone and sent only to the AI you picked, with your key.</p>
+    <textarea id="profile" rows="8" maxlength="4000"></textarea>
+    <details>
+      <summary class="hint"><b>Bring over what ChatGPT (or Claude, or Gemini) already knows about you</b></summary>
+      <p class="hint">Copy this, paste it into a chat in the ChatGPT app, then paste its answer into the box above. Read it first and
+        take out anything you'd rather the face didn't know.</p>
+      <textarea id="importPrompt" rows="7" readonly></textarea>
+      <button class="ghost" id="copyImport">Copy</button> <span id="copyState" class="hint"></span>
+    </details>
   </div>
 </div>
 
@@ -191,12 +199,32 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <h2>Your keys (bring your own)</h2>
 <div class="card">
   <div class="stack">
-    <label for="geminiKey"><b>Gemini API key</b> — smart cards: what to order, mountain news, meeting prep.</label>
+    <label for="agentProvider"><b>Which AI writes your cards</b>: what to order, mountain news, meeting prep, your plan for the day.</label>
+    <p class="hint">Add a key for any of the three; <i>Automatic</i> uses the first one you added. Each answer is a plain API call: it doesn't
+      show up in your ChatGPT, Claude or Gemini chats.</p>
+    <select id="agentProvider"><option value="auto">Automatic</option><option value="openai">ChatGPT (OpenAI)</option><option value="claude">Claude (Anthropic)</option><option value="gemini">Gemini (Google)</option></select>
+  </div>
+  <div class="stack">
+    <label for="openaiKey"><b>OpenAI API key</b> (ChatGPT)</label>
+    <p class="hint">platform.openai.com → API keys. Paid by usage, separate from a ChatGPT Plus subscription. Stored only on this phone.</p>
+    <input type="password" id="openaiKey" placeholder="sk-…" autocomplete="off">
+    <div class="row"><label for="openaiModel">Model</label><input type="text" id="openaiModel" style="width:60%"></div>
+  </div>
+  <div class="stack">
+    <label for="claudeKey"><b>Anthropic API key</b> (Claude)</label>
+    <p class="hint">platform.claude.com → API keys. Paid by usage, separate from a Claude subscription. Stored only on this phone.</p>
+    <input type="password" id="claudeKey" placeholder="sk-ant-…" autocomplete="off">
+    <div class="row"><label for="claudeModel">Model</label><input type="text" id="claudeModel" style="width:60%"></div>
+  </div>
+  <div class="stack">
+    <label for="geminiKey"><b>Gemini API key</b></label>
     <p class="hint">Free at aistudio.google.com → Get API key. Stored only on this phone.</p>
     <input type="password" id="geminiKey" placeholder="AIza…" autocomplete="off">
     <div class="row"><label for="geminiModel">Model</label><input type="text" id="geminiModel" style="width:60%"></div>
-    <div class="row"><label for="agentDailyLimit">Max agent calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
-    <button class="ghost" id="testAgent">Test key</button> <span id="agentStatus" class="hint"></span>
+  </div>
+  <div class="stack">
+    <div class="row"><label for="agentDailyLimit">Max AI calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
+    <span><button class="ghost" id="testAgent">Test the AI</button> <span id="agentStatus" class="hint"></span></span>
   </div>
   <div class="stack">
     <label for="graphhopperKey"><b>GraphHopper key</b> — suggested running loops.</label>
@@ -228,7 +256,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentProvider', 'openaiKey', 'openaiModel', 'claudeKey', 'claudeModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -269,14 +297,14 @@ function render(st) {
   if (st.plan && st.plan.insight) lines.push('Insight: ' + esc(st.plan.insight.title) + ': ' + esc(st.plan.insight.body));
   if (st.drive) lines.push('Driving: ' + (st.drive.to ? 'to ' + esc(st.drive.to) + (st.drive.routed ? ' (' + esc(st.drive.source) + ')' : ', finding a route') : 'no destination') +
     (st.drive.next ? ' · next: ' + esc(st.drive.next) : '') + ' · GPS ' + esc(st.drive.gps) + ' · map: ' + esc(st.drive.map) + (st.drive.error ? ' · ' + esc(st.drive.error) : ''));
-  if (st.feed && st.feed.source) lines.push('Picked for you: ' + st.feed.cards + ' cards from ' + (st.feed.source === 'my-gemini' ? 'your Gemini account' : 'your Gemini key') +
+  if (st.feed && st.feed.source) lines.push('Picked for you: ' + st.feed.cards + ' cards from ' + (st.feed.source === 'my-gemini' ? 'your Gemini account' : 'your ' + (st.agent.provider || 'AI') + ' key') +
     (st.feed.at ? ' at ' + new Date(st.feed.at).toTimeString().slice(0, 5) : '') + (st.feed.error ? ' · last problem: ' + esc(st.feed.error) : ''));
-  else if (st.feed) lines.push('Picked for you: link your Gemini account or add a key');
-  lines.push('Agent calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
+  else if (st.feed) lines.push('Picked for you: link your Gemini account or add an AI key');
+  lines.push('AI: ' + (st.agent.provider || 'no key yet') + ' · calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
   el('now').innerHTML = lines.join('<br>');
   renderGem(st);
   renderRatings(st);
-  el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' : '');
+  el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' + (st.agent.provider ? ' (' + st.agent.provider + ')' : '') : '');
 }
 
 FIELDS.forEach(function (f) {
@@ -461,9 +489,22 @@ Array.prototype.forEach.call(document.querySelectorAll('[data-here]'), function 
   };
 });
 
+var IMPORT_PROMPT = 'I use a smartwatch face that plans my day. Write a briefing about me for it, using what you remember about me ' +
+  'from our chats and your saved memories. Plain text, under 3500 characters, no headings. Cover: my weekday and weekend routine with ' +
+  'times; who I live with and who I pick up or drop off, where and when; where I work and how I get there; regular commitments ' +
+  '(sports, classes, appointments) with days and times; places I go often; what I like to eat, read and do; anything I am working ' +
+  'on or planning in the coming weeks. Only include what you actually know; skip anything sensitive (health, money, passwords).';
+el('importPrompt').value = IMPORT_PROMPT;
+el('copyImport').onclick = function () {
+  var t = el('importPrompt');
+  function done(ok) { el('copyState').textContent = ok ? 'Copied' : 'Select the text and copy it'; }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(IMPORT_PROMPT).then(function () { done(true); }, function () { t.select(); done(false); });
+  else { t.select(); try { done(document.execCommand('copy')); } catch (e) { done(false); } }
+};
+
 el('testAgent').onclick = function () {
   el('agentStatus').textContent = 'Testing…';
-  send({ type: 'testAgent' }).then(function () { setTimeout(function () { send({ type: 'get' }); }, 6000); });
+  send({ type: 'testAgent' }).then(function () { [6000, 20000, 45000].forEach(function (ms) { setTimeout(function () { send({ type: 'get' }); }, ms); }); });
 };
 el('showTrace').onclick = function () {
   send({ type: 'trace' }).then(function (r) { var p = el('trace'); p.style.display = 'block'; p.textContent = JSON.stringify(r, null, 1); });

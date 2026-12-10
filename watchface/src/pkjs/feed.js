@@ -145,7 +145,7 @@ function clean(obj, now) {
 // While the account link needs fresh cookies, the API key (if any) keeps the cards coming; the
 // "Gemini link needs you" card still says the link is broken, so it isn't a silent fallback.
 function source() {
-  var key = !!store.get().geminiKey;
+  var key = agent.ready();
   if (mygemini.enabled() && (mygemini.status().state === 'working' || !key)) return 'my-gemini';
   if (key) return 'api';
   return null;
@@ -165,7 +165,7 @@ function get(d) {
   var q = Object.assign({}, d, { recent: recent });
   var ask = src === 'my-gemini'
     ? mygemini.ask(personalQuestion(q)).then(function (r) { return agent.extractJson(r.text); })
-    : agent.ask(SYSTEM, situation(q) + (store.get().profile ? ' About me: ' + String(store.get().profile).slice(0, 1200) : ''),
+    : agent.ask(SYSTEM, situation(q) + (store.get().profile ? ' About me: ' + String(store.get().profile).slice(0, store.PROFILE_MAX) : ''),
                 { search: true, maxTokens: 900 });
   inflight = ask.then(function (obj) {
     var cards = clean(obj, d.now);

@@ -363,7 +363,7 @@ function planEvents() {
   return calendar.upcoming(now(), 30 * 3600000).filter(function (e) { return e.end - e.start < 4 * 3600000; }).slice(0, 8);
 }
 
-// Without a Gemini key: the next event within 3 hours that has a location is the trip.
+// Without an AI key: the next event within 3 hours that has a location is the trip.
 function ruleTrip(events) {
   var e = events.filter(function (x) { return x.location && x.start > now() && x.start - now() < 3 * 3600000; })[0];
   return e ? { to: e.location, label: e.title.slice(0, 14), leave: e.start - 20 * 60000, arrive: e.start, why: e.title } : null;
@@ -382,7 +382,7 @@ function planTrip() {
   if (S.decision.ctx === CTX.DRIVE) return Promise.resolve();   // the trip you're on stays
   if (TRIP_CTX.indexOf(S.decision.ctx) < 0 || !S.pos) { S.trip = null; return Promise.resolve(); }
   var events = planEvents();
-  var planned = s.geminiKey
+  var planned = agent.ready()
     ? planner.plan({ now: now(), ctx: P.CTX_NAMES[S.decision.ctx], events: events, weather: S.weather })
         .catch(function (e) { S.planError = e.message; log('planner: ' + e.message); return { trip: ruleTrip(events), insight: null }; })
     : Promise.resolve({ trip: ruleTrip(events), insight: null });
@@ -510,7 +510,7 @@ function agentRequest() {
     return { key: 'ski:' + name + ':' + day + ':' + new Date().getHours(), ttlMin: 90, search: true,
              prompt: 'I am skiing at ' + name + ' today (' + day + '). Weather now: ' + wx + '. Give today\'s most useful mountain news: openings, closures, lift holds, avalanche or wind warnings, where the best snow is. 1-2 cards.' };
   }
-  if (ctx === CTX.DESK && !settings().geminiKey) return null;
+  if (ctx === CTX.DESK && !agent.ready()) return null;
   if (ctx === CTX.DESK && S.plan) return null;   // the planner covers the desk
   if (ctx === CTX.DESK) {
     var evs = calendar.upcoming(now(), 6 * 3600000).slice(0, 4).map(function (e) {
@@ -525,7 +525,7 @@ function agentRequest() {
 }
 
 function maybeAgent() {
-  if (!settings().geminiKey) return;
+  if (!agent.ready()) return;
   var req = agentRequest();
   if (!req || req.key === S.agent.key) return;
   S.agent = { key: req.key, cards: [], error: null };
@@ -798,7 +798,7 @@ function status() {
     ski: S.ski ? { ski: S.ski.ski, name: S.ski.name } : null,
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
-    agent: { used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
+    agent: { provider: agent.name(), used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
     mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
     drive: drive.status(), feed: feed.status(),
     plan: S.plan, trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
