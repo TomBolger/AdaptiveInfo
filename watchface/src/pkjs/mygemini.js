@@ -43,6 +43,7 @@ function parseCookies(text) {
       return out;
     } catch (e) {}
   }
+  if (/\^"/.test(text)) text = text.replace(/\^(.)/g, '$1');   // Windows "Copy as cURL (cmd)" escapes
   var m = /(?:-H\s+['"]cookie:\s*([^'"]+)['"])|(?:-b\s+['"]([^'"]+)['"])/i.exec(text);
   if (m) text = m[1] || m[2];
   text = text.replace(/^cookie:\s*/i, '');

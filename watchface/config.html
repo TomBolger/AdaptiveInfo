@@ -136,11 +136,16 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     Work places saved in Google Maps. The planner asks it at most once per plan. Without a companion app the face can't show
     Google's sign-in, so it uses your gemini.google.com session cookies instead:</p>
   <ol class="hint">
-    <li>On a computer, open a <b>private/incognito</b> window in Chrome and sign in at gemini.google.com.</li>
-    <li>Open DevTools (F12), go to the Network tab, reload, right-click the first <i>app</i> request, then <i>Copy → Copy as cURL</i>.
-      (Or, under Application → Cookies, copy <i>__Secure-1PSID</i> and <i>__Secure-1PSIDTS</i> as <i>name=value; name=value</i>.)</li>
-    <li>Paste it below, then close the private window <b>without signing out</b>. Signing out ends this session too.</li>
+    <li>On a computer, open gemini.google.com in Chrome, signed in. A normal tab works. A private window you then close keeps the face's
+      copy from going stale (see below), but a normal tab avoids a sign-in challenge.</li>
+    <li>Easiest: DevTools (F12), <i>Application</i>, <i>Cookies</i>, <i>https://gemini.google.com</i>, type <i>PSID</i> in the filter, and copy
+      the values of <i>__Secure-1PSID</i> and <i>__Secure-1PSIDTS</i> as <i>__Secure-1PSID=…; __Secure-1PSIDTS=…</i>.</li>
+    <li>Or: the <i>Network</i> tab with the filter on <b>All</b>, reload, right-click any gemini.google.com request (the page is named
+      after the address, e.g. <i>app</i> or a chat id), then <i>Copy → Copy as cURL</i> (bash or cmd).</li>
   </ol>
+  <p class="hint">Google refreshes <i>__Secure-1PSIDTS</i> every few minutes in every place that uses the session. If your browser
+    keeps using it too, the face's copy can fall behind and stop working sooner; it will then say it needs fresh cookies. Signing out
+    of Google in that browser ends the face's session too.</p>
   <p class="hint"><b>These cookies are your Google sign-in.</b> They're stored only in this app on your phone and sent only to
     gemini.google.com and accounts.google.com. This is unofficial: it can break whenever Google changes the site, and it may be
     against Google's terms. To revoke it, sign out of that session from your Google account's devices page.</p>

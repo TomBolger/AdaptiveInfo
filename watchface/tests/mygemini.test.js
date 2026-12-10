@@ -22,6 +22,10 @@ test('cookies parse from a cURL command, a header, and a JSON export', () => {
   assert.deepEqual(G.parseCookies(curl), { NID: '1', '__Secure-1PSID': 'abc.def', '__Secure-1PSIDTS': 'sidts-x' });
   assert.deepEqual(G.parseCookies('Cookie: __Secure-1PSID=a; __Secure-1PSIDTS=b'), { '__Secure-1PSID': 'a', '__Secure-1PSIDTS': 'b' });
   assert.deepEqual(G.parseCookies('[{"name":"__Secure-1PSID","value":"a"}]'), { '__Secure-1PSID': 'a' });
+  const bash = "curl 'https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids=x' \\\n  -H 'accept: */*' \\\n  -b '__Secure-1PSID=g.a0-x_y; __Secure-1PSIDTS=sidts-Cj' \\\n  --data-raw 'f.req=1'";
+  assert.deepEqual(G.parseCookies(bash), { '__Secure-1PSID': 'g.a0-x_y', '__Secure-1PSIDTS': 'sidts-Cj' });
+  const cmd = 'curl ^"https://gemini.google.com/app^" ^\n  -H ^"accept: text/html^" ^\n  -b ^"__Secure-1PSID=g.a0^%^3D; __Secure-1PSIDTS=sidts-Cj^" ^\n  -H ^"x: y^"';
+  assert.deepEqual(G.parseCookies(cmd), { '__Secure-1PSID': 'g.a0%3D', '__Secure-1PSIDTS': 'sidts-Cj' });
 });
 
 test('Set-Cookie refreshes known cookies, despite commas in Expires', () => {
