@@ -7,6 +7,7 @@
 // Billy's ask_my_gemini does; otherwise it knows only your calendar, "About me" and places.
 var agent = require('./agent');
 var store = require('./store');
+var notes = require('./notes');
 var places = require('./places');
 var mygemini = require('./mygemini');
 
@@ -98,6 +99,7 @@ function prompt(d) {
   lines.push('Saved places: ' + (pl.length ? pl.map(function (p) { return p.name; }).join(', ') : 'none') + '.');
   lines.push('Work hours: ' + s.workStart + ':00-' + s.workEnd + ':00.');
   if (s.profile) lines.push('About me: ' + String(s.profile).slice(0, store.PROFILE_MAX));
+  if (notes.all().length) lines.push(notes.prompt().trim());
   if (d.weather) lines.push('Weather now: ' + d.weather.temp + '° ' + d.weather.text + ', high ' + d.weather.high + '°.');
   return lines.join('\n');
 }
@@ -120,7 +122,7 @@ function clean(o, now) {
 // d: { now, ctx, events, weather }. Cached for 30 minutes or until the calendar changes.
 function plan(d) {
   var key = (mygemini.enabled() ? 'g|' : '') + new Date(d.now).toDateString() + '|' + d.events.map(function (e) { return e.id + e.start; }).join(',') + '|' +
-            (store.get().profile || '').length + '|' + (store.get().places || '').length;
+            (store.get().profile || '').length + '|' + notes.all().length + '|' + (store.get().places || '').length;
   var hit = store.getJson(CACHE, null);
   if (hit && hit.key === key && d.now - hit.at < 30 * 60000) return Promise.resolve(hit.plan);
   return run(d).then(function (r) {

@@ -1,7 +1,6 @@
 // The driving view: live GPS, turn-by-turn (nav.js, from PebbleMaps) and a heading-up map.
 //
-// With a destination (your planned trip, the next event with a place, or home/work when you're
-// heading that way) you get the next turn, its distance, the "then" turn, time and distance left
+// With a destination (trips.js guesses one, or you said where in the shake menu or settings) you get the next turn, its distance, the "then" turn, time and distance left
 // and your arrival time, with buzzes before each turn. Without one it's a moving map with your
 // speed. The map is Google's (your Maps key, navmap.js); without a key, OpenStreetMap roads turned
 // heading-up (maps.js).
@@ -37,8 +36,10 @@ function routeSlow(r) {
     .map(function (s) { return { level: s.level, pts: s.pts.map(ll) }; });
 }
 
-// o: { dest: {name, lat, lon} | null, route: directions result | null, mapsKey, imperial, style,
-//      platform, onFix(fix), roads() -> osm roads | null, roadName() -> string }
+// o: { dest: {name, lat, lon, guess} | null, route: directions result | null, mapsKey, imperial, style,
+//      platform, onFix(fix), onGiveUp(dest), roads() -> osm roads | null, roadName() -> string }
+// A destination with `guess` set was worked out, not told: it's dropped once you're plainly not
+// going there (giveUp).
 function start(o) {
   stop();
   st = { o: o, nav: null, slow: [], shown: null, rendering: false, imgId: 0, fix: null, heading: null,
@@ -78,6 +79,8 @@ function setDest(dest, route) {
   st.o.dest = dest;
   st.arrivedAt = 0;
   st.routeTry = 0;
+  st.minDist = Infinity;
+  st.reroutes = [];
   var d = { name: dest.name, lat: dest.lat, lng: dest.lon };
   if (route && route.raw) useRoute(route, d);
   else st.nav = null;
@@ -96,6 +99,10 @@ function useRoute(r, d) {
     route: built, imperial: st.o.imperial, send: sendState,
     reroute: function (pos, cb) {
       var mine = st;
+      if (st.o.dest && st.o.dest.guess) {
+        st.reroutes = st.reroutes.filter(function (t) { return Date.now() - t < 8 * 60000; }).concat([Date.now()]);
+        if (st.reroutes.length >= 3) { giveUp('three reroutes'); return; }
+      }
       directions.drive({ lat: pos[0], lon: pos[1] }, st.o.dest, 0, st.o.mapsKey).then(function (r2) {
         if (st !== mine || !st.o.dest) return;
         st.slow = routeSlow(r2);
@@ -137,6 +144,32 @@ function onPosition(p) {
   feed(fix);
 }
 
+// You're not going where we guessed: you keep driving away from it, or keep leaving the route.
+// Back to the map with no route; the caller won't guess the same place again this trip.
+var AWAY_M = 1200;
+function giveUp(why) {
+  var d = st.o.dest;
+  log('not going to ' + d.name + ' (' + why + ')');
+  st.o.dest = null;
+  st.nav = null;
+  st.shown = null;
+  st.slow = [];
+  if (st.o.onGiveUp) st.o.onGiveUp(d, why);
+  sendState(freeState());
+}
+
+function awayCheck(fix) {
+  var d = st.o.dest;
+  if (!d || st.arrivedAt) return false;
+  var m = mgeo.haversine(ll(fix), [d.lat, d.lon]);
+  if (m < st.minDist) st.minDist = m;
+  // A guess goes once you're 1.2 km (or a quarter of the way) further from it than you've been;
+  // somewhere you said goes only once you're well past it the wrong way.
+  var slack = d.guess ? Math.max(AWAY_M, st.minDist * 0.25) : Math.max(5000, st.minDist * 0.5);
+  if (m > st.minDist + slack) { giveUp('driving away from it'); return true; }
+  return false;
+}
+
 // A position from anywhere (watchPosition, the beat, a test).
 function feed(fix) {
   if (!st) return;
@@ -146,6 +179,7 @@ function feed(fix) {
   if (fix.speed == null && prev && fix.t - prev.t > 500) fix.speed = mgeo.haversine(ll(prev), ll(fix)) / ((fix.t - prev.t) / 1000);
   st.fix = fix;
   if (st.o.onFix) st.o.onFix(fix);
+  if (st.o.dest) awayCheck(fix);
   if (st.o.dest && !st.nav) freshRoute();
   update();
 }
@@ -271,7 +305,7 @@ function vectorMap(h) {
 function status() {
   if (!st) return null;
   return {
-    to: st.o.dest ? st.o.dest.name : null, routed: !!st.nav, source: st.nav ? st.nav.route.source : null,
+    to: st.o.dest ? st.o.dest.name + (st.o.dest.guess ? ' (a guess: ' + (st.o.dest.why || '') + ')' : '') : null, routed: !!st.nav, source: st.nav ? st.nav.route.source : null,
     next: st.last ? (st.last.dist ? st.last.dist + ' · ' : '') + st.last.text : null,
     remain: st.last ? st.last.remain : null, gps: st.fix ? Math.round((Date.now() - st.fix.t) / 1000) + 's ago' : 'none',
     map: st.o.mapsKey ? (st.shown ? 'Google picture ' + st.shown.id : 'loading') : 'OpenStreetMap roads', error: st.error
@@ -280,5 +314,15 @@ function status() {
 
 function dest() { return st && st.o.dest; }
 
-module.exports = { start: start, stop: stop, active: active, setDest: setDest, feed: feed, status: status, dest: dest,
+// Driving on with no route (you said there's no destination, or there's no guess).
+function clearDest() {
+  if (!st || !st.o.dest) return;
+  st.o.dest = null;
+  st.nav = null;
+  st.shown = null;
+  st.slow = [];
+  sendState(freeState());
+}
+
+module.exports = { start: start, stop: stop, active: active, setDest: setDest, clearDest: clearDest, feed: feed, status: status, dest: dest,
                    layout: layout, _st: function () { return st; } };

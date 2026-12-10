@@ -1,0 +1,319 @@
+// Talking to the agent that runs the face.
+//
+// The shake menu: shake = yes, doing nothing = no. When the menu opens, the agent is shown what's on
+// the screen and writes a small tree of yes/no questions in one quick call ("Going out for lunch?" →
+// "To Burger Barn?" → route there), so by the time you pick "Chat with the agent?" it's usually
+// ready. At most 3 questions on any path; a quiet "no" at the end gives up (no route, nothing
+// changed). With no AI key, or if it's slow, simple rules write the tree instead.
+//
+// The settings chat (and dictation, where the watch can do it): plain English, answered by the same
+// agent with tools that change what the face does: card scores, notes about you, hidden cards, the
+// driving destination, saved places and a few settings.
+//
+// Both are kept in chats.js so you can read them back in settings. index.js supplies env:
+//   screen() → { time, ctx, why, driving, dest, cards:[{n,title,body,rate}], places:[...], next, hidden:[...] }
+//   act(action, cards) → a sentence saying what it did ('' if nothing); cards: what "card 2" means
+//   send(msg)   → a CMD_ASK message to the watch: { qText, qId, qIcon } or { qSay }
+var agent = require('./agent');
+var chats = require('./chats');
+var notes = require('./notes');
+var ratings = require('./ratings');
+var store = require('./store');
+var P = require('./protocol');
+
+var env = null;
+function init(e) { env = e; }
+
+var MAX_QUESTIONS = 3;
+var TREE_DEADLINE_MS = 9000;   // after this the rules' questions go up instead; you're waiting at the wrist
+var ICONS = ['spark', 'car', 'fork', 'home', 'briefcase', 'calendar', 'pin', 'clock', 'sun', 'run', 'walk', 'alert'];
+
+// ---- what the agent is shown ----------------------------------------------------------------------
+function describe(sc) {
+  var lines = ['Now: ' + sc.time + '. The face thinks I am: ' + sc.ctx + (sc.why ? ' (' + sc.why + ')' : '') + '.'];
+  if (sc.driving) {
+    lines.push(sc.dest ? 'Driving, routed to ' + sc.dest.name + (sc.dest.guess ? ' (only a guess: ' + sc.dest.why + ')' : ' (I chose it)') + '.'
+                       : 'Driving with no destination: just the map.');
+  }
+  if (sc.cards.length) {
+    lines.push('Cards on screen, in reading order: ' + sc.cards.map(function (c) {
+      return c.n + '. "' + c.title + '"' + (c.rate ? ' [' + c.rate + ']' : '') + (c.pin ? ' (pinned)' : c.prio != null ? ' (usefulness ' + Math.round(c.prio * 10) / 10 + ')' : '') +
+             (c.body ? ': ' + String(c.body).slice(0, 80) : '');
+    }).join(' | '));
+  } else lines.push('No cards on screen.');
+  if (sc.places && sc.places.length) {
+    lines.push('Places I might be going: ' + sc.places.map(function (p) {
+      return p.name + ' (' + p.km + ' km' + (p.ahead ? ', ahead' : '') + (p.visits ? ', ' + p.visits + ' visits' : '') +
+             (p.nearNow ? ', I often go around now' : '') + ')';
+    }).join('; ') + '.');
+  }
+  if (sc.next) lines.push('Next on my calendar: ' + sc.next + '.');
+  if (sc.hidden && sc.hidden.length) lines.push('Hidden for now: ' + sc.hidden.join(', ') + '.');
+  var n = notes.prompt().trim();
+  if (n) lines.push(n);
+  var s = store.get();
+  if (s.profile) lines.push('About me: ' + String(s.profile).slice(0, 1500));
+  var r = chats.recent(10);
+  if (r.length) lines.push('Recent conversations with you:\n' + r.join('\n'));
+  return lines.join('\n');
+}
+
+// ---- the shake menu's question tree -----------------------------------------------------------------
+var TREE_SYSTEM = [
+  'You run the shake menu of a smartwatch face that picks cards for its wearer and guesses where they drive.',
+  'The wearer can only answer yes (a shake) or no (doing nothing), so you ask yes/no questions and then act.',
+  'Ask the fewest questions that would make the face more useful right now: where I am driving, or whether a card on screen is useful.',
+  'Reply with JSON only: one tree. A node is {"q":"question","icon":"<' + ICONS.join('|') + '>","yes":<node>,"no":<node>};',
+  'an end is {"do":[actions],"say":"what you did"}; a node may also carry "do", done on reaching it, before its question.',
+  'Rules: at most ' + MAX_QUESTIONS + ' questions on any path, usually 1 or 2. Each question at most 40 characters, plain words, answerable by yes or no,',
+  'never "A or B?". "say" at most 30 characters. If you have no good guess, give up early: an end with no actions.',
+  'Actions: {"go":"<a place name from my list>"} route there (now, or on my next drive); {"go":null} no route, just the map;',
+  '{"hide":<card number>,"minutes":<15-480>} take that card away for now; {"less":"<key in brackets>"} or {"more":"<key>"} show that kind of card less or more;',
+  '{"remember":"<a short lasting fact about me>"} when an answer teaches one; {"newCards":true} pick different cards.',
+  'Example while driving at noon: {"q":"Going out for lunch?","icon":"fork","yes":{"q":"To Burger Barn?","icon":"fork",',
+  '"yes":{"do":[{"go":"Burger Barn"},{"remember":"Weekday lunch is often Burger Barn"}],"say":"Route to Burger Barn"},',
+  '"no":{"do":[{"go":null}],"say":"Just the map, then"}},"no":{"do":[{"go":null}],"say":"Just the map, then"}}'
+].join(' ');
+
+function validAction(a) {
+  if (!a || typeof a !== 'object') return false;
+  if ('go' in a) return a.go === null || typeof a.go === 'string';
+  if (a.hide != null) return Number(a.hide) >= 1;
+  return !!(a.less || a.more || a.remember || a.newCards);
+}
+
+function clean(node, depth) {
+  if (!node || typeof node !== 'object') return { say: 'OK' };
+  var out = {};
+  if (Array.isArray(node.do)) {
+    var acts = node.do.filter(validAction).slice(0, 4);
+    if (acts.length) out.do = acts;
+  }
+  if (node.say) out.say = String(node.say).slice(0, 40);
+  if (node.q && depth < MAX_QUESTIONS) {
+    out.q = String(node.q).slice(0, 60);
+    out.icon = ICONS.indexOf(String(node.icon || '').toLowerCase()) >= 0 ? String(node.icon).toLowerCase() : 'spark';
+    out.yes = clean(node.yes, depth + 1);
+    out.no = clean(node.no, depth + 1);
+  }
+  return out;
+}
+
+// No AI, or it's slow: ask about the guess and the likely places, or about the cards.
+function ruleTree(sc) {
+  var qs = [], end;
+  if (sc.driving) {
+    if (sc.dest && sc.dest.guess) qs.push({ q: 'Going to ' + sc.dest.name + '?', icon: 'car', go: sc.dest.name });
+    (sc.places || []).filter(function (p) { return p.ahead !== false && (!sc.dest || p.name !== sc.dest.name); })
+      .slice(0, MAX_QUESTIONS - qs.length).forEach(function (p) { qs.push({ q: 'Going to ' + p.name + '?', icon: p.name === 'Home' ? 'home' : 'car', go: p.name }); });
+    if (!qs.length && sc.dest) qs.push({ q: 'Keep the route to ' + sc.dest.name + '?', icon: 'car', go: sc.dest.name });
+    if (!qs.length) return { say: 'No guesses: just the map' };
+    end = { do: [{ go: null }], say: 'Just the map, then' };
+    return qs.reduceRight(function (no, x) { return { q: x.q.slice(0, 60), icon: x.icon, yes: { do: [{ go: x.go }] }, no: no }; }, end);
+  }
+  var cards = sc.cards.slice(0, MAX_QUESTIONS);
+  if (!cards.length) return { q: 'Pick some cards for now?', icon: 'spark', yes: { do: [{ newCards: true }] }, no: { say: 'OK, a clear face' } };
+  // "Is it useful?" for each: no takes it off for two hours, then on to the next.
+  return cards.reduceRight(function (next, c) {
+    var q = ('Is "' + c.title + '" useful now?');
+    if (q.length > 40) q = 'Card ' + c.n + ' useful now?';
+    var no = Object.assign({}, next, { do: [{ hide: c.n, minutes: 120 }] });
+    if (!next.q) no.say = 'Hidden for now';
+    return { q: q, icon: 'spark', yes: next, no: no };
+  }, { say: 'OK, keeping them' });
+}
+
+function signature(sc) {
+  return JSON.stringify([sc.ctx, sc.driving, sc.dest && sc.dest.name, sc.cards.map(function (c) { return c.title; })]);
+}
+
+function deadline(p, ms) {
+  return new Promise(function (resolve, reject) {
+    var t = setTimeout(function () { reject(new Error('too slow')); }, ms);
+    p.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
+  });
+}
+
+var prepared = null;   // { sig, at, promise, used, source, error }
+var conv = null;       // the conversation on the watch now: { token, chatId, nodes, did }
+
+// The menu opened: get the questions ready while it shows "New cards?".
+function prepare() {
+  var sc = env.screen(), sig = signature(sc);
+  if (prepared && prepared.sig === sig && !prepared.used && Date.now() - prepared.at < 10 * 60000) return prepared.promise;
+  // Card numbers mean the cards as they were when you opened the menu, even after one is hidden.
+  var p = { sig: sig, at: Date.now(), used: false, source: 'rules', cards: sc.cards }, rules = ruleTree(sc);
+  if (!agent.ready()) p.promise = Promise.resolve(rules);
+  else {
+    p.promise = deadline(agent.turn(TREE_SYSTEM, [{ role: 'user', parts: [{ text: describe(sc) }] }], [],
+                                    { quick: true, timeoutMs: 15000, maxTokens: 900 }), TREE_DEADLINE_MS)
+      .then(function (c) {
+        var obj = agent.extractJson(agent.textOf(c.parts));
+        if (!obj || !(obj.q || obj.do || obj.say)) throw new Error('no questions in the answer');
+        p.source = agent.name();
+        return clean(obj, 0);
+      })
+      .catch(function (e) { p.error = e.message; return rules; });
+  }
+  prepared = p;
+  return p.promise;
+}
+
+function iconId(name) { return P.ICON[String(name || 'spark').toUpperCase()] || P.ICON.SPARK; }
+
+function enter(node) {
+  var c = conv;
+  (node.do || []).forEach(function (a) {
+    var did = env.act(a, c.cards);
+    if (did) { c.did.push(did); chats.add(c.chatId, 'face', did); }
+  });
+  if (node.q) {
+    var id = c.nodes.push(node) - 1;
+    chats.add(c.chatId, 'agent', node.q);
+    env.send({ qText: node.q, qId: id, qIcon: iconId(node.icon) });
+    return;
+  }
+  var say = node.say || (c.did.length ? c.did[c.did.length - 1] : 'OK, nothing changed');
+  if (node.say) chats.add(c.chatId, 'agent', say);
+  env.send({ qSay: say.slice(0, 90) });
+  conv = null;
+}
+
+// "Chat with the agent?": yes.
+function begin() {
+  var promise = prepared && !prepared.used ? prepared.promise : prepare();
+  var p = prepared;
+  p.used = true;
+  var token = {};
+  conv = { token: token, chatId: null, nodes: [], did: [], cards: p.cards };
+  return promise.then(function (tree) {
+    if (!conv || conv.token !== token) return;
+    conv.chatId = chats.start('shake', 'Shake menu' + (tree.q ? ': ' + tree.q : ''));
+    if (p.source === 'rules' && agent.ready()) chats.add(conv.chatId, 'face', 'The agent ' + (p.error ? 'didn\'t answer in time (' + p.error + ')' : 'wasn\'t asked') + ', so these are the face\'s own questions.');
+    enter(tree);
+  });
+}
+
+// qId and your answer from the watch.
+function answer(qId, yes) {
+  if (!conv || !conv.nodes[qId]) return;
+  var node = conv.nodes[qId];
+  chats.add(conv.chatId, 'you', yes ? 'Yes (shake)' : 'No (waited)');
+  enter(yes ? node.yes : node.no);
+}
+
+function cancel() {
+  if (conv && conv.chatId) chats.add(conv.chatId, 'face', 'You closed the menu.');
+  conv = null;
+}
+
+// ---- plain English: the settings chat and dictation ------------------------------------------------------
+var TOOLS = [
+  { name: 'set_card_score', description: 'Set my score for a type of card, -10 (never) to +10 (pinned); 0 is neutral.',
+    parameters: { type: 'OBJECT', properties: { key: { type: 'STRING', description: 'A card type key from the list' }, score: { type: 'INTEGER' } }, required: ['key', 'score'] } },
+  { name: 'remember', description: 'Remember a short lasting fact about me for picking and writing cards.',
+    parameters: { type: 'OBJECT', properties: { fact: { type: 'STRING' } }, required: ['fact'] } },
+  { name: 'forget', description: 'Forget the notes that contain these words.',
+    parameters: { type: 'OBJECT', properties: { words: { type: 'STRING' } }, required: ['words'] } },
+  { name: 'hide_card', description: 'Take a card off the screen for a while: by its number on screen, or a card type key.',
+    parameters: { type: 'OBJECT', properties: { card: { type: 'INTEGER' }, key: { type: 'STRING' }, minutes: { type: 'INTEGER' } }, required: ['minutes'] } },
+  { name: 'set_destination', description: 'Route the drive (now, or my next drive within 2 hours) to a place: a name from my places or an address. Empty place: no route, just the map.',
+    parameters: { type: 'OBJECT', properties: { place: { type: 'STRING' } } } },
+  { name: 'add_place', description: 'Save a named place for trips and driving guesses.',
+    parameters: { type: 'OBJECT', properties: { name: { type: 'STRING' }, address: { type: 'STRING' } }, required: ['name', 'address'] } },
+  { name: 'refresh_cards', description: 'Pick new cards now.', parameters: { type: 'OBJECT', properties: {} } },
+  { name: 'set_setting', description: 'Change a setting: feed (true/false: idea cards in quiet moments), signals (true/false: alerts and nearby things), ' +
+      'idleCards (none|weather|next|both: cards with nothing else to show), workStart and workEnd (hour 0-23), stepGoal (steps), runLoopKm, voiceOn (true/false).',
+    parameters: { type: 'OBJECT', properties: { name: { type: 'STRING' }, value: { type: 'STRING' } }, required: ['name', 'value'] } }
+];
+
+function chatSystem(sc) {
+  var R = store.get().ratings || {};
+  var types = ratings.list().map(function (t) { var v = ratings.score(R, t.key); return t.key + ' (' + t.label + (v ? ', score ' + v : '') + ')'; });
+  return [
+    'You are the agent inside AdaptiveInfo, a smartwatch face, talking with its wearer in its settings or by voice.',
+    'How the face works: code works out what I am doing (at my desk, driving, running, at a restaurant...) from motion, place and my calendar,',
+    'gathers cards (weather, calendar, alerts, places nearby, idea cards and plans you write), and gives each a usefulness score from 0 to 10;',
+    'my score for each type of card (-10 never, +10 pinned) shifts that, and the most useful fill the screen. While driving it guesses my destination',
+    'from my plan, my calendar, my habits and the way I am going, and shows just the map when unsure.',
+    'You change the face with your tools. Use them when I ask for a change or when my words clearly call for one, then say in one short sentence what you changed.',
+    'Answer questions about the face honestly from this description. Keep every reply to 1-3 short sentences, plain text, no markdown.',
+    'Card types: ' + types.join('; ') + '.',
+    'What the face shows now and what you know about me:',
+    describe(sc)
+  ].join(' ').replace(/ What the face shows now and what you know about me: /, '\n\nWhat the face shows now and what you know about me:\n');
+}
+
+function toolAction(name, a) {
+  a = a || {};
+  switch (name) {
+    case 'set_card_score': return { score: String(a.key || ''), value: Number(a.score) };
+    case 'remember': return { remember: a.fact };
+    case 'forget': return { forget: a.words };
+    case 'hide_card': return a.key ? { hideKey: String(a.key), minutes: a.minutes } : { hide: Number(a.card), minutes: a.minutes };
+    case 'set_destination': return { go: a.place ? String(a.place) : null, address: true };
+    case 'add_place': return { place: { name: a.name, address: a.address } };
+    case 'refresh_cards': return { newCards: true };
+    case 'set_setting': return { set: String(a.name || ''), value: a.value };
+  }
+  return null;
+}
+
+// One message from you; resolves the agent's reply. opts.chatId continues a conversation, opts.kind
+// 'chat' (settings) or 'voice', opts.quick for the fast model.
+function chat(text, opts) {
+  opts = opts || {};
+  var id = opts.chatId && chats.get(opts.chatId) ? opts.chatId : chats.start(opts.kind || 'chat', '');
+  var history = (chats.get(id) || { msgs: [] }).msgs.filter(function (m) { return m.who !== 'face'; }).slice(-12);
+  chats.add(id, 'you', text);
+  if (!agent.ready()) {
+    var none = 'Add a Gemini, Claude or ChatGPT key in settings and I can answer.';
+    chats.add(id, 'agent', none);
+    return Promise.resolve({ chatId: id, reply: none });
+  }
+  var contents = [];
+  history.concat([{ who: 'you', text: text }]).forEach(function (m) {
+    var role = m.who === 'you' ? 'user' : 'model', last = contents[contents.length - 1];
+    if (last && last.role === role) last.parts[0].text += '\n' + m.text;
+    else contents.push({ role: role, parts: [{ text: m.text }] });
+  });
+  if (contents[0].role !== 'user') contents.shift();
+  var system = chatSystem(env.screen()), did = [];
+  function step(n) {
+    return agent.turn(system, contents, TOOLS, { quick: !!opts.quick, maxTokens: 900 }).then(function (c) {
+      contents.push(c);
+      var calls = (c.parts || []).filter(function (p) { return p.functionCall; });
+      if (!calls.length || n >= 4) return agent.textOf(c.parts).trim() || (did.length ? did.join(' ') : 'Done.');
+      var results = calls.map(function (p) {
+        var fc = p.functionCall, act = toolAction(fc.name, fc.args), r = act ? env.act(act) : '';
+        if (r) { did.push(r); chats.add(id, 'face', r); }
+        return { functionResponse: { id: fc.id, name: fc.name, response: { result: r || 'nothing changed' } } };
+      });
+      contents.push({ role: 'user', parts: results });
+      return step(n + 1);
+    });
+  }
+  return step(0).then(function (reply) {
+    chats.add(id, 'agent', reply);
+    return { chatId: id, reply: reply };
+  }, function (e) {
+    var msg = 'I couldn\'t answer: ' + e.message;
+    chats.add(id, 'agent', msg);
+    return { chatId: id, reply: msg, error: e.message };
+  });
+}
+
+// Dictation from the shake menu: one sentence in, a short answer on the watch.
+function voice(text) {
+  conv = null;
+  return chat(text, { kind: 'voice', quick: true }).then(function (r) {
+    env.send({ qSay: r.reply.slice(0, 90) });
+  });
+}
+
+function status() {
+  return prepared ? { source: prepared.source, error: prepared.error || null, at: prepared.at } : null;
+}
+
+module.exports = { init: init, prepare: prepare, begin: begin, answer: answer, cancel: cancel, chat: chat, voice: voice,
+                   status: status, describe: describe, ruleTree: ruleTree, clean: clean, TREE_SYSTEM: TREE_SYSTEM };

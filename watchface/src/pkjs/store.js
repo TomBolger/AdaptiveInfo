@@ -45,6 +45,9 @@ var DEFAULTS = {
   claudeModel: 'claude-opus-5-5',
   openaiKey: '',
   openaiModel: 'gpt-6.2-sol',
+  claudeQuickModel: 'claude-haiku-5-5',  // the shake menu's questions: fast; '' = the main model
+  openaiQuickModel: '',    // e.g. a mini model; '' = the main model at low effort
+  voiceOn: false,          // "Speak to the agent?" in the shake menu (dictation, experimental)
   agentDailyLimit: 60,
   graphhopperKey: '',
   mapsKey: '',             // Google Maps Platform (Routes + Geocoding): traffic on trip cards

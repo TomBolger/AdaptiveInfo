@@ -83,6 +83,9 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     case CMD_BUSY:
       ui_busy(i32(it, MESSAGE_KEY_busy, 0) != 0);
       break;
+    case CMD_ASK:
+      menu_ask(it);
+      break;
     case CMD_CFG: {
       Settings *c = &g.cfg;
       c->anim = i32(it, MESSAGE_KEY_anim, c->anim);
@@ -105,6 +108,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       c->hourly = i32(it, MESSAGE_KEY_hourly, c->hourly);
       c->restful = i32(it, MESSAGE_KEY_restful, c->restful);
       c->metric = i32(it, MESSAGE_KEY_metric, c->metric);
+      c->voice = i32(it, MESSAGE_KEY_voiceOn, c->voice);
       settings_save();
       time_t now = time(NULL);
       clock_update(localtime(&now));   // leading zero may have changed
@@ -153,6 +157,14 @@ void comm_send_event(int evt, int arg) {
   s_pending_evt = evt;
   s_pending_arg = arg;
   if (!s_retry) s_retry = app_timer_register(500, retry, NULL);
+}
+
+void comm_send_voice(const char *text) {
+  DictionaryIterator *out;
+  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  dict_write_int32(out, MESSAGE_KEY_evt, EVT_VOICE);
+  dict_write_cstring(out, MESSAGE_KEY_voice, text);
+  app_message_outbox_send();
 }
 
 static int32_t health_sum(HealthMetric m, time_t from, time_t to) {

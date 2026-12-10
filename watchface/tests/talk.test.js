@@ -1,0 +1,119 @@
+const test = require('node:test');
+const assert = require('node:assert');
+
+global.localStorage = { _d: {}, getItem(k) { return this._d[k] || null; }, setItem(k, v) { this._d[k] = String(v); } };
+const net = require('../src/pkjs/net');
+const store = require('../src/pkjs/store');
+const talk = require('../src/pkjs/talk');
+const chats = require('../src/pkjs/chats');
+const notes = require('../src/pkjs/notes');
+
+function screen(o) {
+  return Object.assign({ time: 'Thu Dec 10 2026 12:05', ctx: 'drive', why: 'moving fast', driving: false, dest: null, cards: [], places: [], next: '', hidden: [] }, o);
+}
+
+function harness(sc) {
+  const sent = [], acts = [];
+  talk.init({
+    screen: () => sc,
+    act: (a) => { acts.push(a); return a.go !== undefined ? (a.go ? 'Route to ' + a.go + '.' : 'No route: just the map.') : a.hide ? 'Hid card ' + a.hide + '.' : a.remember ? 'Noted: ' + a.remember : ''; },
+    send: (m) => sent.push(m)
+  });
+  return { sent, acts };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test('with no key the rules ask about the guess and the places ahead, then give up to just the map', async () => {
+  store.set({ geminiKey: '', claudeKey: '', openaiKey: '' });
+  const h = harness(screen({ driving: true, dest: { name: 'Work', guess: true, why: 'your calendar' },
+    places: [{ name: 'Burger Barn', km: 2, ahead: true }, { name: 'Home', km: 9, ahead: false }, { name: 'Gym', km: 4, ahead: true }] }));
+  talk.prepare();
+  await talk.begin();
+  assert.equal(h.sent[0].qText, 'Going to Work?');
+  talk.answer(h.sent[0].qId, false);
+  assert.equal(h.sent[1].qText, 'Going to Burger Barn?');
+  talk.answer(h.sent[1].qId, false);
+  assert.equal(h.sent[2].qText, 'Going to Gym?');   // Home is behind you
+  talk.answer(h.sent[2].qId, false);
+  assert.deepEqual(h.acts, [{ go: null }]);          // three noes: no route
+  assert.equal(h.sent[3].qSay, 'Just the map, then');
+  const c = chats.all()[0];
+  assert.equal(c.kind, 'shake');
+  assert.deepEqual(c.msgs.map((m) => m.who), ['agent', 'you', 'agent', 'you', 'agent', 'you', 'face', 'agent']);
+});
+
+test('a yes routes there and ends the questions', async () => {
+  const h = harness(screen({ driving: true, places: [{ name: 'Burger Barn', km: 2, ahead: true }] }));
+  talk.prepare();
+  await talk.begin();
+  talk.answer(h.sent[0].qId, true);
+  assert.deepEqual(h.acts, [{ go: 'Burger Barn' }]);
+  assert.equal(h.sent[1].qSay, 'Route to Burger Barn.');
+});
+
+test('over cards, a no hides that card (by its number when the menu opened) and moves on', async () => {
+  const h = harness(screen({ ctx: 'desk', cards: [{ n: 1, title: 'Weather', rate: 'weather' }, { n: 2, title: 'Recipe idea', rate: 'idea.recipe' }] }));
+  talk.prepare();
+  await talk.begin();
+  assert.equal(h.sent[0].qText, 'Is "Weather" useful now?');
+  talk.answer(h.sent[0].qId, true);
+  talk.answer(h.sent[1].qId, false);
+  assert.deepEqual(h.acts, [{ hide: 2, minutes: 120 }]);
+  assert.equal(h.sent[2].qSay, 'Hidden for now');
+});
+
+test('the agent writes the tree in one quick call; at most three questions on any path', async () => {
+  store.set({ claudeKey: 'sk-a', agentProvider: 'claude', claudeQuickModel: 'claude-haiku-5-5' });
+  const deep = { q: 'Lunch?', icon: 'fork', yes: { q: 'Burger Barn?', yes: { q: 'Fries?', yes: { q: 'Too deep?', yes: { do: [{ go: 'X' }] } } } }, no: { do: [{ go: null }], say: 'Map only' } };
+  const sent = [];
+  net.request = (method, url, opts) => {
+    sent.push(JSON.parse(opts.body));
+    return Promise.resolve({ status: 200, text: JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(deep) }] }) });
+  };
+  const h = harness(screen({ driving: true }));
+  talk.prepare();
+  await talk.begin();
+  assert.equal(sent[0].model, 'claude-haiku-5-5');
+  assert.deepEqual(sent[0].thinking, { type: 'disabled' });
+  assert.match(sent[0].messages[0].content, /Driving with no destination/);
+  assert.equal(h.sent[0].qText, 'Lunch?');
+  talk.answer(h.sent[0].qId, true);
+  talk.answer(h.sent[1].qId, true);
+  assert.equal(h.sent[2].qText, 'Fries?');
+  talk.answer(h.sent[2].qId, true);
+  assert.ok(h.sent[3].qSay, 'the fourth question was cut');
+  assert.equal(talk.clean({ q: 'a', yes: { do: [{ bogus: 1 }, { hide: 2 }] } }, 0).yes.do.length, 1);
+});
+
+test('a slow or broken answer falls back to the rules', async () => {
+  net.request = () => Promise.resolve({ status: 500, text: '{"error":{"message":"overloaded"}}' });
+  const h = harness(screen({ driving: true, places: [{ name: 'Gym', km: 3, ahead: true }] }));
+  talk.prepare();
+  await talk.begin();
+  assert.equal(h.sent[0].qText, 'Going to Gym?');
+  assert.match(talk.status().error, /overloaded/);
+});
+
+test('the settings chat uses tools, then says what it changed', async () => {
+  notes.remove('');
+  const replies = [
+    { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'remember', input: { fact: 'Lunch is at noon' } }] },
+    { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Got it: lunch at noon.' }] }
+  ];
+  const bodies = [];
+  net.request = (m, u, o) => { bodies.push(JSON.parse(o.body)); return Promise.resolve({ status: 200, text: JSON.stringify(replies.shift()) }); };
+  const h = harness(screen({ ctx: 'desk' }));
+  const r = await talk.chat('I eat lunch at noon', { kind: 'chat' });
+  assert.equal(r.reply, 'Got it: lunch at noon.');
+  assert.deepEqual(h.acts, [{ remember: 'Lunch is at noon' }]);
+  assert.equal(bodies[0].model, 'claude-opus-5-5');   // the settings chat isn't rushed
+  assert.ok(bodies[0].tools.some((t) => t.name === 'set_card_score'));
+  assert.equal(bodies[1].messages[2].content[0].type, 'tool_result');
+  const c = chats.get(r.chatId);
+  assert.deepEqual(c.msgs.map((m) => m.who), ['you', 'face', 'agent']);
+  // the next message continues the same conversation
+  replies.push({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Sure.' }] });
+  await talk.chat('thanks', { chatId: r.chatId });
+  assert.equal(bodies[2].messages.length, 3);
+});

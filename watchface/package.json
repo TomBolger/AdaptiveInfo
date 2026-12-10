@@ -209,7 +209,13 @@
       "navImg",
       "navSpeed",
       "busy",
-      "calm"
+      "calm",
+      "qText",
+      "qId",
+      "qIcon",
+      "qSay",
+      "voice",
+      "voiceOn"
     ],
     "resources": {
       "media": [

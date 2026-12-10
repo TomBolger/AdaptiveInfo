@@ -39,21 +39,65 @@ code, pre { font-size: 12px; }
 .presets i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(128,128,128,.5); }
 #preview { display: block; margin: 6px auto 4px; }
 details.card > summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
-.rate { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(128,128,128,.18); }
+.rate { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid rgba(128,128,128,.18); }
 .rate .name { flex: 1; line-height: 1.25; }
 .rate .name small { display: block; font-size: 12px; opacity: .6; }
-.rate .score { min-width: 44px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rate .score { min-width: 40px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .rate .score.pin { color: var(--accent); }
 .rate .score.never { color: #d33; }
 .rate.never .name { opacity: .45; text-decoration: line-through; }
 .rate button { width: 38px; height: 34px; padding: 0; font-size: 15px; background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .rate button:disabled { opacity: .3; }
+.chat { padding: 10px 0 12px; }
+.msgs { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; padding: 4px 0 10px; }
+.msg { max-width: 82%; padding: 8px 12px; border-radius: 16px; line-height: 1.3; font-size: 15px; white-space: pre-wrap; word-wrap: break-word; }
+.msg.you { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 5px; }
+.msg.agent { align-self: flex-start; background: rgba(128,128,128,.22); border-bottom-left-radius: 5px; }
+.msg.face { align-self: center; max-width: 92%; font-size: 12px; opacity: .65; padding: 2px 8px; text-align: center; }
+.msg.empty { align-self: center; font-size: 13px; opacity: .6; text-align: center; max-width: 100%; }
+.typing { align-self: flex-start; display: flex; gap: 5px; padding: 12px 14px; border-radius: 16px; background: rgba(128,128,128,.22); }
+.typing i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .55; animation: hop 1s infinite ease-in-out; }
+.typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes hop { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-6px); } }
+.compose { display: flex; gap: 8px; align-items: flex-end; }
+.compose textarea { flex: 1; resize: none; min-height: 42px; max-height: 120px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 2px; }
+.chips button { background: transparent; color: var(--accent); border: 1px solid var(--accent); font-weight: 500; font-size: 13px; padding: 5px 10px; border-radius: 99px; }
+.hist { padding: 8px 0; border-top: 1px solid rgba(128,128,128,.18); display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+.hist .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist small { opacity: .6; font-size: 12px; white-space: nowrap; }
+.kind { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 1px 7px; border-radius: 99px; border: 1px solid currentColor; opacity: .7; }
+.note { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(128,128,128,.18); font-size: 14px; }
+.note span { flex: 1; }
+.note button { width: 30px; height: 28px; padding: 0; background: transparent; color: inherit; border: 1px solid rgba(128,128,128,.45); }
 pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; background: rgba(128,128,128,.12); padding: 8px; border-radius: 8px; }
 </style>
 </head>
 <body>
 <h1>AdaptiveInfo</h1>
 <p class="hint" id="conn">Connecting to the watchface…</p>
+
+<h2>Talk to the agent</h2>
+<div class="card">
+  <div class="chat">
+    <div class="msgs" id="msgs"></div>
+    <div class="compose"><textarea id="chatText" rows="1" placeholder="Tell it what you want from your face…"></textarea><button id="chatSend">Send</button></div>
+    <div class="chips" id="chips"></div>
+  </div>
+  <details class="stack" id="histBox">
+    <summary><b>Recent conversations</b> <span class="hint" id="histCount"></span></summary>
+    <p class="hint">What you typed here, the yes/no questions from the shake menu, and what the face did about them.
+      Tap one to read it; tap a settings chat to carry on with it.</p>
+    <div id="hist"></div>
+    <div class="row"><button class="ghost" id="newChat">New conversation</button> <button class="ghost" id="clearChats">Clear history</button></div>
+  </details>
+  <details class="stack" id="notesBox">
+    <summary><b>What it remembers about you</b> <span class="hint" id="notesCount"></span></summary>
+    <p class="hint">Learned from your answers. Every AI call that picks or writes cards reads these.</p>
+    <div id="notes"></div>
+    <div id="hiddenRow"></div>
+  </details>
+</div>
 
 <h2>Right now</h2>
 <div class="card status" id="now">—</div>
@@ -120,9 +164,14 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <h2>Shake menu</h2>
 <div class="card">
   <p class="hint">A shake turns the backlight on and shows "Shake for menu". Shake again to open it: with cards up,
-    <i>New cards?</i> then <i>Dismiss cards?</i>; with none, <i>Show cards?</i>. Shake for yes, wait for no. Dismissed cards stay
-    away until there's a new reason for cards (somewhere new, an event coming up, a trip).</p>
+    <i>New cards?</i>, then <i>Chat with the agent?</i>, then <i>Dismiss cards?</i>; with none, <i>Show cards?</i> then
+    <i>Chat with the agent?</i>; while driving, <i>Chat with the agent?</i> then <i>Stop directions?</i>. Shake for yes, wait for no.
+    Dismissed cards stay away until there's a new reason for cards (somewhere new, an event coming up, a trip).</p>
+  <p class="hint"><b>Chat with the agent</b>: it asks up to three yes/no questions about what's on screen ("Going out for lunch?",
+    "Is the recipe card useful now?") and acts on your answers: a route, a card taken away for a while, a note about you.
+    It writes the questions while the menu opens, with your quick model below, so there's little waiting.</p>
   <div class="row"><label for="vibe">Buzz when you choose</label><input type="checkbox" id="vibe"></div>
+  <div class="row"><label for="voiceOn">Also offer <i>Speak to the agent?</i> (dictation, experimental: the watch may not allow it on a watchface)</label><input type="checkbox" id="voiceOn"></div>
 </div>
 
 <h2>Places</h2>
@@ -209,12 +258,14 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     <p class="hint">platform.openai.com → API keys. Paid by usage, separate from a ChatGPT Plus subscription. Stored only on this phone.</p>
     <input type="password" id="openaiKey" placeholder="sk-…" autocomplete="off">
     <div class="row"><label for="openaiModel">Model</label><input type="text" id="openaiModel" style="width:60%"></div>
+    <div class="row"><label for="openaiQuickModel">Quick model (shake menu); empty: the model above</label><input type="text" id="openaiQuickModel" style="width:45%"></div>
   </div>
   <div class="stack">
     <label for="claudeKey"><b>Anthropic API key</b> (Claude)</label>
     <p class="hint">platform.claude.com → API keys. Paid by usage, separate from a Claude subscription. Stored only on this phone.</p>
     <input type="password" id="claudeKey" placeholder="sk-ant-…" autocomplete="off">
     <div class="row"><label for="claudeModel">Model</label><input type="text" id="claudeModel" style="width:60%"></div>
+    <div class="row"><label for="claudeQuickModel">Quick model (shake menu); empty: the model above</label><input type="text" id="claudeQuickModel" style="width:45%"></div>
   </div>
   <div class="stack">
     <label for="geminiKey"><b>Gemini API key</b></label>
@@ -256,7 +307,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentProvider', 'openaiKey', 'openaiModel', 'claudeKey', 'claudeModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentProvider', 'openaiKey', 'openaiModel', 'claudeKey', 'claudeModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -335,7 +386,7 @@ function renderRatings(st) {
     if (v) set++;
     var row = document.createElement('div');
     row.className = 'rate' + (v <= -10 ? ' never' : '');
-    row.innerHTML = '<button aria-label="Less">▼</button><span class="name">' + esc(t.label) + '<small>' + ago(t.seen) + '</small></span>' +
+    row.innerHTML = '<span class="name">' + esc(t.label) + '<small>' + ago(t.seen) + '</small></span><button aria-label="Less">▼</button>' +
                     '<span class="score' + (v >= 10 ? ' pin' : v <= -10 ? ' never' : '') + '">' + scoreText(v) + '</span><button aria-label="More">▲</button>';
     var b = row.querySelectorAll('button');
     b[0].disabled = v <= -10; b[1].disabled = v >= 10;
@@ -353,6 +404,88 @@ function bump(key, d) {
   send({ type: 'set', patch: { ratings: Object.assign({}, rates) } }).then(function () { ratesPending--; if (!ratesPending && state) renderRatings(state); },
                                                                           function () { ratesPending--; });
 }
+
+// ---- talking to the agent -------------------------------------------------------------
+var chatId = null, chatList = [], chatBusy = false, viewing = null;
+var KINDS = { chat: 'Settings', shake: 'Shake', voice: 'Voice', drive: 'Driving' };
+var IDEAS = ['Why these cards?', 'Less news at work', 'I eat lunch around noon', 'Hide the weather card for an hour', 'What do you know about me?'];
+function when(ms) { var d = new Date(ms), t = d.toTimeString().slice(0, 5); return new Date().toDateString() === d.toDateString() ? t : d.toDateString().slice(4, 10) + ' ' + t; }
+function showChat(c, typing) {
+  viewing = c;
+  var box = el('msgs'), html = '';
+  if (!c || !c.msgs.length) html = '<div class="msg empty">Ask it anything about your face, or tell it what you want: "no recipes on weekdays",' +
+    ' "lunch is usually at Burger Barn", "why is that card there?". It changes scores, hides cards, remembers things and sets routes.</div>';
+  else {
+    if (c.kind !== 'chat') html += '<div class="msg face">' + esc((KINDS[c.kind] || c.kind) + ' · ' + when(c.msgs[0].at)) + '</div>';
+    c.msgs.forEach(function (m) { html += '<div class="msg ' + (m.who === 'you' ? 'you' : m.who === 'face' ? 'face' : 'agent') + '">' + esc(m.text) + '</div>'; });
+  }
+  if (typing) html += '<div class="typing"><i></i><i></i><i></i></div>';
+  box.innerHTML = html;
+  box.scrollTop = box.scrollHeight;
+}
+function renderHistory(list) {
+  chatList = list || [];
+  el('histCount').textContent = chatList.length ? '(' + chatList.length + ')' : '';
+  el('hist').innerHTML = chatList.length ? '' : '<p class="hint">Nothing yet.</p>';
+  chatList.forEach(function (c) {
+    var row = document.createElement('div'); row.className = 'hist';
+    row.innerHTML = '<span class="kind">' + esc(KINDS[c.kind] || c.kind) + '</span><span class="t">' + esc(c.title || (c.msgs[0] && c.msgs[0].text) || '…') + '</span><small>' + when(c.at) + '</small>';
+    row.onclick = function () { chatId = c.kind === 'chat' ? c.id : null; showChat(c); el('msgs').scrollIntoView({ block: 'nearest' }); };
+    el('hist').appendChild(row);
+  });
+}
+function renderNotes(list, hidden) {
+  el('notesCount').textContent = list && list.length ? '(' + list.length + ')' : '';
+  el('notes').innerHTML = list && list.length ? '' : '<p class="hint">Nothing yet.</p>';
+  (list || []).forEach(function (n, i) {
+    var row = document.createElement('div'); row.className = 'note';
+    row.innerHTML = '<span>' + esc(n.text) + '</span><button aria-label="Forget">✕</button>';
+    row.querySelector('button').onclick = function () { Pebble.sendMessage('pkjs', { type: 'forgetNote', index: i + 1 }).then(function (r) { renderNotes(r.notes, hidden); }); };
+    el('notes').appendChild(row);
+  });
+  var h = (hidden || []).filter(function (x) { return x.until > Date.now(); });
+  el('hiddenRow').innerHTML = h.length ? '<p class="hint">Hidden for now: ' + h.map(function (x) { return esc(x.title) + ' (until ' + new Date(x.until).toTimeString().slice(0, 5) + ')'; }).join(', ') +
+    '</p><button class="ghost" id="unhide">Show them again</button>' : '';
+  if (h.length) el('unhide').onclick = function () { Pebble.sendMessage('pkjs', { type: 'unhide' }).then(function () { loadChats(); }); };
+}
+function loadChats() {
+  return Pebble.sendMessage('pkjs', { type: 'chats' }).then(function (r) {
+    renderHistory(r.chats); renderNotes(r.notes, r.hidden);
+    if (!chatBusy && chatId) showChat(chatList.filter(function (c) { return c.id === chatId; })[0]);
+    else if (!chatBusy && !viewing) showChat(null);
+  });
+}
+function sendChat(text) {
+  text = String(text || '').trim();
+  if (!text || chatBusy) return;
+  chatBusy = true;
+  el('chatText').value = '';
+  var c = chatId ? chatList.filter(function (x) { return x.id === chatId; })[0] : null;
+  c = c ? JSON.parse(JSON.stringify(c)) : { kind: 'chat', msgs: [] };
+  c.msgs.push({ who: 'you', text: text, at: Date.now() });
+  showChat(c, true);
+  Pebble.sendMessage('pkjs', { type: 'chat', text: text, chatId: chatId }).then(function () {
+    var tries = 0;
+    (function poll() {
+      Pebble.sendMessage('pkjs', { type: 'chatGet' }).then(function (r) {
+        var job = r.job;
+        if ((!job || job.pending) && tries++ < 120) { setTimeout(poll, 700); return; }
+        chatBusy = false;
+        if (job && job.chatId) chatId = job.chatId;
+        renderHistory(r.chats); renderNotes(r.notes);
+        showChat(chatList.filter(function (x) { return x.id === chatId; })[0] || c);
+        send({ type: 'get' });
+      }, function () { chatBusy = false; });
+    })();
+  }, function () { chatBusy = false; showChat(c); });
+}
+el('chatSend').onclick = function () { sendChat(el('chatText').value); };
+el('chatText').onkeydown = function (ev) { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); sendChat(el('chatText').value); } };
+el('chatText').oninput = function () { this.style.height = 'auto'; this.style.height = Math.min(120, this.scrollHeight) + 'px'; };
+IDEAS.forEach(function (t) { var b = document.createElement('button'); b.textContent = t; b.onclick = function () { sendChat(t); }; el('chips').appendChild(b); });
+el('newChat').onclick = function () { chatId = null; viewing = null; showChat(null); el('chatText').focus(); };
+el('clearChats').onclick = function () { Pebble.sendMessage('pkjs', { type: 'clearChats' }).then(function () { chatId = null; viewing = null; showChat(null); renderHistory([]); }); };
+showChat(null);
 
 // ---- Gemini account link --------------------------------------------------------------
 var GEM_STATES = { off: 'Off', not_signed_in: 'Not signed in', working: 'Linked', needs_attention: 'Needs attention' };
@@ -515,7 +648,8 @@ Pebble.addEventListener('ready', function (e) {
   if (e.target !== 'pkjs') return;
   el('conn').textContent = 'Live: changes apply straight away.';
   send({ type: 'get' });
-  setInterval(function () { send({ type: 'get' }); }, 15000);
+  loadChats();
+  setInterval(function () { send({ type: 'get' }); if (!chatBusy) loadChats(); }, 15000);
 });
 </script>
 </body>

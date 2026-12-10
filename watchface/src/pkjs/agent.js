@@ -112,7 +112,7 @@ function gemini(system, contents, declarations, opts) {
   var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   spend();
-  return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
+  return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: opts.timeoutMs || 30000 }).then(function (r) {
     var c = r.candidates && r.candidates[0] && r.candidates[0].content;
     return c && c.parts ? { role: 'model', parts: c.parts } : { role: 'model', parts: [] };
   });
@@ -140,14 +140,16 @@ function claudeMessages(contents) {
 
 function claude(system, contents, declarations, opts) {
   var s = store.get();
-  var model = (s.claudeModel || 'claude-opus-5-5').replace(/\s+/g, '');
+  var model = ((opts.quick && s.claudeQuickModel) || s.claudeModel || 'claude-opus-5-5').replace(/\s+/g, '');
   var body = {
     model: model,
-    max_tokens: 16000,               // a ceiling; it thinks a little, then writes a short answer
+    max_tokens: opts.quick ? 4000 : 16000,   // a ceiling; it thinks a little, then writes a short answer
     system: system,
     messages: claudeMessages(contents),
-    output_config: { effort: 'low' } // short glanceable cards; thinking is always on, effort sets how much
+    output_config: { effort: 'low' }         // short glanceable cards; effort sets how much it thinks
   };
+  // The shake menu is waited on at the wrist: a Haiku answers fastest with no thinking at all.
+  if (opts.quick && /^claude-haiku-/.test(model)) body.thinking = { type: 'disabled' };
   var tools = [];
   if (opts.search) tools.push({ type: 'web_search_20260318', name: 'web_search', max_uses: 3 });
   (declarations || []).forEach(function (d) {
@@ -165,7 +167,7 @@ function claude(system, contents, declarations, opts) {
   }
   function send(n) {
     spend();
-    return apiPost('Claude', 'https://api.anthropic.com/v1/messages', body, Object.assign({}, headers), 90000).then(function (r) {
+    return apiPost('Claude', 'https://api.anthropic.com/v1/messages', body, Object.assign({}, headers), opts.timeoutMs || 90000).then(function (r) {
       if (r.stop_reason === 'refusal') throw new Error('Claude declined to answer');
       // A long web search can pause the turn; send it back and it carries on.
       if (r.stop_reason === 'pause_turn' && n < 2) {
@@ -206,10 +208,10 @@ function openaiInput(contents) {
 function openai(system, contents, declarations, opts) {
   var s = store.get();
   var body = {
-    model: (s.openaiModel || 'gpt-6.2-sol').replace(/\s+/g, ''),
+    model: ((opts.quick && s.openaiQuickModel) || s.openaiModel || 'gpt-6.2-sol').replace(/\s+/g, ''),
     instructions: system,
     input: openaiInput(contents),
-    max_output_tokens: 16000,
+    max_output_tokens: opts.quick ? 4000 : 16000,
     reasoning: { effort: 'low' }
   };
   var tools = [];
@@ -219,7 +221,7 @@ function openai(system, contents, declarations, opts) {
   });
   if (tools.length) body.tools = tools;
   spend();
-  return apiPost('ChatGPT', 'https://api.openai.com/v1/responses', body, { Authorization: 'Bearer ' + s.openaiKey }, 90000).then(function (r) {
+  return apiPost('ChatGPT', 'https://api.openai.com/v1/responses', body, { Authorization: 'Bearer ' + s.openaiKey }, opts.timeoutMs || 90000).then(function (r) {
     var parts = [];
     (r.output || []).forEach(function (o) {
       if (o.type === 'message') (o.content || []).forEach(function (c) {
@@ -242,11 +244,19 @@ var IMPL = { gemini: gemini, claude: claude, openai: openai };
 // ({role:'user'|'model', parts:[{text}|{functionCall:{id,name,args}}|{functionResponse:{id,name,response}}]}).
 // Resolves the model's content in that format; push it back verbatim. For Claude and ChatGPT it
 // also carries the provider's own reply (raw), which goes back unchanged on the next turn.
+// opts.quick: the fast model you chose for the shake menu (Claude and ChatGPT; Gemini's usual model is
+// already quick), retried once on your main model if the quick one fails.
 function turn(system, contents, declarations, opts) {
   var p = provider();
+  opts = opts || {};
   if (!p) return Promise.reject(new Error('no AI key'));
   if (budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
-  return IMPL[p](system, contents, declarations, opts || {});
+  var s = store.get(), quickModel = p === 'claude' ? s.claudeQuickModel : p === 'openai' ? s.openaiQuickModel : '';
+  if (!opts.quick || !quickModel) return IMPL[p](system, contents, declarations, Object.assign({}, opts, { quick: false }));
+  return IMPL[p](system, contents, declarations, opts).catch(function (e) {
+    if (/limit reached/.test(e.message)) throw e;
+    return IMPL[p](system, contents, declarations, Object.assign({}, opts, { quick: false }));
+  });
 }
 
 // Any JSON answer under a system prompt; counts against the daily budget.
@@ -281,4 +291,4 @@ function test() {
   return call('Say hello as one card titled "Agent ready" with a 6-word body.', {});
 }
 
-module.exports = { ask: ask, turn: turn, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+module.exports = { ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };

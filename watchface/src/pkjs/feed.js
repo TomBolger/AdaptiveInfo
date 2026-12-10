@@ -8,6 +8,7 @@
 // current. Otherwise your Gemini API key with Google Search, told only what you wrote in "About
 // me". Otherwise nothing: no invented cards.
 var agent = require('./agent');
+var notes = require('./notes');
 var mygemini = require('./mygemini');
 var store = require('./store');
 var text = require('./text');
@@ -165,7 +166,7 @@ function get(d) {
   var q = Object.assign({}, d, { recent: recent });
   var ask = src === 'my-gemini'
     ? mygemini.ask(personalQuestion(q)).then(function (r) { return agent.extractJson(r.text); })
-    : agent.ask(SYSTEM, situation(q) + (store.get().profile ? ' About me: ' + String(store.get().profile).slice(0, store.PROFILE_MAX) : ''),
+    : agent.ask(SYSTEM, situation(q) + (store.get().profile ? ' About me: ' + String(store.get().profile).slice(0, store.PROFILE_MAX) : '') + notes.prompt(),
                 { search: true, maxTokens: 900 });
   inflight = ask.then(function (obj) {
     var cards = clean(obj, d.now);

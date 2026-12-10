@@ -29,6 +29,10 @@ var busy = require('./busy');
 var fetchers = require('./fetchers');
 var signals = require('./signals');
 var countries = require('./countries');
+var trips = require('./trips');
+var chats = require('./chats');
+var notes = require('./notes');
+var talk = require('./talk');
 
 var CTX = P.CTX;
 
@@ -47,6 +51,7 @@ var S = {
   lastLayout: '', lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
   altActions: [],
   dismissed: null,          // { ctx, ids }: cards you dismissed stay away until there's a new reason
+  nextDest: null,           // { name, lat, lon, until } or { none: true, until }: what you said about your next drive
   showAll: null,            // the context in which you asked "Show cards?"
   working: false,
   demoTimer: null, demoIndex: 0,
@@ -70,7 +75,7 @@ function sendCfg() {
     bg: P.hex(s.bgColor) || P.rgb(3, 3, 3), railFixed: P.hex(s.railColor),
     status: s.statusIcons ? 1 : 0, btVibe: s.btVibe ? 1 : 0,
     hourly: s.hourlyVibe === 'hour' ? 1 : s.hourlyVibe === 'half' ? 2 : 0,
-    restful: s.restfulSleep ? 1 : 0, metric: units.imperial() ? 0 : 1
+    restful: s.restfulSleep ? 1 : 0, metric: units.imperial() ? 0 : 1, voiceOn: s.voiceOn ? 1 : 0
   };
   var keys = require('message_keys');
   for (var i = 0; i < 3; i++) msg[keys.widget + i] = P.WIDGET[(s.widgets || [])[i]] || 0;
@@ -167,6 +172,8 @@ function updatePosition(fix) {
   }
   S.prevFix = prev;
   S.pos = fix;
+  // Where you were before you set off: a drive never guesses its way back here.
+  if (S.decision.ctx !== CTX.DRIVE && (S.speed == null || S.speed < 3)) S.lastStill = { lat: fix.lat, lon: fix.lon, t: fix.t };
 }
 
 // A planned trip is due: keep the position fresh so the driving view comes up as you set off.
@@ -247,7 +254,11 @@ function onContextChange(from, to) {
   else if (drive.active()) { drive.stop(); S.lastImg = ''; S.lastMap = ''; }
   if (to === CTX.RUN && !S.run) S.run = { startedAt: now(), distM: 0, trail: S.pos ? [{ lat: S.pos.lat, lon: S.pos.lon }] : [], startSteps: S.steps };
   if (to !== CTX.RUN && from === CTX.RUN) { S.run = null; S.route = null; S.routeTried = false; }
-  if (from === CTX.DRIVE && to !== CTX.DRIVE && S.pos) store.setJson(PARKED, { pos: { lat: S.pos.lat, lon: S.pos.lon }, at: now() });
+  if (from === CTX.DRIVE && to !== CTX.DRIVE && S.pos) {
+    store.setJson(PARKED, { pos: { lat: S.pos.lat, lon: S.pos.lon }, at: now() });
+    var arrivedAt = S.driveTo && geo.distance(S.driveTo, S.pos) < 300 ? S.driveTo.name : '';
+    trips.record({ lat: S.pos.lat, lon: S.pos.lon }, now(), arrivedAt);   // learn where you drive to
+  }
   S.agent = { key: null, cards: [], error: null };
 }
 
@@ -395,7 +406,7 @@ function planTrip() {
     if (same && S.trip.route && !stale(S.trip.at, soon ? 5 : 15)) return;
     if (!mayTry('trip', 3)) return;
     return destination(t).then(function (dest) {
-      if (geo.distance(dest.pos, S.pos) < 300) { S.trip = null; return; }   // already there
+      if (geo.distance(dest.pos, S.pos) < 800) { S.trip = null; return; }   // already there (a campus, a car park)
       return directions.drive(S.pos, dest.pos, t.leave, s.mapsKey).then(function (r) {
         succeeded('trip');
         var pic = S.trip && S.trip.to === t.to ? S.trip.pic : null;
@@ -452,9 +463,21 @@ function platform() {
 
 function startDrive() {
   var s = settings();
+  var still = S.lastStill && now() - S.lastStill.t < 45 * 60000 ? S.lastStill : null;
+  S.driveOrigin = still || (S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null);
+  S.driveRejected = [];
+  S.driveHold = 0;
+  S.driveEvent = null;
+  S.driveTo = null;
   drive.start({
     dest: null, mapsKey: s.mapsKey, imperial: units.imperial(), style: darkFace() ? 'dark' : 'light', platform: platform(),
     onFix: function (fix) { updatePosition(fix); },
+    onGiveUp: function (d, why) {
+      S.driveRejected.push({ lat: d.lat, lon: d.lon });
+      S.driveHold = now() + 3 * 60000;   // a few minutes of plain map before guessing again
+      S.driveTo = null;
+      chats.note('drive', 'Dropped the guess "' + d.name + '": ' + why + '.');
+    },
     roads: function () { return S.roads; },
     roadName: nearestRoadName
   });
@@ -463,37 +486,186 @@ function startDrive() {
   pickDriveDest();
 }
 
-// Where you're driving to: the trip you planned, else the next event with a place in the next
-// two hours, else home or work when you're heading that way.
+// Set the driving destination yourself (the shake menu, the settings chat). null: no route.
+function driveTo(d) {
+  if (!drive.active()) return;
+  if (!d) { drive.clearDest(); S.driveHold = now() + 60 * 60000; S.driveTo = null; return; }
+  S.driveTo = { name: d.name, lat: d.lat, lon: d.lon };
+  drive.setDest({ name: d.name, lat: d.lat, lon: d.lon, guess: false }, null);
+}
+
+// Where you're driving to (trips.js): your plan, the next event with a place, or a place the way
+// you've been going (home, work, where you often go at this time). Never where you set off from,
+// never one you've already driven away from; no good guess, no route.
 function pickDriveDest() {
-  if (!drive.active() || drive.dest()) return Promise.resolve();
-  var s = settings();
-  if (S.trip && S.trip.dest && S.trip.dest.pos) {
-    var r = S.trip.route;
-    if (r) r.at = S.trip.at;
-    drive.setDest({ name: S.trip.dest.name, lat: S.trip.dest.pos.lat, lon: S.trip.dest.pos.lon }, r);
-    return Promise.resolve();
+  var told = S.nextDest && S.nextDest.until > now() ? S.nextDest : null;
+  if (told && drive.active()) {   // you said where (or that there's nowhere) before setting off
+    S.nextDest = null;
+    if (told.none) S.driveHold = now() + 60 * 60000;
+    else if (!S.pos || geo.distance(S.pos, told) > 800) { driveTo(told); return Promise.resolve(); }
   }
+  if (!drive.active() || drive.dest() || now() < (S.driveHold || 0)) return Promise.resolve();
+  var s = settings();
   var ev = calendar.upcoming(now(), 2 * 3600000).filter(function (e) { return e.location && e.start > now() - 10 * 60000; })[0];
-  if (ev && now() - (S.driveDestTried || 0) > 5 * 60000) {
+  var geocoding = Promise.resolve();
+  if (ev && (!S.driveEvent || S.driveEvent.id !== ev.id) && now() - (S.driveDestTried || 0) > 5 * 60000) {
     S.driveDestTried = now();
-    return destination({ to: ev.location }).then(function (d) {
-      if (drive.active() && !drive.dest() && S.pos && geo.distance(d.pos, S.pos) > 300)
-        drive.setDest({ name: d.name || ev.title.slice(0, 20), lat: d.pos.lat, lon: d.pos.lon }, null);
+    geocoding = destination({ to: ev.location }).then(function (d) {
+      S.driveEvent = { id: ev.id, name: d.name || ev.title.slice(0, 20), pos: d.pos };
     }).catch(function (e) { log('drive dest: ' + e.message); });
   }
-  if (!S.pos || S.heading == null) return Promise.resolve();
-  var best = null;
-  [['Home', s.home], ['Work', s.work]].forEach(function (c) {
-    if (!c[1]) return;
-    var d = geo.distance(S.pos, c[1]);
-    if (d < 1000) return;
-    var off = Math.abs(((geo.bearing(S.pos, c[1]) - S.heading + 540) % 360) - 180);
-    if (off < 40 && (!best || d < best.d)) best = { name: c[0], pos: c[1], d: d };
+  return geocoding.then(function () {
+    if (!drive.active() || drive.dest()) return;
+    var g = trips.guess({
+      origin: S.driveOrigin, pos: S.pos, now: now(), home: s.home, work: s.work, rejected: S.driveRejected, habits: trips.list(),
+      trip: S.trip && S.trip.dest && S.trip.dest.pos ? { name: S.trip.dest.name, pos: S.trip.dest.pos } : null,
+      event: S.driveEvent && ev && S.driveEvent.id === ev.id ? S.driveEvent : null
+    });
+    if (!g) return;
+    var r = g.kind === 'trip' ? S.trip.route : null;
+    if (r) r.at = S.trip.at;
+    S.driveTo = { name: g.name, lat: g.pos.lat, lon: g.pos.lon };
+    log('guessing ' + g.name + ' (' + g.why + ')');
+    drive.setDest({ name: g.name, lat: g.pos.lat, lon: g.pos.lon, guess: true, why: g.why }, r);
   });
-  if (best) drive.setDest({ name: best.name, lat: best.pos.lat, lon: best.pos.lon }, null);
-  return Promise.resolve();
 }
+
+// ---- the agent you talk to (talk.js): what it sees, and what it can change ----------------------------
+var HIDDEN = 'ai.hidden';
+function hiddenNow() {
+  var list = store.getJson(HIDDEN, []), live = list.filter(function (h) { return h.until > now(); });
+  if (live.length !== list.length) store.setJson(HIDDEN, live);
+  return live;
+}
+
+// The cards on the watch now, in reading order, numbered as you'd count them.
+function screenCards() {
+  var cards = [];
+  try { cards = JSON.parse(S.lastLayout || '{}').cards || []; } catch (e) {}
+  return cards.slice().sort(function (a, b) { return a.row - b.row || a.col - b.col; }).map(function (c, i) {
+    return { n: i + 1, id: c.id, rate: c.rate || null, title: String(c.title || (c.items || '').split('\t')[0] || 'card ' + (i + 1)).slice(0, 40),
+             body: String(c.body || '').slice(0, 100), prio: c.prio, pin: !!c.pin };
+  });
+}
+
+function knownPlaces() {
+  var s = settings(), cache = store.getJson('ai.geocode', {});
+  var saved = places.list().map(function (p) { return { name: p.name, pos: cache[p.address.toLowerCase()] || null }; });
+  var driving = drive.active();
+  return trips.candidates({ origin: driving ? S.driveOrigin : S.pos, pos: S.pos, now: now(), home: s.home, work: s.work,
+                            places: saved, heading: S.heading });
+}
+
+function screen() {
+  var driving = drive.active(), d = driving ? drive.dest() : null;
+  var ev = calendar.upcoming(now(), 6 * 3600000).filter(function (e) { return e.start > now(); })[0];
+  return {
+    time: new Date().toString().slice(0, 21), ctx: P.CTX_NAMES[S.decision.ctx], why: S.decision.reason,
+    driving: driving, dest: d ? { name: d.name, guess: !!d.guess, why: d.why || '' } : null,
+    cards: driving ? [] : screenCards(),
+    places: knownPlaces().slice(0, driving ? 6 : 4),
+    next: ev ? composer.fmt.clock(ev.start, units.imperial()) + ' ' + ev.title + (ev.location ? ' at ' + ev.location : '') : '',
+    hidden: hiddenNow().map(function (h) { return h.title; })
+  };
+}
+
+function minutesText(m) { return m < 90 ? m + ' minutes' : Math.round(m / 60) + ' hours'; }
+function label(key) { var c = ratings.CATALOG.filter(function (x) { return x.key === key; })[0]; return c ? c.label : null; }
+
+function findPlace(name) {
+  var n = String(name).toLowerCase().trim(), list = knownPlaces();
+  var s = settings();
+  if (s.home) list.push({ name: 'Home', lat: s.home.lat, lon: s.home.lon });
+  if (s.work) list.push({ name: 'Work', lat: s.work.lat, lon: s.work.lon });
+  var d = drive.active() ? drive.dest() : null;
+  if (d) list.push({ name: d.name, lat: d.lat, lon: d.lon });
+  return list.filter(function (p) { return p.name.toLowerCase() === n; })[0] ||
+         list.filter(function (p) { var m = p.name.toLowerCase(); return m.indexOf(n) >= 0 || n.indexOf(m) >= 0; })[0] || null;
+}
+
+function goTo(p) {
+  if (drive.active()) { driveTo(p); return 'Route to ' + p.name + '.'; }
+  S.nextDest = { name: p.name, lat: p.lat, lon: p.lon, until: now() + 2 * 3600000 };
+  return 'Your next drive goes to ' + p.name + '.';
+}
+
+var SETTABLE = {
+  feed: 'bool', signals: 'bool', voiceOn: 'bool', idleCards: ['none', 'weather', 'next', 'both'],
+  workStart: [0, 23], workEnd: [0, 23], stepGoal: [1000, 50000], runLoopKm: [1, 42]
+};
+
+// One change from the agent (a shake-menu answer or a tool call). Returns what it did, in a sentence.
+function act(a, cards) {
+  var s = settings(), patch = {};
+  if ('go' in a) {
+    if (!a.go) {
+      if (drive.active()) { driveTo(null); return 'No route: just the map.'; }
+      S.nextDest = { none: true, until: now() + 2 * 3600000 };
+      return 'No route on your next drive.';
+    }
+    var p = findPlace(a.go);
+    if (p) return goTo(p);
+    if (!a.address) return '';
+    var where = places.resolveName(a.go);
+    places.geocode(where.address, S.pos).then(function (pos) {
+      var did = goTo({ name: where.name, lat: pos.lat, lon: pos.lon });
+      chats.note('chat', did);
+    }).catch(function (e) { chats.note('chat', 'Couldn\'t find ' + a.go + ': ' + e.message); });
+    return 'Looking up ' + a.go + '.';
+  }
+  if (a.hide != null || a.hideKey) {
+    var c = a.hideKey ? (label(a.hideKey) ? { rate: a.hideKey, title: label(a.hideKey) } : null)
+                      : (cards || screenCards()).filter(function (x) { return x.n === Number(a.hide); })[0];
+    if (!c) return '';
+    var min = Math.max(15, Math.min(24 * 60, Math.round(Number(a.minutes) || 120)));
+    var key = c.rate || 'id:' + c.id;
+    var list = hiddenNow().filter(function (h) { return h.key !== key; });
+    list.push({ key: key, title: c.title, until: now() + min * 60000 });
+    store.setJson(HIDDEN, list);
+    if (!settings().demo) render(true);
+    return 'Hid "' + c.title + '" for ' + minutesText(min) + '.';
+  }
+  if (a.less || a.more || a.score) {
+    var k = String(a.less || a.more || a.score);
+    if (!label(k)) return '';
+    var R = Object.assign({}, s.ratings || {});
+    var v = a.score ? Number(a.value) : ratings.score(R, k) + (a.more ? 2 : -2);
+    // A nudge never blocks or pins on its own; set_card_score can.
+    v = a.score ? Math.max(-ratings.MAX, Math.min(ratings.MAX, Math.round(v) || 0)) : Math.max(-ratings.MAX + 1, Math.min(ratings.MAX - 1, v));
+    if (v) R[k] = v; else delete R[k];
+    store.set({ ratings: R });
+    if (!settings().demo) render(true);
+    return label(k) + ': score ' + v + (v >= ratings.MAX ? ' (pinned)' : v <= -ratings.MAX ? ' (never shown)' : '') + '.';
+  }
+  if (a.remember) { var t = notes.add(a.remember); return t ? 'Noted: ' + t : ''; }
+  if (a.forget != null) { var gone = notes.remove(a.forget); return gone ? 'Forgot ' + gone + ' note' + (gone > 1 ? 's' : '') + '.' : 'No note matched.'; }
+  if (a.place) {
+    var nm = String(a.place.name || '').replace(/[:|\n]/g, ' ').trim().slice(0, 30), ad = String(a.place.address || '').replace(/\n/g, ' ').trim().slice(0, 120);
+    if (!nm || !ad) return '';
+    var lines = places.list().filter(function (x) { return x.name.toLowerCase() !== nm.toLowerCase(); }).map(function (x) { return x.name + ': ' + x.address; });
+    lines.push(nm + ': ' + ad);
+    store.set({ places: lines.join('\n') });
+    return 'Saved ' + nm + ' (' + ad + ').';
+  }
+  if (a.set) {
+    var kind = SETTABLE[a.set], val = a.value;
+    if (!kind) return '';
+    if (kind === 'bool') val = val === true || /^(true|yes|on|1)$/i.test(String(val));
+    else if (Array.isArray(kind) && typeof kind[0] === 'string') { if (kind.indexOf(String(val)) < 0) return ''; val = String(val); }
+    else { val = Number(val); if (!isFinite(val)) return ''; val = Math.max(kind[0], Math.min(kind[1], val)); }
+    var prev = JSON.parse(JSON.stringify(s));
+    patch[a.set] = val;
+    store.set(patch);
+    applySettings(prev);
+    return 'Set ' + a.set + ' to ' + val + '.';
+  }
+  if (a.newCards) { setTimeout(function () { onEvent(P.EVT.REFRESH, 0); }, 0); return 'Picking new cards.'; }
+  return '';
+}
+
+function sendAsk(msg) { sender.send(Object.assign({ cmd: P.CMD.ASK }, msg), 'ask'); }
+
+talk.init({ screen: screen, act: act, send: sendAsk });
 
 function agentRequest() {
   var ctx = S.decision.ctx, w = S.weather;
@@ -614,7 +786,8 @@ function render(force) {
     feedAll: feed.live(S.feed, now(), s.ratings), ratings: s.ratings || {}, linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
     trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
-    signals: s.signals === false ? [] : signals.collect(signalState())
+    signals: s.signals === false ? [] : signals.collect(signalState()),
+    hidden: hiddenNow().map(function (h) { return h.key; })
   };
   var layout = dismissedFilter(composer.compose(data), ctx);
   ratings.saw(layout.cards, now());
@@ -690,8 +863,27 @@ function beat(force) {
   });
 }
 
-function onEvent(evt, arg) {
+function onEvent(evt, arg, payload) {
   switch (evt) {
+    case P.EVT.MENU:     // the shake menu opened: get the agent's questions ready meanwhile
+      talk.prepare();
+      break;
+    case P.EVT.ASK:      // "Chat with the agent?": yes
+      talk.begin().catch(function (e) { log('ask: ' + e.message); sendAsk({ qSay: 'The agent is unavailable' }); });
+      break;
+    case P.EVT.ANSWER:
+      talk.answer(arg >> 1, (arg & 1) === 1);
+      break;
+    case P.EVT.CANCEL:
+      talk.cancel();
+      break;
+    case P.EVT.NODEST:   // "Stop directions?"
+      driveTo(null);
+      chats.note('drive', 'You stopped the directions from the shake menu.');
+      break;
+    case P.EVT.VOICE:
+      if (payload && payload.voice) talk.voice(String(payload.voice)).catch(function (e) { sendAsk({ qSay: e.message.slice(0, 80) }); });
+      break;
     case P.EVT.HELLO:
       sendCfg();
       sendRail(true);
@@ -835,7 +1027,7 @@ if (typeof Pebble !== 'undefined') {
       S.watchBatt = p.batt;
       beat(false);
     }
-    if (p.evt != null) onEvent(p.evt, p.evtArg || 0);
+    if (p.evt != null) onEvent(p.evt, p.evtArg || 0, p);
   });
 
   Pebble.addEventListener('configmessage', function (e) {
@@ -893,6 +1085,30 @@ if (typeof Pebble !== 'undefined') {
           return;
         case 'myGeminiLast':
           e.respond({ last: mygemini.lastReply() });
+          return;
+        case 'chat':        // the settings chat: answered by the agent with its tools
+          S.chatJob = { pending: true, chatId: m.chatId || null };
+          talk.chat(String(m.text || '').slice(0, 1000), { chatId: m.chatId, kind: 'chat' }).then(function (r) { S.chatJob = r; });
+          e.respond({ pending: true });
+          return;
+        case 'chatGet':
+          e.respond({ job: S.chatJob || null, chats: chats.all(), notes: notes.all() });
+          return;
+        case 'chats':
+          e.respond({ chats: chats.all(), notes: notes.all(), hidden: hiddenNow() });
+          return;
+        case 'forgetNote':
+          notes.remove(Number(m.index) || String(m.text || ''));
+          e.respond({ notes: notes.all() });
+          return;
+        case 'clearChats':
+          store.setJson('ai.chats', []);
+          e.respond({ chats: [] });
+          return;
+        case 'unhide':
+          store.setJson(HIDDEN, []);
+          render(true);
+          e.respond({ hidden: [] });
           return;
         case 'testAgent':
           agent.test().then(function (c) { S.agent.error = c.length ? null : 'empty answer'; })

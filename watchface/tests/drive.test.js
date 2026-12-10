@@ -277,3 +277,54 @@ test('no street addresses on cards', () => {
   assert.equal(text.placeName("Joe's Pizza, 12 Main St, Town"), "Joe's Pizza");
   assert.equal(text.placeName('12 Main St, Town'), '');
 });
+
+test('a guess is never where you set off, waits for a direction, and is dropped when you drive away', () => {
+  global.localStorage = global.localStorage || { _d: {}, getItem(k) { return this._d[k] || null; }, setItem(k, v) { this._d[k] = String(v); } };
+  const trips = require('../src/pkjs/trips');
+  const drive = require('../src/pkjs/drive');
+  const work = { lat: 37.7900, lon: -122.4000 }, home = { lat: 37.7500, lon: -122.4000 };   // home 4.4 km south
+  const lunch = { lat: 37.7900, lon: -122.3500 };                                           // 4.4 km east
+  // Leaving work: the meeting at work and the plan to "go to work" are where you're leaving.
+  assert.equal(trips.guess({ origin: work, pos: { lat: 37.7895, lon: -122.4000 }, work, home,
+    event: { name: 'Standup', pos: work }, trip: { name: 'Work', pos: { lat: 37.7903, lon: -122.4004 } } }), null);
+  // Barely moving away: no direction yet, so no guess (home isn't assumed).
+  assert.equal(trips.guess({ origin: work, pos: { lat: 37.7880, lon: -122.4000 }, work, home }), null);
+  // 2 km south, still heading south: home.
+  const south = trips.guess({ origin: work, pos: { lat: 37.7720, lon: -122.4000 }, work, home });
+  assert.equal(south.name, 'Home');
+  assert.equal(south.kind, 'direction');
+  // 2 km east instead: not home, and nothing else that way that you go to.
+  assert.equal(trips.guess({ origin: work, pos: { lat: 37.7900, lon: -122.3770 }, work, home }), null);
+  // A place you often drive to around this hour, that way: that.
+  const noon = new Date(2026, 11, 10, 12, 10).getTime();
+  for (let i = 0; i < 4; i++) trips.record(lunch, new Date(2026, 11, 1 + i, 12, 20).getTime(), 'Burger Barn');
+  const east = trips.guess({ origin: work, pos: { lat: 37.7900, lon: -122.3770 }, now: noon, work, home, habits: trips.list() });
+  assert.equal(east.name, 'Burger Barn');
+  // ...unless you already drove away from it this trip.
+  assert.equal(trips.guess({ origin: work, pos: { lat: 37.7900, lon: -122.3770 }, now: noon, work, home, habits: trips.list(),
+    rejected: [lunch] }), null);
+
+  // In the car: a guessed destination you keep driving away from is dropped, and you get the plain map.
+  const sent = [];
+  const sender = require('../src/pkjs/sender');
+  sender.send = (m) => sent.push(m);
+  let gaveUp = null;
+  drive.start({ dest: null, platform: 'gabbro', onGiveUp: (d, why) => { gaveUp = { d, why }; }, roadName: () => 'Main St' });
+  drive.setDest({ name: 'Work', lat: work.lat, lon: work.lon, guess: true }, null);
+  let t = Date.now();
+  for (let k = 0; k <= 12; k++) {   // 200 m a step, due south, away from work
+    t += 10000;
+    drive.feed({ lat: 37.7880 - k * 0.0018, lon: -122.4000, speed: 15, heading: 180, t });
+  }
+  assert.ok(gaveUp, 'gave up');
+  assert.equal(gaveUp.d.name, 'Work');
+  assert.equal(drive.dest(), null);
+  assert.ok(sent.some(m => m.navText === 'Main St'), 'back to the plain map');
+  // Somewhere you said you're going stays through a detour that long.
+  gaveUp = null;
+  drive.setDest({ name: 'Home', lat: 37.70, lon: -122.30, guess: false }, null);
+  for (let k = 0; k <= 12; k++) { t += 10000; drive.feed({ lat: 37.7650 + k * 0.0018, lon: -122.4000, speed: 15, t }); }
+  assert.equal(gaveUp, null);
+  assert.equal(drive.dest().name, 'Home');
+  drive.stop();
+});

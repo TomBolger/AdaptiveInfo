@@ -73,10 +73,16 @@ server. Bring your own API keys.
   left, your arrival time, a buzz before each turn and at it, rerouting when you leave
   the route, and *You've arrived*. The map is heading-up with you on it: Google's (your Maps key; one
   640×640 picture is fetched, then cut and turned on the phone for each view, as PebbleMaps does)
-  or, without a key, OpenStreetMap roads. Where to: your planned trip, else the next event with a
-  place in the next two hours, else Home or Work when you're heading that way; with none of those
-  it's a moving map with the road name and your speed. Google Maps' own route can't be read (see
-  plan.md), so it's our route, from Google's Routes API or OSRM.
+  or, without a key, OpenStreetMap roads. Google Maps' own route can't be read (see plan.md), so it's
+  our route, from Google's Routes API or OSRM.
+- **Where you're driving** is a guess unless you said (trips.js): your planned trip, else the next
+  event with a place, else a place the way you've been going since you set off (Home, Work, or a stop
+  you often drive to around this time; the face learns these from where your drives end). It never
+  guesses the place you just left, it waits until you've gone 1.5 km to judge the direction, and two
+  equally likely places is no guess. A guess is dropped once you keep driving away from it (1.2 km
+  past your closest) or it reroutes three times in eight minutes, and isn't guessed again that trip.
+  No good guess: a moving map with the road name and your speed, no route. Say where in the shake
+  menu or the settings chat and the route holds through detours.
 - **Picked for you:** when nothing else needs the screen (idle, home, a quiet desk, a walk), your
   own Gemini account (if linked) picks a few cards for right now, using what it knows about you and
   the web: a headline you'd care about, an idea for dinner, something on nearby, a reminder from your
@@ -116,9 +122,36 @@ server. Bring your own API keys.
   battery, weather). With cards up, the first two ride beside the clock in the top bar.
 - Bouncing dots at the bottom while the agent is working on cards.
 - **Shake**: the first only turns the backlight on and shows *Shake for menu*. A second opens a
-  pop-up over the middle of the face: *New cards?* → *Dismiss cards?* with cards up, *Show cards?*
-  with none. *Shake: yes*, *Wait: no*. Dismissed cards stay away until there's a new reason for
-  cards. See [the diagram](docs/shake-menu.md).
+  pop-up over the middle of the face: *New cards?* → *Chat with the agent?* → *Dismiss cards?* with
+  cards up, *Show cards?* → *Chat with the agent?* with none, and over driving *Chat with the
+  agent?* → *Stop directions?*. *Shake: yes*, *Wait: no*. Dismissed cards stay away until there's a
+  new reason for cards. See [the diagram](docs/shake-menu.md).
+- **Chat with the agent** from the shake menu: it asks up to three yes/no questions about what's on
+  screen and acts on the answers. *Going out for lunch?* → *To Burger Barn?* → a route there, and a
+  note that weekday lunch is often Burger Barn; or *Is "Recipe idea" useful now?* → no, and that card
+  goes for two hours. The agent writes the whole tree of questions in one call when the menu opens,
+  while *New cards?* is still showing, with a quick model (Claude: `claude-haiku-5-5` with thinking
+  off; ChatGPT: your choice); the pop-up shows bouncing dots if it isn't ready yet, and after 9
+  seconds the face asks its own questions instead. Three noes give up: no route, nothing changed.
+  *Speak to the agent?* (off by default) tries the watch's dictation, which may not be allowed on a
+  watchface.
+- **Talk to the agent** at the top of settings, in plain English: *fewer recipe ideas on weekdays*,
+  *why is that card there?*, *lunch is usually at Burger Barn*. It answers with its tools: a card
+  type's score, hiding a card for a while, notes about you (which every prompt that picks or writes
+  cards then reads), the driving destination, saved places, and a few settings. Every conversation is
+  kept on the phone, the shake-menu ones and what the face did on its own (like dropping a driving
+  guess) included, under *Recent conversations*.
+
+![The shake menu's agent questions](docs/screenshots/shake-agent.png)
+![Talking to the agent in settings](docs/screenshots/settings-chat.png)
+
+**Which model does what.** Code decides the context (rules on motion, place and calendar), gives
+every card its usefulness score and lays out the screen; nothing positions cards but the packer.
+Models write: the planner's trip, the picked-for-you cards with their types and scores, the agent's
+cards (what to order, mountain news, meeting prep), and the shake menu's questions. That's whichever
+AI you chose under *Which AI writes your cards* (Automatic: the first key you added), or your linked
+Gemini account for picked-for-you. The agent steers the code through its tools (scores, notes,
+hidden cards, destinations), and every model call reads the notes it keeps.
 
 See [plan.md](plan.md) for the architecture, limits and roadmap.
 

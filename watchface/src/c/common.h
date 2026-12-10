@@ -13,6 +13,7 @@ enum {
   CMD_IMG = 8,     // imgSeq/imgTotal/imgData (+ imgW/imgH/imgPal/imgId first): 4-bit map picture
   CMD_NAV = 9,     // nav*: the driving view's next turn, time left, where you are on the picture
   CMD_BUSY = 10,   // busy: 1 while the agent is working on cards (bouncing dots), 0 when done
+  CMD_ASK = 11,    // qText/qId/qIcon: the agent's next yes/no question; no qText: done, qSay to show
 };
 
 // Turn-by-turn (as in the author's PebbleMaps; keep in sync with src/pkjs/protocol.js)
@@ -31,6 +32,12 @@ enum {
   EVT_RESTORE = 3,
   EVT_PICK = 4,     // evtArg = alternative index
   EVT_NONE = 5,     // "None of these"
+  EVT_MENU = 6,     // the shake menu opened (evtArg 1: over a full-screen view): get questions ready
+  EVT_ASK = 7,      // "Chat with the agent?": yes
+  EVT_ANSWER = 8,   // evtArg = qId * 2 + (1 yes, 0 no)
+  EVT_NODEST = 10,  // "Stop directions?": drive on with just the map
+  EVT_VOICE = 11,   // voice: what you said (dictation)
+  EVT_CANCEL = 12,  // the conversation was closed before the agent answered
 };
 
 // Contexts (rail colour/behaviour hints; keep in sync with src/pkjs/protocol.js)
@@ -110,6 +117,7 @@ typedef struct {
   // health
   bool restful;         // sleep widget counts restful sleep only
   bool metric;
+  bool voice;           // offer dictation in the shake menu (experimental)
 } Settings;
 
 typedef struct {
@@ -264,8 +272,10 @@ void menu_deinit(void);
 void menu_draw(GContext *ctx);
 void menu_hint_draw(GContext *ctx);
 bool menu_active(void);
+void menu_ask(DictionaryIterator *it);
 
 // comm.c
 void comm_init(void);
 void comm_send_heartbeat(void);
 void comm_send_event(int evt, int arg);
+void comm_send_voice(const char *text);

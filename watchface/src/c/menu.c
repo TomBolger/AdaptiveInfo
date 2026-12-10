@@ -4,26 +4,34 @@
 // first one only wakes the face: "Shake for menu" shows in small type at the bottom for a few
 // seconds. A second shake then opens a one-at-a-time list of questions: shake again (after a
 // short arming delay) for "yes", wait for "no". Doing nothing is always safe.
-// With cards up: New cards? then Dismiss cards?. With none: Show cards?
+//
+// With cards up: New cards? / Chat with the agent? / Dismiss cards?. With none: Show cards? /
+// Chat?. Over a full-screen view (driving): Chat? first, and Stop directions? while routed.
+// "Chat" hands the menu to the agent: it asks a few yes/no questions of its own (CMD_ASK), each
+// answered the same way, while bouncing dots show it thinking, and ends with what it did.
 // The pop-up sits in the middle with its timer ring round it; the face shows around the edge.
 
 #define BURST_MS 400      // taps closer than this are one shake (brushing snow off a sleeve)
 #define WAKE_MS 4000      // after the first shake, a second within this opens the menu
 #define ARM_MS 700        // a prompt ignores shakes until it has been up this long
 #define PROMPT_MS 3000    // then waits this long for a yes
+#define WAIT_MS 15000     // the agent gets this long to answer
+#define SAY_MS 2600       // its last word stays up this long
 #define FRAME_MS 33       // ~30 fps so the timer ring moves a few pixels per frame
 #define POP_MS 220
 
-typedef enum { M_IDLE, M_PROMPT } MenuState;
-typedef enum { A_NEW, A_DISMISS, A_SHOW } Action;
+typedef enum { M_IDLE, M_PROMPT, M_WAIT, M_QUESTION, M_SAY } MenuState;
+typedef enum { A_NEW, A_DISMISS, A_SHOW, A_CHAT, A_NODEST, A_VOICE } Action;
 
 typedef struct { Action action; uint8_t icon; const char *text; } Prompt;
 
 static MenuState s_state;
-static Prompt s_prompts[2];
+static Prompt s_prompts[4];
 static int s_count, s_index;
 static uint32_t s_shown_at, s_last_tap, s_woke_at;
 static AppTimer *s_timer, *s_wake_timer;
+static char s_q[100], s_say[100];
+static int s_qid, s_qicon;
 
 static uint32_t now_ms(void) {
   time_t s; uint16_t ms;
@@ -31,9 +39,14 @@ static uint32_t now_ms(void) {
   return (uint32_t)s * 1000 + ms;
 }
 
+// The watch's millisecond clock can step back a little (it's resynced to the second); read that as
+// no time gone rather than as 49 days, or a prompt would skip itself.
+static uint32_t since(uint32_t t) { int32_t d = (int32_t)(now_ms() - t); return d > 0 ? (uint32_t)d : 0; }
+
 bool menu_active(void) { return s_state != M_IDLE; }
 
 static void close_menu(void) {
+  if (s_state == M_WAIT || s_state == M_QUESTION) comm_send_event(EVT_CANCEL, 0);
   s_state = M_IDLE;
   if (s_timer) { app_timer_cancel(s_timer); s_timer = NULL; }
   ui_dirty();
@@ -41,11 +54,16 @@ static void close_menu(void) {
 
 static void frame(void *ctx);
 
-static void show(int index) {
-  s_index = index;
+static void enter(MenuState st) {
+  s_state = st;
   s_shown_at = now_ms();
   if (!s_timer) s_timer = app_timer_register(FRAME_MS, frame, NULL);
   ui_dirty();
+}
+
+static void show(int index) {
+  s_index = index;
+  enter(M_PROMPT);
 }
 
 static void advance(void) {
@@ -53,44 +71,132 @@ static void advance(void) {
   show(s_index + 1);
 }
 
+static void say(const char *text) {
+  snprintf(s_say, sizeof s_say, "%s", text);
+  enter(M_SAY);
+}
+
+static void answer(bool yes) {
+  if (yes && g.cfg.vibe) vibes_short_pulse();
+  comm_send_event(EVT_ANSWER, s_qid * 2 + (yes ? 1 : 0));
+  enter(M_WAIT);
+}
+
 static void frame(void *ctx) {
   s_timer = NULL;
-  if (s_state == M_IDLE) return;
-  if (now_ms() - s_shown_at >= ARM_MS + PROMPT_MS) { advance(); }
-  if (s_state != M_IDLE) s_timer = app_timer_register(FRAME_MS, frame, NULL);
+  uint32_t el = since(s_shown_at);
+  switch (s_state) {
+    case M_PROMPT: if (el >= ARM_MS + PROMPT_MS) advance(); break;
+    case M_QUESTION: if (el >= ARM_MS + PROMPT_MS) answer(false); break;   // waiting is "no"
+    case M_WAIT:
+      if (el >= WAIT_MS) { comm_send_event(EVT_CANCEL, 0); s_state = M_IDLE; say("No answer from the agent"); }
+      break;
+    case M_SAY: if (el >= SAY_MS) close_menu(); break;
+    default: break;
+  }
+  if (s_state != M_IDLE && !s_timer) s_timer = app_timer_register(FRAME_MS, frame, NULL);
   ui_dirty();
+}
+
+// A full-screen view (driving, a big map) is up: the face's own menu items mean little there.
+static bool full_view(void) {
+  for (int i = 0; i < MAX_SLOTS; i++)
+    if (g.cards[i].used && g.cards[i].phase != PH_EXIT && g.cards[i].size == SZ_FULL) return true;
+  return false;
+}
+
+static bool routed(void) { return nav_present() && g.nav.have && !(g.nav.flags & (NAV_FREE | NAV_ARRIVED)); }
+
+static bool voice_ok(void) {
+#if defined(PBL_MICROPHONE)
+  return g.cfg.voice && connection_service_peek_pebble_app_connection();
+#else
+  return false;
+#endif
 }
 
 static void open_menu(void) {
   s_count = 0;
-  if (ui_has_cards()) {
+  bool full = full_view();
+  if (full) {
+    s_prompts[s_count++] = (Prompt){ A_CHAT, ICON_SPARK, "Chat with the agent?" };
+    if (routed()) s_prompts[s_count++] = (Prompt){ A_NODEST, ICON_CAR, "Stop directions?" };
+  } else if (ui_has_cards()) {
     s_prompts[s_count++] = (Prompt){ A_NEW, ICON_REFRESH, "New cards?" };
+    s_prompts[s_count++] = (Prompt){ A_CHAT, ICON_SPARK, "Chat with the agent?" };
     s_prompts[s_count++] = (Prompt){ A_DISMISS, ICON_DISMISS, "Dismiss cards?" };
   } else {
     s_prompts[s_count++] = (Prompt){ A_SHOW, ICON_SPARK, "Show cards?" };
+    s_prompts[s_count++] = (Prompt){ A_CHAT, ICON_SPARK, "Chat with the agent?" };
   }
-  s_state = M_PROMPT;
+  if (voice_ok() && s_count < 4) s_prompts[s_count++] = (Prompt){ A_VOICE, ICON_SPARK, "Speak to the agent?" };
+  comm_send_event(EVT_MENU, full ? 1 : 0);   // the phone gets its questions ready meanwhile
   show(0);
 }
+
+#if defined(PBL_MICROPHONE)
+static DictationSession *s_dict;
+static void dictated(DictationSession *ds, DictationSessionStatus status, char *text, void *ctx) {
+  if (status == DictationSessionStatusSuccess && text && text[0]) {
+    comm_send_voice(text);
+    enter(M_WAIT);
+  } else {
+    say("Didn't catch that");
+  }
+}
+static void dictate(void) {
+  if (!s_dict) s_dict = dictation_session_create(200, dictated, NULL);
+  if (!s_dict) { say("Voice isn't available"); return; }
+  dictation_session_enable_confirmation(s_dict, false);   // no buttons on a watchface to confirm with
+  dictation_session_enable_error_dialogs(s_dict, false);
+  s_state = M_WAIT;
+  s_shown_at = now_ms();
+  if (dictation_session_start(s_dict) != DictationSessionStatusSuccess) say("Voice isn't available");
+}
+#endif
 
 static void confirm(void) {
   if (g.cfg.vibe) vibes_short_pulse();
   Action a = s_prompts[s_index].action;
-  close_menu();
   switch (a) {
-    case A_NEW: comm_send_event(EVT_REFRESH, 0); break;           // the phone fetches and re-picks
-    case A_DISMISS: ui_dismiss_all(); comm_send_event(EVT_DISMISS, 0); break;
-    case A_SHOW: ui_restore(); comm_send_event(EVT_RESTORE, 0); break;
+    case A_NEW: close_menu(); comm_send_event(EVT_REFRESH, 0); break;   // the phone fetches and re-picks
+    case A_DISMISS: close_menu(); ui_dismiss_all(); comm_send_event(EVT_DISMISS, 0); break;
+    case A_SHOW: close_menu(); ui_restore(); comm_send_event(EVT_RESTORE, 0); break;
+    case A_NODEST: close_menu(); comm_send_event(EVT_NODEST, 0); break;
+    case A_CHAT: comm_send_event(EVT_ASK, 0); enter(M_WAIT); break;
+    case A_VOICE:
+#if defined(PBL_MICROPHONE)
+      dictate();
+#endif
+      break;
   }
+}
+
+// The agent's next question (qText), or its last word (no qText; qSay).
+void menu_ask(DictionaryIterator *it) {
+  if (s_state != M_WAIT && s_state != M_QUESTION) return;   // you closed it meanwhile
+  Tuple *q = dict_find(it, MESSAGE_KEY_qText), *sy = dict_find(it, MESSAGE_KEY_qSay);
+  Tuple *id = dict_find(it, MESSAGE_KEY_qId), *ic = dict_find(it, MESSAGE_KEY_qIcon);
+  const char *qt = q && q->type == TUPLE_CSTRING ? (const char *)q->value : NULL;
+  const char *st = sy && sy->type == TUPLE_CSTRING ? (const char *)sy->value : NULL;
+  if (qt && qt[0]) {
+    snprintf(s_q, sizeof s_q, "%s", qt);
+    s_qid = id ? id->value->int32 : 0;
+    s_qicon = ic ? ic->value->int32 : ICON_SPARK;
+    enter(M_QUESTION);
+    return;
+  }
+  s_state = M_IDLE;
+  say(st && st[0] ? st : "OK");
 }
 
 static void wake_over(void *ctx) { s_wake_timer = NULL; ui_dirty(); }
 
-static bool awake(uint32_t now) { return s_woke_at && now - s_woke_at < WAKE_MS; }
+static bool awake(uint32_t now) { return s_woke_at && since(s_woke_at) < WAKE_MS; }
 
 static void tap(AccelAxisType axis, int32_t direction) {
   uint32_t now = now_ms();
-  if (now - s_last_tap < BURST_MS) { s_last_tap = now; return; }
+  if (s_last_tap && since(s_last_tap) < BURST_MS) { s_last_tap = now; return; }
   s_last_tap = now;
   if (s_state == M_IDLE) {
     if (!awake(now)) {   // the first shake: just the backlight, and the hint
@@ -105,7 +211,11 @@ static void tap(AccelAxisType axis, int32_t direction) {
     open_menu();
     return;
   }
-  if (now - s_shown_at >= ARM_MS) confirm();
+  if (since(s_shown_at) < ARM_MS) return;
+  if (s_state == M_PROMPT) confirm();
+  else if (s_state == M_QUESTION) answer(true);
+  else if (s_state == M_SAY) close_menu();
+  // M_WAIT: shakes are ignored while the agent thinks
 }
 
 // "Shake for menu", small, in the flat strip at the bottom, while a second shake would open it.
@@ -196,15 +306,27 @@ static void ring_rect(GContext *ctx, GRect pop, int32_t gone_k /*0..1000*/, bool
   graphics_draw_rect(ctx, grect_inset(o, GEdgeInsets(RING_W)));
 }
 
+// Three dots bouncing in the middle of the pop-up while the agent thinks.
+static void dots(GContext *ctx, GColor col, uint32_t t) {
+  graphics_context_set_fill_color(ctx, col);
+  for (int i = 0; i < 3; i++) {
+    int32_t a = (int32_t)(((t + (uint32_t)(2 - i) * 140) % 900) * TRIG_MAX_ANGLE / 900);
+    int32_t sn = sin_lookup(a);
+    int lift = sn > 0 ? 10 * sn / TRIG_MAX_RATIO : 0;
+    graphics_fill_circle(ctx, GPoint(geo.center.x - 18 + i * 18, geo.center.y + 6 - lift), 5);
+  }
+}
+
 void menu_draw(GContext *ctx) {
   if (s_state == M_IDLE) return;
-  uint32_t el = now_ms() - s_shown_at;
-  const char *label = s_prompts[s_index].text;
-  uint8_t icon = s_prompts[s_index].icon;
+  uint32_t el = since(s_shown_at);
+  const char *label = s_state == M_QUESTION ? s_q : s_state == M_SAY ? s_say : s_state == M_PROMPT ? s_prompts[s_index].text : "";
+  uint8_t icon = s_state == M_QUESTION ? s_qicon : s_state == M_PROMPT ? s_prompts[s_index].icon : ICON_SPARK;
   // Drawn in the face's opposite colour so it can never blend in.
   GColor face = ui_bg(), pop_bg = ui_fg(), pop_fg = contrast(pop_bg), accent = ui_rail();
   if (gcolor_equal(accent, pop_bg) || gcolor_equal(accent, face)) accent = wheel_color();
-  int32_t k = spring(el >= POP_MS ? 1000 : (int32_t)el * 1000 / POP_MS);
+  bool spring_in = s_state == M_PROMPT && s_index == 0;   // only the first pop-up springs out
+  int32_t k = spring_in ? spring(el >= POP_MS ? 1000 : (int32_t)el * 1000 / POP_MS) : 1000;
   graphics_context_set_antialiased(ctx, true);
   GRect pop = pop_rect();
   int R = pop_radius();
@@ -222,41 +344,56 @@ void menu_draw(GContext *ctx) {
     graphics_context_set_fill_color(ctx, pop_bg);
     graphics_fill_rect(ctx, grect_inset(r, GEdgeInsets(4)), 7, GCornersAll);
   }
-  if (el < POP_MS) return;   // ring and words once the pop-up has landed
-  bool armed = el >= ARM_MS;
-  if (geo.round) {
-    int64_t ang = armed ? (int64_t)(el - ARM_MS) * TRIG_MAX_ANGLE / PROMPT_MS : 0;
-    ring_round(ctx, R, ang > TRIG_MAX_ANGLE ? TRIG_MAX_ANGLE : (int32_t)ang, armed);
-  } else {
-    int32_t gone = armed ? (int32_t)(el - ARM_MS) * 1000 / PROMPT_MS : 0;
-    ring_rect(ctx, pop, gone > 1000 ? 1000 : gone, armed);
+  if (spring_in && el < POP_MS) return;   // ring and words once the pop-up has landed
+  int cx = geo.center.x, cy = geo.center.y;
+  int tw = geo.round ? 2 * R - 34 : pop.size.w - 16;
+  if (s_state == M_WAIT) {
+    icon_disc(ctx, ICON_SPARK, GPoint(cx, cy - 58), 18, accent);
+    dots(ctx, pop_fg, el);
+    return;
+  }
+  bool asking = s_state == M_PROMPT || s_state == M_QUESTION;
+  bool armed = asking && el >= ARM_MS;
+  if (asking) {
+    if (geo.round) {
+      int64_t ang = armed ? (int64_t)(el - ARM_MS) * TRIG_MAX_ANGLE / PROMPT_MS : 0;
+      ring_round(ctx, R, ang > TRIG_MAX_ANGLE ? TRIG_MAX_ANGLE : (int32_t)ang, armed);
+    } else {
+      int32_t gone = armed ? (int32_t)(el - ARM_MS) * 1000 / PROMPT_MS : 0;
+      ring_rect(ctx, pop, gone > 1000 ? 1000 : gone, armed);
+    }
   }
 
   // Icon, the question in big words, and what a shake does.
-  int cx = geo.center.x, cy = geo.center.y;
-  int tw = geo.round ? 2 * R - 34 : pop.size.w - 16;
   icon_disc(ctx, icon, GPoint(cx, cy - 58), 18, accent);
   graphics_context_set_text_color(ctx, pop_fg);
   int ty = cy - 34;
   GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
   GRect tr = GRect(cx - tw / 2, ty, tw, cy + 38 - ty);
-  GSize sz = graphics_text_layout_get_content_size(label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+  // Measured unclipped (as if the box were tall) so a long question steps down a size instead of losing its end.
+  GRect tall = GRect(tr.origin.x, tr.origin.y, tr.size.w, 400);
+  GSize sz = graphics_text_layout_get_content_size(label, big, tall, GTextOverflowModeWordWrap, GTextAlignmentCenter);
   if (sz.h > tr.size.h - 4 || sz.h > 34 * 2) big = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  sz = graphics_text_layout_get_content_size(label, big, tall, GTextOverflowModeWordWrap, GTextAlignmentCenter);
+  if (sz.h > tr.size.h - 2) big = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   sz = graphics_text_layout_get_content_size(label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
   tr.origin.y += (tr.size.h - sz.h) / 2 - 4;   // centred in its space
   graphics_draw_text(ctx, label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  // What each answer is: shake for yes, wait for no (and which choice of how many).
-  const char *no = "Wait: no";
+  if (!asking) return;
+  // What each answer is: shake for yes, wait for no.
   GFont hf = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   graphics_draw_text(ctx, armed ? "Shake: yes" : "...", hf, GRect(cx - tw / 2, cy + 40, tw, 24), GTextOverflowModeFill,
                      GTextAlignmentCenter, NULL);
   if (armed)
-    graphics_draw_text(ctx, no, hf, GRect(cx - tw / 2, cy + 58, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, "Wait: no", hf, GRect(cx - tw / 2, cy + 58, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
 void menu_init(void) { accel_tap_service_subscribe(tap); }
 void menu_deinit(void) {
   accel_tap_service_unsubscribe();
+#if defined(PBL_MICROPHONE)
+  if (s_dict) { dictation_session_destroy(s_dict); s_dict = NULL; }
+#endif
   if (s_wake_timer) { app_timer_cancel(s_wake_timer); s_wake_timer = NULL; }
   close_menu();
 }

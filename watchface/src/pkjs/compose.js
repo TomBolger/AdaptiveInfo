@@ -392,6 +392,9 @@ function build(d) {
   var urgentOnly = BUSY.indexOf(d.ctx) >= 0, R = d.ratings || {};
   signalCards(d.signals).forEach(function (c) { if (!urgentOnly || c.prio >= 8 || ratings.pinned(R, c.rate)) add(c); });
   if (d.ctx !== CTX.SLEEP) pinnedExtras(d, cards, upcoming).forEach(add);
+  // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
+  var hidden = d.hidden || [];
+  if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0; });
   return oneOfEach(mergeRelated(ratings.apply(cards, R)));
 }
 
