@@ -18,10 +18,13 @@ static const uint32_t s_ts_res[TS_COUNT] = {
   RESOURCE_ID_TS_BATTERY_CHARGE, RESOURCE_ID_TS_HEALTH_STEPS, RESOURCE_ID_TS_HEALTH_SLEEP, RESOURCE_ID_TS_DISTANCE,
 };
 
-#define SMALL 15        // the compact icons beside the clock
-#define SMALL_PAGE 20   // ... and the compact calendar page, which has a number to hold
-static int small_size(int id) { return id == TS_DATE ? SMALL_PAGE : SMALL; }
-static GDrawCommandImage *s_ts[TS_COUNT], *s_ts_small[TS_COUNT];
+// Icons come in three sizes: ICON_SIZE (25) on the rail, and 20 or 15 beside the clock when 25
+// doesn't fit there.
+#define MID 20
+#define SMALL 15
+static const int SIZES[3] = { ICON_SIZE, MID, SMALL };
+static int size_slot(int n) { return n >= ICON_SIZE ? 0 : n >= MID ? 1 : 2; }
+static GDrawCommandImage *s_ts[3][TS_COUNT];
 
 static void scale_cmd(GDrawCommand *c, int k) {   // k: 1/1000ths
   for (int i = 0; i < gdraw_command_get_num_points(c); i++) {
@@ -35,13 +38,14 @@ static void scale_cmd(GDrawCommand *c, int k) {   // k: 1/1000ths
 
 static bool scale_it(GDrawCommand *c, uint32_t i, void *ctx) { scale_cmd(c, (int)(intptr_t)ctx); return true; }
 
-static GDrawCommandImage *ts_image(int id, bool small) {
+static GDrawCommandImage *ts_image(int id, int size) {
   if (id <= 0 || id >= TS_COUNT) return NULL;
-  GDrawCommandImage **slot = small ? &s_ts_small[id] : &s_ts[id];
+  int z = size_slot(size);
+  GDrawCommandImage **slot = &s_ts[z][id];
   if (!*slot) {
     *slot = gdraw_command_image_create_with_resource(s_ts_res[id]);
-    if (*slot && small) {
-      int n = small_size(id), k = n * 1000 / ICON_SIZE;
+    if (*slot && z) {
+      int n = SIZES[z], k = n * 1000 / ICON_SIZE;
       gdraw_command_list_iterate(gdraw_command_image_get_command_list(*slot), scale_it, (void *)(intptr_t)k);
       gdraw_command_image_set_bounds_size(*slot, GSize(n, n));
     }
@@ -65,8 +69,8 @@ static Ink ink_for(GColor text, GColor under) {
 }
 
 // Draws TimeStyle icon `id` with its top-left at p.
-static void ts_draw(GContext *ctx, int id, GPoint p, bool small, Ink ink) {
-  GDrawCommandImage *img = ts_image(id, small);
+static void ts_draw(GContext *ctx, int id, GPoint p, int size, Ink ink) {
+  GDrawCommandImage *img = ts_image(id, size);
   if (!img) return;
   gdraw_command_list_iterate(gdraw_command_image_get_command_list(img), recolor_it, &ink);
   gdraw_command_image_draw(ctx, img, p);
@@ -74,11 +78,11 @@ static void ts_draw(GContext *ctx, int id, GPoint p, bool small, Ink ink) {
 
 // The battery: TimeStyle's outline with the level filled in (red at 20% or less), or its bolt
 // while charging.
-static void ts_battery(GContext *ctx, GPoint p, bool small, Ink ink) {
+static void ts_battery(GContext *ctx, GPoint p, int size, Ink ink) {
   BatteryChargeState b = battery_state_service_peek();
-  ts_draw(ctx, TS_BATTERY, p, small, ink);
-  if (b.is_charging) { ts_draw(ctx, TS_CHARGE, p, small, (Ink){ ink.stroke, ink.fill }); return; }
-  int n = small ? SMALL : ICON_SIZE;
+  ts_draw(ctx, TS_BATTERY, p, size, ink);
+  if (b.is_charging) { ts_draw(ctx, TS_CHARGE, p, size, (Ink){ ink.stroke, ink.fill }); return; }
+  int n = SIZES[size_slot(size)];
   int w = (18 * n / ICON_SIZE) * b.charge_percent / 100;
   graphics_context_set_fill_color(ctx, b.charge_percent <= 20 ? GColorRed : ink.stroke);
   graphics_fill_rect(ctx, GRect(p.x + 3 * n / ICON_SIZE, p.y + 8 * n / ICON_SIZE, w, n * 8 / ICON_SIZE > 2 ? n * 8 / ICON_SIZE : 2), 0, GCornerNone);
@@ -98,11 +102,11 @@ static int ts_weather(int icon) {
 }
 
 void widgets_deinit(void) {
-  for (int i = 1; i < TS_COUNT; i++) {
-    if (s_ts[i]) gdraw_command_image_destroy(s_ts[i]);
-    if (s_ts_small[i]) gdraw_command_image_destroy(s_ts_small[i]);
-    s_ts[i] = s_ts_small[i] = NULL;
-  }
+  for (int z = 0; z < 3; z++)
+    for (int i = 1; i < TS_COUNT; i++) {
+      if (s_ts[z][i]) gdraw_command_image_destroy(s_ts[z][i]);
+      s_ts[z][i] = NULL;
+    }
 }
 
 // Room in the rail for rows y0..y1: from the rail's edge to the display's.
@@ -226,11 +230,11 @@ static bool parts(int type, Parts *o) {
 }
 
 // The calendar page with the day's number on it, top-left at p.
-static void date_page(GContext *ctx, GPoint p, const char *num, bool small, Ink ink) {
-  int n = small ? SMALL_PAGE : ICON_SIZE;
-  ts_draw(ctx, TS_DATE, p, small, ink);
+static void date_page(GContext *ctx, GPoint p, const char *num, int size, Ink ink) {
+  int n = SIZES[size_slot(size)];
+  ts_draw(ctx, TS_DATE, p, n, ink);
   graphics_context_set_text_color(ctx, ink.stroke);
-  graphics_draw_text(ctx, num, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GRect(p.x, p.y + (small ? 2 : 5), n, 18),
+  graphics_draw_text(ctx, num, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GRect(p.x, p.y + (n >= ICON_SIZE ? 5 : n >= MID ? 2 : 0), n, 18),
                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
@@ -240,7 +244,7 @@ static void date_page(GContext *ctx, GPoint p, const char *num, bool small, Ink 
 static void icon_ink(int id, int *y0, int *y1) {
   *y0 = 0;
   *y1 = ICON_SIZE;
-  GDrawCommandImage *img = ts_image(id, false);
+  GDrawCommandImage *img = ts_image(id, ICON_SIZE);
   if (!img) return;
   GDrawCommandList *list = gdraw_command_image_get_command_list(img);
   int lo = 1000, hi = -1000;
@@ -322,9 +326,9 @@ static int widget_at(GContext *ctx, int type, int top, GColor col, bool draw) {
       int x = cx - ICON_SIZE / 2;
       if (x < pl - 2) x = pl - 2;
       GPoint at = GPoint(x, y - p->y0);
-      if (p->kind == 2) date_page(ctx, at, p->s, false, ink);
-      else if (p->ts == TS_BATTERY) ts_battery(ctx, at, false, ink);
-      else ts_draw(ctx, p->ts, at, false, ink);
+      if (p->kind == 2) date_page(ctx, at, p->s, ICON_SIZE, ink);
+      else if (p->ts == TS_BATTERY) ts_battery(ctx, at, ICON_SIZE, ink);
+      else ts_draw(ctx, p->ts, at, ICON_SIZE, ink);
     }
     y += ph + GLUE;
   }
@@ -340,86 +344,236 @@ static bool draw_widget(GContext *ctx, int type, GPoint c, GColor col) {
 }
 
 // ---- Beside the clock -----------------------------------------------------------------------
-// With cards up, the first two widgets ride either side of the one-line clock, compact: a small
-// icon and the value on one row (the date keeps its page). Each is sized to the room left at its
-// rows (round: inside the glass); one that can't fit at all is left out.
+// With cards up, the first two widgets ride either side of the one-line clock. On round the room
+// there is a triangle: narrow at the top of the glass, widest along its bottom, by the cards. Each
+// widget tries its layouts, best first, with its pieces sitting on that bottom edge, and takes the
+// first that fits: an icon as big as fits beside its value (the value on the outside, the icon by
+// the clock), the battery lying along the bottom with its percentage over it, a word over a
+// number. One that can't fit at all is left out.
 
+// Room inside the glass over rows y0..y1 (above the middle, the top row is the narrowest).
 static void room(int y0, int y1, int *l, int *r) {
   if (!geo.round) { *l = 4; *r = geo.rail_x - 4; return; }
   int far = y0 - geo.center.y;
   if (y1 - geo.center.y > -far) far = y1 - geo.center.y;
   int half = isqrt(geo.radius * geo.radius - far * far);
-  *l = geo.center.x - half + 2;
-  *r = geo.center.x + half - 2;
+  *l = geo.center.x - half + 3;
+  *r = geo.center.x + half - 3;
 }
 
-static int text_w(const char *s, const char *font) {
-  return graphics_text_layout_get_content_size(s, fonts_get_system_font(font), GRect(0, 0, 120, 30),
-                                               GTextOverflowModeFill, GTextAlignmentLeft).w;
+// Does a piece reaching `w` px out from `edge` (towards the glass) fit at rows top..bottom?
+static bool fits(bool left, int edge, int w, int top, int bottom) {
+  if (top < 1) return false;
+  int l, r;
+  room(top, bottom, &l, &r);
+  return left ? edge - w >= l : edge + w <= r;
 }
 
-// left: the slot left of the clock (ends at `edge`); else right of it (starts at `edge`).
-static void compact(GContext *ctx, int type, bool left, int edge, int cy, GColor col, Ink ink) {
+// Columns a TimeStyle icon actually inks, as icon_ink does for rows.
+static void icon_ink_x(int id, int *x0, int *x1) {
+  *x0 = 0;
+  *x1 = ICON_SIZE;
+  GDrawCommandImage *img = ts_image(id, ICON_SIZE);
+  if (!img) return;
+  GDrawCommandList *list = gdraw_command_image_get_command_list(img);
+  int lo = 1000, hi = -1000;
+  for (uint32_t i = 0; i < gdraw_command_list_get_num_commands(list); i++) {
+    GDrawCommand *c = gdraw_command_list_get_command(list, i);
+    int sw = (gdraw_command_get_stroke_width(c) + 1) / 2;
+    GDrawCommandType type = gdraw_command_get_type(c);
+    int rad = type == GDrawCommandTypeCircle ? gdraw_command_get_radius(c) : 0;
+    int q = type == GDrawCommandTypePrecisePath ? 8 : 1;
+    for (uint16_t k = 0; k < gdraw_command_get_num_points(c); k++) {
+      GPoint pt = gdraw_command_get_point(c, k);
+      pt.x /= q;
+      if (pt.x - sw - rad < lo) lo = pt.x - sw - rad;
+      if (pt.x + sw + rad > hi) hi = pt.x + sw + rad;
+    }
+  }
+  if (hi < lo) return;
+  *x0 = lo < 0 ? 0 : lo;
+  *x1 = hi + 1 > ICON_SIZE ? ICON_SIZE : hi + 1;
+}
+
+// An icon of size n: the box it inks, scaled from its 25px drawing.
+typedef struct { int x0, y0, x1, y1; } Box;
+static Box ink_box(int ts, int n) {
+  Box b;
+  icon_ink(ts, &b.y0, &b.y1);
+  icon_ink_x(ts, &b.x0, &b.x1);
+  b.x0 = b.x0 * n / ICON_SIZE; b.y0 = b.y0 * n / ICON_SIZE;
+  b.x1 = (b.x1 * n + ICON_SIZE - 1) / ICON_SIZE; b.y1 = (b.y1 * n + ICON_SIZE - 1) / ICON_SIZE;
+  return b;
+}
+
+typedef struct {
+  bool left;          // the slot left of the clock (pieces run leftwards from edge), else right
+  int edge, bottom;   // the clock-side edge, and the row everything sits on
+  GColor col;
+  Ink ink;
+} Slot;
+
+static void draw_icon(GContext *ctx, const Slot *s, int ts, const char *num, int x, int y, int n) {
+  GPoint p = GPoint(x, y);
+  if (ts == TS_DATE) date_page(ctx, p, num, n, s->ink);
+  else if (ts == TS_BATTERY) ts_battery(ctx, p, n, s->ink);
+  else ts_draw(ctx, ts, p, n, s->ink);
+}
+
+static void draw_text_at(GContext *ctx, const Slot *s, const char *t, Face f, int x, int ink_top) {
+  graphics_context_set_text_color(ctx, s->col);
+  graphics_draw_text(ctx, t, fonts_get_system_font(f.key), GRect(x, ink_top - f.dy, text_px(t, f) + 4, f.h + f.dy + 8),
+                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+}
+
+// [value][icon] left of the clock, [icon][value] right of it, both on the bottom row, where the
+// room is widest. Sizes and gaps go by the icon's ink, not its 25px box.
+static bool lay_row(GContext *ctx, const Slot *s, int ts, const char *num, const char *v, int n, Face f, bool draw) {
+  Box k = ink_box(ts, n);
+  int iw = k.x1 - k.x0, ih = k.y1 - k.y0, itop = s->bottom - ih, vw = v[0] ? text_px(v, f) : 0;
+  int vtop = s->bottom - f.h;
+  if (vtop < itop) vtop = itop + (ih - f.h) / 2 > s->bottom - f.h ? s->bottom - f.h : itop + (ih - f.h) / 2;
+  int total = iw + (vw ? 2 + vw : 0);
+  if (!fits(s->left, s->edge, iw, itop, s->bottom) || (vw && !fits(s->left, s->edge, total, vtop, vtop + f.h))) return false;
+  if (!draw) return true;
+  int ix = s->left ? s->edge - k.x1 : s->edge - k.x0;   // the icon's drawing origin, ink against the edge
+  draw_icon(ctx, s, ts, num, ix, itop - k.y0, n);
+  if (vw) draw_text_at(ctx, s, v, f, s->left ? s->edge - iw - 2 - vw : s->edge + iw + 2, vtop);
+  return true;
+}
+
+// The icon on the bottom row, by the clock; the value over it (centred on it if there's room).
+static bool lay_stack(GContext *ctx, const Slot *s, int ts, const char *num, const char *v, int n, Face f, bool draw) {
+  Box k = ink_box(ts, n);
+  int iw = k.x1 - k.x0, ih = k.y1 - k.y0, itop = s->bottom - ih, vw = text_px(v, f), vtop = itop - GLUE - f.h;
+  if (!fits(s->left, s->edge, iw, itop, s->bottom)) return false;
+  int il = s->left ? s->edge - iw : s->edge, vx = il + iw / 2 - vw / 2;   // il: the icon's ink, left
+  // the value's reach from the edge, centred; else slid in against the clock
+  int reach = s->left ? s->edge - vx : vx + vw - s->edge;
+  if (!fits(s->left, s->edge, reach, vtop, vtop + f.h)) {
+    vx = s->left ? s->edge - vw : s->edge;
+    if (!fits(s->left, s->edge, vw, vtop, vtop + f.h)) return false;
+  }
+  if (!draw) return true;
+  draw_icon(ctx, s, ts, num, il - k.x0, itop - k.y0, n);
+  draw_text_at(ctx, s, v, f, vx, vtop);
+  return true;
+}
+
+// A word over a value (WEEK over 49, a city over its time), against the clock.
+static bool lay_words(GContext *ctx, const Slot *s, const char *word, const char *v, Face fv, bool draw) {
+  int ww = text_px(word, F14), vw = text_px(v, fv), vtop = s->bottom - fv.h, wtop = vtop - GLUE - F14.h;
+  int w = ww > vw ? ww : vw;
+  if (!fits(s->left, s->edge, w, wtop, s->bottom)) return false;
+  if (!draw) return true;
+  int cx = s->left ? s->edge - w / 2 : s->edge + w / 2;
+  draw_text_at(ctx, s, word, F14, cx - ww / 2, wtop);
+  draw_text_at(ctx, s, v, fv, cx - vw / 2, vtop);
+  return true;
+}
+
+static bool lay_value(GContext *ctx, const Slot *s, const char *v, Face f, bool draw) {
+  int vw = text_px(v, f), top = s->bottom - f.h;
+  if (!fits(s->left, s->edge, vw, top, s->bottom)) return false;
+  if (draw) draw_text_at(ctx, s, v, f, s->left ? s->edge - vw : s->edge, top);
+  return true;
+}
+
+// The battery beside the clock: a long bar along the bottom row, from the clock out to the
+// glass, its cap at the glass end, filled to the charge (red at 20% or less); a bolt in it while
+// charging. The percentage sits over the bar, against the glass.
+#define BAR_H 9
+static bool lay_battery(GContext *ctx, const Slot *s, Face f, bool draw) {
+  BatteryChargeState b = battery_state_service_peek();
+  char v[8];
+  snprintf(v, sizeof v, "%d%%", b.charge_percent);
+  int top = s->bottom - BAR_H, l, r;
+  room(top, s->bottom, &l, &r);
+  int len = (s->left ? s->edge - l : r - s->edge) + 1;   // to the glass at the bar's top row
+  int vw = text_px(v, f), vtop = top - 2 - f.h, vl, vr;   // just over the bar
+  room(vtop, vtop + f.h, &vl, &vr);
+  if (len < 24 || (s->left ? s->edge + 3 - vl : vr - s->edge + 3) < vw) return false;   // may reach a little towards the clock
+  if (!draw) return true;
+  int x0 = s->left ? s->edge - len + 1 : s->edge;   // the bar's leftmost column
+  GColor fg = s->col;
+  // the cap: 2 px, the middle 5 rows, at the glass end
+  int body = len - 3, bx = s->left ? x0 + 3 : x0;
+  graphics_context_set_fill_color(ctx, fg);
+  graphics_fill_rect(ctx, GRect(s->left ? x0 : x0 + len - 2, top + 2, 2, BAR_H - 4), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(bx, top, body, BAR_H), 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, ui_bg());
+  graphics_fill_rect(ctx, GRect(bx + 1, top + 1, body - 2, BAR_H - 2), 0, GCornerNone);
+  // the charge: full rows, the clock end first
+  int inner = body - 4, w = inner * b.charge_percent / 100;
+  if (b.charge_percent > 0 && w < 1) w = 1;
+  graphics_context_set_fill_color(ctx, b.charge_percent <= 20 ? GColorRed : fg);
+  if (s->left) graphics_fill_rect(ctx, GRect(bx + 2 + inner - w, top + 2, w, BAR_H - 4), 0, GCornerNone);
+  else graphics_fill_rect(ctx, GRect(bx + 2, top + 2, w, BAR_H - 4), 0, GCornerNone);
+  if (b.is_charging) {   // a bolt in the middle, in the background colour over the fill
+    int cx = bx + body / 2, cy = top + BAR_H / 2;
+    GPoint pts[6] = { {cx + 1, top + 1}, {cx - 3, cy + 1}, {cx, cy + 1}, {cx - 1, top + BAR_H - 2}, {cx + 3, cy - 1}, {cx, cy - 1} };
+    GPath bolt = { .num_points = 6, .points = pts, .rotation = 0, .offset = GPointZero };
+    graphics_context_set_fill_color(ctx, b.charge_percent <= 20 ? fg : ui_bg());
+    gpath_draw_filled(ctx, &bolt);
+  }
+  // the percentage, against the glass
+  draw_text_at(ctx, s, v, f, s->left ? vl : vr - vw, vtop);
+  return true;
+}
+
+static void compact(GContext *ctx, int type, const Slot *s) {
   Parts w;
   if (!parts(type, &w)) return;
-  if (type == W_DATE) {   // the page, and the weekday if there's room
-    int top = cy - SMALL_PAGE / 2, l, r;
-    room(top, top + SMALL_PAGE, &l, &r);
-    int ww = text_w(w.word, FONT_KEY_GOTHIC_14_BOLD), need = SMALL_PAGE + 3 + ww;
-    bool word = (left ? edge - l : r - edge) >= need;
-    int width = word ? need : SMALL_PAGE;
-    if ((left ? edge - l : r - edge) < SMALL_PAGE) return;
-    int x = left ? edge - width : edge;
-    if (word) {
-      graphics_context_set_text_color(ctx, col);
-      graphics_draw_text(ctx, w.word, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GRect(x, cy - 10, ww + 4, 18),
-                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-      x += ww + 3;
-    }
-    date_page(ctx, GPoint(x, top), w.text, true, ink);
+  const char *v = w.text[0] ? w.text : w.word;
+  if (type == W_BATTERY) {
+    if (lay_battery(ctx, s, F14, false)) { lay_battery(ctx, s, F14, true); return; }
+    if (lay_value(ctx, s, v, F14, false)) lay_value(ctx, s, v, F14, true);
     return;
   }
-  // Icon and value on one row; else the icon over the value, as in TimeStyle's sidebar; else
-  // the value alone.
-  const char *txt = w.text[0] ? w.text : w.word;
-  const char *F = FONT_KEY_GOTHIC_14_BOLD;
-  int tw = text_w(txt, F), l, r;
-  graphics_context_set_text_color(ctx, col);
-  room(cy - 8, cy + 8, &l, &r);
-  int avail = left ? edge - l : r - edge, need = SMALL + 2 + tw;
-  if (w.ts && need <= avail) {
-    int x = left ? edge - need : edge;
-    GPoint p = GPoint(x, cy - SMALL / 2);
-    if (w.ts == TS_BATTERY) ts_battery(ctx, p, true, ink); else ts_draw(ctx, w.ts, p, true, ink);
-    graphics_draw_text(ctx, txt, fonts_get_system_font(F), GRect(x + SMALL + 2, cy - 9, tw + 4, 20), GTextOverflowModeFill,
-                       GTextAlignmentLeft, NULL);
+  if (type == W_DATE) {   // the calendar page with the weekday beside or over it
+    for (int z = 0; z < 2; z++)
+      if (lay_row(ctx, s, TS_DATE, w.text, w.word, SIZES[z], F14, false)) { lay_row(ctx, s, TS_DATE, w.text, w.word, SIZES[z], F14, true); return; }
+    for (int z = 0; z < 2; z++)
+      if (lay_stack(ctx, s, TS_DATE, w.text, w.word, SIZES[z], F14, false)) { lay_stack(ctx, s, TS_DATE, w.text, w.word, SIZES[z], F14, true); return; }
+    for (int z = 0; z < 3; z++)
+      if (lay_row(ctx, s, TS_DATE, w.text, "", SIZES[z], F14, false)) { lay_row(ctx, s, TS_DATE, w.text, "", SIZES[z], F14, true); return; }
     return;
   }
-  room(cy - SMALL - 1, cy + 12, &l, &r);
-  avail = left ? edge - l : r - edge;
-  int col_w = tw > SMALL ? tw : SMALL;
-  if (w.ts && col_w <= avail) {
-    int mid = left ? edge - col_w / 2 : edge + col_w / 2;
-    GPoint p = GPoint(mid - SMALL / 2, cy - SMALL - 1);
-    if (w.ts == TS_BATTERY) ts_battery(ctx, p, true, ink); else ts_draw(ctx, w.ts, p, true, ink);
-    graphics_draw_text(ctx, txt, fonts_get_system_font(F), GRect(mid - tw / 2 - 2, cy - 2, tw + 4, 20), GTextOverflowModeFill,
-                       GTextAlignmentCenter, NULL);
+  if (!w.ts) {            // a word and a value
+    if (lay_words(ctx, s, w.word, w.text, F18, false)) { lay_words(ctx, s, w.word, w.text, F18, true); return; }
+    if (lay_words(ctx, s, w.word, w.text, F14, false)) { lay_words(ctx, s, w.word, w.text, F14, true); return; }
+    if (lay_value(ctx, s, v, F14, false)) lay_value(ctx, s, v, F14, true);
     return;
   }
-  room(cy - 6, cy + 6, &l, &r);
-  if (tw <= (left ? edge - l : r - edge))
-    graphics_draw_text(ctx, txt, fonts_get_system_font(F), GRect(left ? edge - tw : edge, cy - 9, tw + 4, 20),
-                       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+  // An icon and its value: the battery prefers lying along the bottom under its percentage;
+  // the rest put the value beside the icon so the icon can be big.
+  static const Face *FACES[2] = { &F18, &F14 };
+  bool stack_first = w.ts == TS_BATTERY;
+  for (int pass = 0; pass < 2; pass++) {
+    bool stack = stack_first ? pass == 0 : pass == 1;
+    for (int z = 0; z < 3; z++)
+      for (int k = 0; k < 2; k++) {
+        bool ok = stack ? lay_stack(ctx, s, w.ts, NULL, v, SIZES[z], *FACES[k], false)
+                        : lay_row(ctx, s, w.ts, NULL, v, SIZES[z], *FACES[k], false);
+        if (!ok) continue;
+        if (stack) lay_stack(ctx, s, w.ts, NULL, v, SIZES[z], *FACES[k], true);
+        else lay_row(ctx, s, w.ts, NULL, v, SIZES[z], *FACES[k], true);
+        return;
+      }
+  }
+  if (lay_value(ctx, s, v, F18, false)) { lay_value(ctx, s, v, F18, true); return; }
+  if (lay_value(ctx, s, v, F14, false)) lay_value(ctx, s, v, F14, true);
 }
 
-// cl, cr: the one-line clock's left and right ink; cy: the row the widgets centre on.
-void widgets_header(GContext *ctx, int cl, int cr, int cy) {
+// cl, cr: the one-line clock's left and right ink; bottom: the row the widgets sit on.
+void widgets_header(GContext *ctx, int cl, int cr, int bottom) {
   GColor col = ui_fg();
   Ink ink = ink_for(col, ui_bg());
   int n = 0;
   for (int i = 0; i < 3 && n < 2; i++) {
     if (!g.cfg.widgets[i]) continue;
-    compact(ctx, g.cfg.widgets[i], n == 0, n == 0 ? cl - 5 : cr + 5, cy, col, ink);
+    Slot s = { n == 0, n == 0 ? cl - 5 : cr + 5, bottom, col, ink };
+    compact(ctx, g.cfg.widgets[i], &s);
     n++;
   }
 }

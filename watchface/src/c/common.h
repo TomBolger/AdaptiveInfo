@@ -202,7 +202,7 @@ GRect geom_card_rect(uint8_t size, uint8_t col, uint8_t row);
 int16_t geom_rail_left(int y, int grow);
 bool geom_span(GRect rc, int y, int k, int16_t *l, int16_t *r);
 GRect geom_content(GRect rc, int y, int h, int pad);
-void geom_rail_beside(const GPoint *at, int n, GPoint *out);
+void geom_rail_beside(const GPoint *at, const int *ink, int n, GPoint *out);
 GPoint geom_rail_point(int index, int count, bool full);
 int isqrt(int v);
 
@@ -217,6 +217,7 @@ void anim_snapshot(void);
 // icons.c
 #define ICON_SIZE 25
 void icon_draw(GContext *ctx, int id, GPoint c);
+int icon_ink_r(int id);
 void icon_disc(GContext *ctx, int id, GPoint c, int r, GColor fill);
 void icons_deinit(void);
 
@@ -250,7 +251,7 @@ GColor clock_color(int line);
 // widgets.c
 void widgets_draw(GContext *ctx);
 void widgets_nav(GContext *ctx);
-void widgets_header(GContext *ctx, int clock_left, int clock_right, int cy);
+void widgets_header(GContext *ctx, int clock_left, int clock_right, int bottom);
 void widgets_deinit(void);
 void status_draw(GContext *ctx);
 

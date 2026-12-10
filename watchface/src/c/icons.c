@@ -54,6 +54,37 @@ static GDrawCommandImage *get(int id) {
   return s_img[id];
 }
 
+// How far an icon's ink reaches from its centre (its points, plus half the stroke): the 25px boxes
+// have air at their corners, so icons can sit closer to each other and to the glass than their boxes.
+static uint8_t s_ink[ICON_COUNT];
+typedef struct { int cx2, cy2; int32_t far2; } InkScan;   // centre in half pixels
+static bool ink_cmd(GDrawCommand *cmd, uint32_t i, void *ctx) {
+  InkScan *k = ctx;
+  int sw = gdraw_command_get_stroke_width(cmd);
+  if (!gcolor_equal(gdraw_command_get_stroke_color(cmd), GColorClear) && sw < 1) sw = 1;
+  for (uint16_t j = 0; j < gdraw_command_get_num_points(cmd); j++) {
+    GPoint p = gdraw_command_get_point(cmd, j);
+    if (gdraw_command_get_type(cmd) == GDrawCommandTypePrecisePath) { p.x /= 8; p.y /= 8; }   // 1/8 px
+    int dx = 2 * p.x - k->cx2, dy = 2 * p.y - k->cy2;
+    int r = isqrt(dx * dx + dy * dy) + sw;   // half pixels: + half the stroke on each side
+    if (r * r > k->far2) k->far2 = r * r;
+  }
+  return true;
+}
+int icon_ink_r(int id) {
+  if (id <= 0 || id >= ICON_COUNT) return 12;
+  if (s_ink[id]) return s_ink[id];
+  GDrawCommandImage *img = get(id);
+  if (!img) return 12;
+  GSize sz = gdraw_command_image_get_bounds_size(img);
+  InkScan k = { sz.w, sz.h, 0 };   // the centre icon_draw puts on c, doubled
+  gdraw_command_list_iterate(gdraw_command_image_get_command_list(img), ink_cmd, &k);
+  int r = (isqrt(k.far2) + 1) / 2;
+  if (r < 4) r = 4;
+  if (r > 16) r = 16;
+  return s_ink[id] = r;
+}
+
 void icon_draw(GContext *ctx, int id, GPoint c) {
   GDrawCommandImage *img = get(id);
   if (!img) return;

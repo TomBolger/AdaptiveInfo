@@ -115,6 +115,9 @@ GColor clock_color(int line) {
   return c ? (GColor){ .argb = c } : ui_fg();
 }
 
+// With cards up, AM/PM sits at the very top, centred: the sides of the clock are for widgets.
+#define AMPM_TOP (geo.round ? 4 : 2)   // the row its capitals start on
+
 // Where each piece goes in a mode, as the digits' ink: [0] hours, [1] minutes, [2] the colon
 // (header only). `h` is the digits' height.
 typedef struct { GRect r[3]; int h; } Pose;
@@ -169,6 +172,7 @@ static Pose pose(int mode) {
     int wh = text_width(fh, s_hh, p.h), wm = text_width(fm, s_mm, p.h), wc = text_width(fm, ":", p.h);
     int cx = geo.header.origin.x + geo.header.size.w / 2;
     int top = geo.header.origin.y + (geo.header.size.h - p.h) / 2;
+    if (s_ampm[0]) top = AMPM_TOP + 10 + 3;   // under the AM/PM at the top of the glass
     int x = cx - (wh + wc + wm) / 2;
     p.r[0] = GRect(x, top, wh, p.h);
     p.r[2] = GRect(x + wh, top, wc, p.h);
@@ -179,14 +183,19 @@ static Pose pose(int mode) {
 
 static bool one_line(int mode) { return mode == 1 || mode == 3; }
 
+
 static void draw_ampm(GContext *ctx, const Pose *p, bool header) {
   if (!s_ampm[0]) return;
   GFont f = fonts_get_system_font(header && p->h < 40 ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
   graphics_context_set_text_color(ctx, clock_color(1));
-  if (header) {   // after the minutes, on their baseline
+  if (header && p->h < 40) {   // the one-line header: over the middle of the clock, at the top of the glass
+    int cx = (p->r[0].origin.x + p->r[1].origin.x + p->r[1].size.w) / 2;
+    graphics_draw_text(ctx, s_ampm, f, GRect(cx - 20, AMPM_TOP - 4, 40, 18), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    return;
+  }
+  if (header) {   // the calm screen's big line: after the minutes, on their baseline
     GRect m = p->r[1];
-    int fh = p->h < 40 ? 14 : 18;
-    graphics_draw_text(ctx, s_ampm, f, GRect(m.origin.x + m.size.w + 3, m.origin.y + m.size.h - fh, 30, fh + 4),
+    graphics_draw_text(ctx, s_ampm, f, GRect(m.origin.x + m.size.w + 3, m.origin.y + m.size.h - 18, 30, 22),
                        GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     return;
   }
@@ -236,12 +245,8 @@ void clock_draw(GContext *ctx) {
     Pose p = pose(to);
     draw_pose(ctx, &p, one_line(to));
     draw_ampm(ctx, &p, one_line(to));
-    if (to == 1) {   // the first two widgets ride beside the one-line clock
-      int right = p.r[1].origin.x + p.r[1].size.w;
-      if (s_ampm[0]) right += 3 + graphics_text_layout_get_content_size(s_ampm, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                                  GRect(0, 0, 40, 20), GTextOverflowModeFill, GTextAlignmentLeft).w;
-      widgets_header(ctx, p.r[0].origin.x, right, p.r[0].origin.y + p.h - (geo.round ? 5 : 13));
-    }
+    if (to == 1)   // the first two widgets ride beside the one-line clock, on the row above the cards
+      widgets_header(ctx, p.r[0].origin.x, p.r[1].origin.x + p.r[1].size.w, geo.grid.origin.y - 2);
     return;
   }
   int32_t e = spring(g.t);

@@ -895,10 +895,12 @@ static void draw_card(GContext *ctx, Card *c) {
 
   // One-row cards: disc, then the line or two beside it.
   if (sz == SZ_T || sz == SZ_S) {
-    GRect row = geom_content(rc, mid - DISC_R, DISC_R * 2, PAD);
-    int x = row.origin.x;   // no icon disc: the card's icon is on the rail
+    // Each line starts as far left as the card's shape allows at its own rows (no icon disc: the
+    // card's icon is on the rail).
+    int x = 0;
     if (c->kind == KIND_METRICS && sz == SZ_S) {
       GRect span = geom_content(rc, mid - 14, 30, PAD);
+      x = span.origin.x;
       int w = (span.origin.x + span.size.w - x) / 2;
       for (int k = 0; k < 2; k++)
         if (item_at(c->items, k, left, sizeof left, right, sizeof right))
@@ -921,7 +923,7 @@ static void draw_card(GContext *ctx, Card *c) {
                                                          GRect(0, 0, span.size.w / 2, 22), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
         int rx = span.origin.x + span.size.w - rs.w - 1;
         text(ctx, right, FONT_KEY_GOTHIC_18_BOLD, GRect(rx, mid + 2 - 6, rs.w + 2, 24), GTextAlignmentRight, tc);
-        if (rx - 4 > x) text(ctx, b, FONT_KEY_GOTHIC_18_BOLD, GRect(x, mid + 2 - 6, rx - 4 - x, 24), GTextAlignmentLeft, fg);
+        if (rx - 4 > span.origin.x) text(ctx, b, FONT_KEY_GOTHIC_18_BOLD, GRect(span.origin.x, mid + 2 - 6, rx - 4 - span.origin.x, 24), GTextAlignmentLeft, fg);
       } else {
         line_scroll(ctx, rc, mid + 2, b, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, fg, x);
       }
@@ -1115,7 +1117,7 @@ void ui_apply_layout(void) {
   // Icons point at their cards: on the line from the rail's centre to the middle of the card's
   // right edge (the full-screen view keeps its fixed slots).
   GPoint at[MAX_SLOTS];
-  int order[MAX_SLOTS], n = 0;
+  int order[MAX_SLOTS], ink[MAX_SLOTS], n = 0;
   GPoint beside[MAX_SLOTS];
   for (int k = 0; k < g.pending_count && n < MAX_SLOTS; k++) {
     if (!g.pending[k].icon) continue;
@@ -1125,10 +1127,10 @@ void ui_apply_layout(void) {
     if (!geom_span(r, y, 0, &l, &rr)) rr = r.origin.x + r.size.w - 1;
     GPoint p = GPoint(rr, y);
     int j = n++;
-    while (j > 0 && at[j - 1].y > y) { at[j] = at[j - 1]; order[j] = order[j - 1]; j--; }   // top to bottom
-    at[j] = p; order[j] = k;
+    while (j > 0 && at[j - 1].y > y) { at[j] = at[j - 1]; order[j] = order[j - 1]; ink[j] = ink[j - 1]; j--; }   // top to bottom
+    at[j] = p; order[j] = k; ink[j] = icon_ink_r(g.pending[k].icon);
   }
-  geom_rail_beside(at, n, beside);
+  geom_rail_beside(at, ink, n, beside);
   int icon_i = 0;
   for (int k = 0; k < g.pending_count; k++) {
     Card *p = &g.pending[k];

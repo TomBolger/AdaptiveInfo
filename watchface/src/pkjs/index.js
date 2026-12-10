@@ -472,8 +472,9 @@ function planTrip() {
 // With your Maps key, the trip card shows Google's map with the route on it (as PebbleMaps does).
 function picSize() {
   var info = typeof Pebble !== 'undefined' && Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
-  // Tall enough for the three-row trip card; a smaller card shows the middle of it.
-  return info && info.platform === 'emery' ? { w: 156, h: 120 } : { w: 208, h: 132 };
+  // The trip card (two rows); the route goes in the band between its pills (pad, in staticmap.url).
+  return info && info.platform === 'emery' ? { w: 156, h: 84, pad: { top: 29, bottom: 29, left: 10, right: 10 } }
+                                           : { w: 208, h: 88, pad: { top: 29, bottom: 29, left: 16, right: 16 } };
 }
 
 function darkFace() {
@@ -487,7 +488,7 @@ function tripPicture(trip) {
   var key = settings().mapsKey;
   if (!key) { trip.pic = null; return; }
   var sz = picSize();
-  return staticmap.picture({ w: sz.w, h: sz.h, style: darkFace() ? 'dark' : 'light', key: key, pts: trip.route.pts, segs: trip.route.segs })
+  return staticmap.picture({ w: sz.w, h: sz.h, pad: sz.pad, style: darkFace() ? 'dark' : 'light', key: key, pts: trip.route.pts, segs: trip.route.segs })
     .then(function (p) { p.at = now(); trip.pic = p; S.picError = null; },
           function (e) { S.picError = e.message; log('map picture: ' + e.message); });
 }

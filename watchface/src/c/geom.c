@@ -149,10 +149,19 @@ GRect geom_content(GRect rc, int y, int h, int pad) {
 
 // Pin icons beside their cards. Round: each on the rail's orbit, on the line from the rail
 // circle's centre to the middle of its card's right edge (at[i], top to bottom), so it points at
-// its card; at least ICON_GAP apart along the orbit, and slid along it to stay inside the glass.
+// its card; its ink (ink[i]: how far it reaches from its centre) clear of its neighbours' and
+// just inside the glass, so a crowd of small cards at the bottom spreads to the end of the orbit.
 // Rect: level with the middle of its card, in the bar. Writes n points to out.
 #define ICON_GAP 27
-void geom_rail_beside(const GPoint *at, int n, GPoint *out) {
+#define INK_GAP 3       // between two icons' ink
+
+// The point at angle a on the rail's orbit.
+static GPoint rail_track(int32_t a) {
+  return GPoint(geo.rail_c.x - geo.orbit_r * cos_lookup(a) / TRIG_MAX_RATIO,
+                geo.rail_c.y + geo.orbit_r * sin_lookup(a) / TRIG_MAX_RATIO);
+}
+
+void geom_rail_beside(const GPoint *at, const int *ink, int n, GPoint *out) {
   if (n > MAX_SLOTS) n = MAX_SLOTS;
   if (!geo.round) {
     int y[MAX_SLOTS], lo = 16, hi = geo.screen.size.h - 16;
@@ -163,31 +172,49 @@ void geom_rail_beside(const GPoint *at, int n, GPoint *out) {
     for (int i = 0; i < n; i++) out[i] = GPoint(geo.rail_c.x, y[i]);
     return;
   }
-  // Angles about the rail's centre, 0 straight left (towards the cards), positive downwards.
-  const int32_t half = TRIG_MAX_ANGLE / 2;
-  int32_t gap = (int32_t)ICON_GAP * TRIG_MAX_ANGLE / (628 * geo.orbit_r / 100);
-  // The furthest the orbit stays well inside the glass.
-  int32_t lim = 0, sr = geo.screen.size.w / 2 - 16;
-  for (int32_t a = 0; a < TRIG_MAX_ANGLE / 4; a += TRIG_MAX_ANGLE / 360) {
-    int x = geo.rail_c.x - geo.orbit_r * cos_lookup(a) / TRIG_MAX_RATIO - geo.center.x;
-    int y = geo.rail_c.y + geo.orbit_r * sin_lookup(a) / TRIG_MAX_RATIO - geo.center.y;
-    if (x * x + y * y > sr * sr) break;
-    lim = a;
-  }
-  int32_t ang[MAX_SLOTS];
+  // Angles about the rail's centre, 0 straight left (towards the cards), positive downwards. Each
+  // icon rides the orbit as far as its ink stays on the glass.
+  const int32_t half = TRIG_MAX_ANGLE / 2, step = TRIG_MAX_ANGLE / 720;
+  int32_t lim[MAX_SLOTS], ang[MAX_SLOTS];
   for (int i = 0; i < n; i++) {
+    lim[i] = 0;
+    int sr = geo.radius - ink[i] - 1;
+    for (int32_t a = 0; a < TRIG_MAX_ANGLE / 4; a += step) {
+      GPoint p = rail_track(a);
+      int dx = p.x - geo.center.x, dy = p.y - geo.center.y;
+      if (dx * dx + dy * dy > sr * sr) break;
+      lim[i] = a;
+    }
     int32_t a = atan2_lookup(at[i].y - geo.rail_c.y, at[i].x - geo.rail_c.x) - half;   // 0 = due left
     if (a > half) a -= TRIG_MAX_ANGLE;
     if (a < -half) a += TRIG_MAX_ANGLE;
     a = -a;   // atan2 runs anticlockwise from the left; we want downwards positive
-    ang[i] = a < -lim ? -lim : a > lim ? lim : a;
+    ang[i] = a < -lim[i] ? -lim[i] : a > lim[i] ? lim[i] : a;
   }
-  for (int i = 1; i < n; i++) if (ang[i] < ang[i - 1] + gap) ang[i] = ang[i - 1] + gap;
-  if (n && ang[n - 1] > lim) ang[n - 1] = lim;
-  for (int i = n - 2; i >= 0; i--) if (ang[i] > ang[i + 1] - gap) ang[i] = ang[i + 1] - gap;
-  for (int i = 0; i < n; i++)
-    out[i] = GPoint(geo.rail_c.x - geo.orbit_r * cos_lookup(ang[i]) / TRIG_MAX_RATIO,
-                    geo.rail_c.y + geo.orbit_r * sin_lookup(ang[i]) / TRIG_MAX_RATIO);
+  // Down the list, each clear of the one above (their ink INK_GAP apart); then, if the last ran
+  // off the end, back up the list.
+  for (int i = 1; i < n; i++) {
+    int d = ink[i - 1] + ink[i] + INK_GAP;
+    GPoint up = rail_track(ang[i - 1]);
+    while (ang[i] < TRIG_MAX_ANGLE / 4) {
+      GPoint p = rail_track(ang[i]);
+      int dx = p.x - up.x, dy = p.y - up.y;
+      if (dy > 0 && dx * dx + dy * dy >= d * d) break;
+      ang[i] += step;
+    }
+  }
+  if (n && ang[n - 1] > lim[n - 1]) ang[n - 1] = lim[n - 1];
+  for (int i = n - 2; i >= 0; i--) {
+    int d = ink[i] + ink[i + 1] + INK_GAP;
+    GPoint down = rail_track(ang[i + 1]);
+    while (ang[i] > -TRIG_MAX_ANGLE / 4) {
+      GPoint p = rail_track(ang[i]);
+      int dx = p.x - down.x, dy = down.y - p.y;
+      if (dy > 0 && dx * dx + dy * dy >= d * d) break;
+      ang[i] -= step;
+    }
+  }
+  for (int i = 0; i < n; i++) out[i] = rail_track(ang[i]);
 }
 
 // Where the index-th of `count` pin icons rests. Round: on the orbit about the rail circle's
