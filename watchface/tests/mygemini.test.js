@@ -81,7 +81,10 @@ test('ask: rotates, reads the page tokens, picks the model, asks; failures need 
   const r = await G.ask('What is next?');
   assert.equal(r.text, 'You leave at 2:50 for school.');
   assert.equal(r.model, 'Flash');
-  assert.deepEqual(seen.map(s => s[1].split('/').pop()), ['RotateCookies', 'app', 'batchexecute', 'StreamGenerate']);
+  await new Promise(r => setTimeout(r, 0));   // the chat is deleted after the answer, in the background
+  assert.deepEqual(seen.map(s => s[1].split('/').pop()), ['RotateCookies', 'app', 'batchexecute', 'StreamGenerate', 'batchexecute']);
+  assert.equal(G.status().deleted, 1);
+  assert.equal(G.status().toDelete, 0);
   assert.match(seen[1][2], /__Secure-1PSIDTS=rot/);
   assert.equal(G.status().state, 'working');
 
@@ -144,4 +147,51 @@ test('keepAlive swaps the sign-in cookie every 9 minutes and keeps the new one',
     assert.equal(st.state, 'needs_attention');
     assert.match(st.lastError, /Firefox/);
   } finally { net.request = real; Date.now = realNow; store.set({ myGemini: false, myGeminiCookies: '' }); }
+});
+
+test('chat id is read from the reply; temporary chats set the website flag', () => {
+  assert.equal(G.parse(streamBody(['hi'])).cid, 'c_1');
+  const s = { token: 'TOK', uuid: 'U' };
+  const flag = r => JSON.parse(JSON.parse(new URLSearchParams(r.body).get('f.req'))[1])[45];
+  assert.equal(flag(G.buildRequest('hi', 'en', s, null, true)), 1);
+  assert.equal(flag(G.buildRequest('hi', 'en', s, null, false)), null);
+  const d = G.deleteRequest('c_abc', s, 'en');
+  assert.match(d.url, /batchexecute\?rpcids=GzXR5e&source-path=%2Fapp&hl=en/);
+  assert.deepEqual(JSON.parse(new URLSearchParams(d.body).get('f.req')), [[['GzXR5e', '["c_abc"]', null, 'generic']]]);
+});
+
+test('chats: deleted after the answer, retried when offline, left alone when kept or temporary', async () => {
+  const real = net.request;
+  let deletes = [], offline = true, asked = [];
+  net.request = (m, url, opts) => {
+    if (/RotateCookies/.test(url)) return Promise.resolve({ status: 200, text: '', headers: '' });
+    if (/\/app$/.test(url)) return Promise.resolve({ status: 200, text: '"SNlM0e":"TOK"', headers: '' });
+    if (/rpcids=GzXR5e/.test(url)) {
+      deletes.push(JSON.parse(new URLSearchParams(opts.body).get('f.req'))[0][0][1]);
+      return offline ? Promise.reject(new Error('network error ' + url)) : Promise.resolve({ status: 200, text: '', headers: '' });
+    }
+    if (/batchexecute/.test(url)) return Promise.resolve({ status: 200, text: '', headers: '' });
+    asked.push(JSON.parse(JSON.parse(new URLSearchParams(opts.body).get('f.req'))[1])[45]);
+    return Promise.resolve({ status: 200, text: streamBody(['Answer']), headers: '' });
+  };
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  try {
+    store.set({ myGemini: true, myGeminiChats: 'delete', myGeminiCookies: '__Secure-1PSID=d; __Secure-1PSIDTS=e' });
+    await G.ask('one?'); await tick();
+    assert.deepEqual(deletes, ['["c_1"]']);
+    assert.equal(G.status().toDelete, 1, 'kept for later when the delete fails');
+    assert.match(G.status().deleteError, /try again/);
+    offline = false;
+    assert.equal(await G.tidy({ '__Secure-1PSID': 'd' }), 1);
+    assert.equal(G.status().toDelete, 0);
+    assert.equal(G.status().deleteError, '');
+
+    deletes = [];
+    store.set({ myGeminiChats: 'keep' });
+    await G.ask('two?'); await tick();
+    store.set({ myGeminiChats: 'temporary' });
+    await G.ask('three?'); await tick();
+    assert.deepEqual(deletes, []);
+    assert.deepEqual(asked, [null, null, 1]);
+  } finally { net.request = real; store.set({ myGemini: false, myGeminiChats: 'delete', myGeminiCookies: '' }); }
 });

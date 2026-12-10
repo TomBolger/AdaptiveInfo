@@ -46,6 +46,7 @@ var DEFAULTS = {
   places: '',              // 'Name: address' per line
   profile: '',
   myGemini: false,         // link to your own Gemini account (unofficial, see mygemini.js)
+  myGeminiChats: 'delete', // the chats its questions start: 'delete' after each answer, 'temporary', or 'keep'
   myGeminiCookies: '',     // pasted gemini.google.com cookies; never shown back in settings             // 'About you' for the planner, <= 1200 chars
   runLoopKm: 5,
   demo: false

@@ -153,6 +153,11 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <p class="hint"><b>These cookies are your Google sign-in.</b> They're stored only in this app on your phone and sent only to
     gemini.google.com and accounts.google.com. This is unofficial: it can break whenever Google changes the site, and it may be
     against Google's terms. To revoke it, sign out of that session from your Google account's devices page.</p>
+  <div class="row"><label for="myGeminiChats">Its chats in your Gemini history</label>
+    <select id="myGeminiChats"><option value="delete">Delete each one after the answer</option><option value="temporary">Use temporary chats</option><option value="keep">Keep them</option></select></div>
+  <p class="hint">Every question starts a chat in your Gemini list. <i>Delete</i> removes it once the answer is in, so nothing
+    piles up and Gemini doesn't learn from the face's own questions. <i>Temporary chats</i> are never saved, but Google then
+    leaves out your saved info and past chats, so cards are less personal.</p>
   <textarea id="myGeminiCookies" rows="3" autocomplete="off" spellcheck="false" placeholder="curl 'https://gemini.google.com/app' -H 'cookie: …'  or  __Secure-1PSID=…; __Secure-1PSIDTS=…"></textarea>
   <div class="row"><span id="gemState" class="hint">—</span><span><button class="ghost" id="gemForget">Forget</button></span></div>
   <div class="stack">
@@ -203,7 +208,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiCookies', 'feed', 'signals', 'stepGoal'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -270,6 +275,7 @@ function renderGem(st) {
   var t = GEM_STATES[g.state] || g.state;
   if (g.state === 'working' && g.lastOk) t += ' · last answer ' + new Date(g.lastOk).toLocaleTimeString().slice(0, 5) + ' · model ' + (g.model || 'default');
   if (g.state === 'working' && g.keptAlive) t += ' · sign-in refreshed ' + new Date(g.keptAlive).toLocaleTimeString().slice(0, 5);
+  if (g.state === 'working' && g.chats === 'delete') t += ' · ' + (g.deleted || 0) + ' chats deleted' + (g.toDelete ? ', ' + g.toDelete + ' waiting' : '') + (g.deleteError ? ' (' + g.deleteError + ')' : '');
   if (g.lastError) t += ' · ' + g.lastError;
   el('gemState').textContent = t;
   el('myGeminiCookies').placeholder = st.myGeminiCookieSet ? 'Cookies saved. Paste again to replace them.' :

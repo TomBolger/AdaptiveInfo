@@ -54,6 +54,8 @@ server. Bring your own API keys.
   `ask_my_gemini`, with no companion app: the Pebble app makes PebbleKit JS requests natively, so they
   can carry the cookies. It can break whenever Google changes the website and may be against Google's
   terms. The cookies are your sign-in: they stay on the phone and go only to Google.
+  Each question starts a chat in your Gemini history; by default the face deletes it once the answer
+  is in (or, in settings, uses temporary chats, which leave out your saved info, or keeps them).
 - **Driving** turns the face into turn-by-turn navigation, ported from PebbleMaps: the next turn
   with its arrow and distance, a "then" chip when two turns come close together, time and distance
   left, your arrival time and the clock, a buzz before each turn and at it, rerouting when you leave

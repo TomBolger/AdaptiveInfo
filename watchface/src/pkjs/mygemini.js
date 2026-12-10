@@ -19,6 +19,12 @@
 // beat, not just when there's a question. Chrome on Windows and Mac now ties a Google sign-in to
 // the computer's security chip (Device Bound Session Credentials); cookies copied out of it stop
 // working within the hour and can't be swapped anywhere else, hence the Firefox advice.
+//
+// Keeping your chat list clean: every question starts a chat in your Gemini history. By default the
+// face deletes each one as soon as its answer is in (the website's own delete, batchexecute GzXR5e),
+// so its questions don't fill your list or become "past chats" Gemini learns from. A delete that
+// fails (offline) is kept and tried again from the beat. Or ask in temporary chats (never saved,
+// but Google then leaves out your saved info and past chats), or keep them all.
 var net = require('./net');
 var store = require('./store');
 var busy = require('./busy');
@@ -33,6 +39,12 @@ var ASK_TIMEOUT = 75000;               // an answer that reads your Gmail or sea
 var BOUND_HINT = 3 * 3600000;          // signed out this soon after pasting: probably a device-bound sign-in
 var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 var NEEDS_SIGN_IN = 'Your Gemini account link needs fresh cookies in AdaptiveInfo settings';
+var TEMPORARY_FLAG = 45;               // inner request index of the website's "Temporary chat" switch
+var DELETE_RPC = 'GzXR5e';
+var DELETE_KEEP = 30;                  // chats waiting to be deleted, at most
+
+// 'delete' (default): delete each chat after its answer; 'temporary': temporary chats; 'keep'.
+function chatMode() { var m = store.get().myGeminiChats; return m === 'temporary' || m === 'keep' ? m : 'delete'; }
 
 function state() { return store.getJson(STATE, {}) || {}; }
 function save(st) { store.setJson(STATE, st); }
@@ -121,7 +133,10 @@ function keepAlive() {
   if (rotating || !enabled()) return Promise.resolve(false);
   var j = jar(), st = state();
   if (!j['__Secure-1PSID'] || st.needsAttention) return Promise.resolve(false);
-  if (st.rotatedAt && Date.now() - st.rotatedAt < ROTATE_EVERY) return Promise.resolve(false);
+  if (st.rotatedAt && Date.now() - st.rotatedAt < ROTATE_EVERY) {
+    if ((st.toDelete || []).length && Date.now() - (st.deleteTriedAt || 0) > ROTATE_EVERY) tidy(j);
+    return Promise.resolve(false);
+  }
   rotating = true;
   return rotate(j).catch(function (e) {
     if (e && e.message === 'signed_out') record(false, 'signed_out');
@@ -217,7 +232,7 @@ function model(jar, s, lang) {
 
 // ---- asking ----------------------------------------------------------------------------------
 
-function buildRequest(question, lang, s, m) {
+function buildRequest(question, lang, s, m, temporary) {
   var id = uuid();
   var inner = [];
   for (var i = 0; i < 81; i++) inner.push(null);
@@ -228,6 +243,7 @@ function buildRequest(question, lang, s, m) {
   inner[17] = [[0]]; inner[18] = 0; inner[27] = 1; inner[30] = [4];
   inner[41] = [1]; inner[53] = 0; inner[59] = id; inner[61] = [];
   inner[68] = 1; inner[79] = m ? m.number : 1; inner[80] = 1;
+  if (temporary) inner[TEMPORARY_FLAG] = 1;
   var headers = {
     'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8', 'X-Same-Domain': '1',
     'x-goog-ext-525005358-jspb': '["' + id + '",1]'
@@ -292,7 +308,7 @@ function richField(candidate, index) {
 }
 
 function parse(body) {
-  var text = '', images = [], web = [], errorCode = null;
+  var text = '', images = [], web = [], errorCode = null, cid = null;
   String(body || '').replace(/^\)\]\}'/, '').split('\n').forEach(function (line) {
     line = line.trim();
     if (line.charAt(0) !== '[') return;
@@ -306,6 +322,8 @@ function parse(body) {
       if (env[0] !== 'wrb.fr' || typeof env[2] !== 'string' || env[2].charAt(0) !== '[') return;
       var inner;
       try { inner = JSON.parse(env[2]); } catch (e) { return; }
+      var c = nested(inner, 1, 0);
+      if (typeof c === 'string' && /^[A-Za-z0-9_-]{3,80}$/.test(c)) cid = c;
       strings(inner, []).forEach(function (s) {
         var re = /https:\/\/[^\s"'<>()\[\]\\]+/g, f;
         while ((f = re.exec(s))) images.push(f[0]);
@@ -330,7 +348,7 @@ function parse(body) {
     .sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; })
     .map(function (x) { return x[2]; }).concat(web)
     .forEach(function (u) { if (!seen[u]) { seen[u] = 1; ranked.push(u); } });
-  return { text: clean, images: ranked.slice(0, 6), errorCode: errorCode };
+  return { text: clean, images: ranked.slice(0, 6), errorCode: errorCode, cid: cid };
 }
 
 // The watch shows plain text: drop markdown Gemini may still add.
@@ -342,6 +360,57 @@ function plain(text) {
     .replace(/\*\*|__/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+// ---- deleting the chats the face started -----------------------------------------------------
+
+function forget(cid) {
+  var st = state(), q = st.toDelete || [];
+  if (q.indexOf(cid) < 0) q.push(cid);
+  st.toDelete = q.slice(-DELETE_KEEP); save(st);
+}
+
+function deleteRequest(cid, s, lang) {
+  var headers = {
+    'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8', 'X-Same-Domain': '1',
+    'x-goog-ext-525001261-jspb': JSON.stringify([1, null, null, null, null, null, null, null, [4, 5, 6, 8], null, null, null, null, null, null, null, s.uuid]),
+    'x-goog-ext-73010989-jspb': '[0]'
+  };
+  return {
+    url: 'https://gemini.google.com/_/BardChatUi/data/batchexecute?' + form({ rpcids: DELETE_RPC, 'source-path': '/app' }) + '&' + query(s, lang),
+    headers: headers,
+    body: form({ at: s.token, 'f.req': JSON.stringify([[[DELETE_RPC, JSON.stringify([cid]), null, 'generic']]]) })
+  };
+}
+
+// Deletes the waiting chats one at a time; stops at the first failure and tries again later.
+var tidying = false;
+function tidy(j) {
+  if (tidying || !(state().toDelete || []).length) return Promise.resolve(0);
+  tidying = true;
+  var lang = (typeof navigator !== 'undefined' && navigator.language || 'en').split('-')[0] || 'en', done = 0;
+  var st0 = state(); st0.deleteTriedAt = Date.now(); save(st0);
+  function next(s) {
+    var cid = (state().toDelete || [])[0];
+    if (!cid) return done;
+    var r = deleteRequest(cid, s, lang);
+    return req('POST', r.url, j, r.headers, r.body).then(function (res) {
+      if (res.status !== 200) throw new Error('Could not delete a Gemini chat (HTTP ' + res.status + '); will try again.');
+      var st = state();
+      st.toDelete = (st.toDelete || []).filter(function (c) { return c !== cid; });
+      st.deleted = (st.deleted || 0) + 1; st.deleteError = ''; save(st);
+      done++;
+      return next(s);
+    });
+  }
+  return session(j).then(next).catch(function (e) {
+    var msg = String(e && e.message || e);
+    var st = state();
+    st.deleteError = msg === 'signed_out' ? '' :
+      /^(timeout|network error) /.test(msg) ? 'Could not reach Gemini to delete a chat; will try again.' : msg.slice(0, 120);
+    save(st);
+    return done;
+  }).then(function (n) { tidying = false; return n; });
 }
 
 // ---- status ------------------------------------------------------------------------------------
@@ -364,7 +433,8 @@ function status() {
   var j = jar(), st = state();
   if (!j['__Secure-1PSID']) return { state: 'not_signed_in', lastError: 'Paste your gemini.google.com cookies (needs __Secure-1PSID).' };
   return { state: st.needsAttention ? 'needs_attention' : 'working', lastError: st.lastError || '', lastOk: st.lastOk || 0,
-           failures: st.failures || 0, keptAlive: st.rotateOk || 0,
+           failures: st.failures || 0, keptAlive: st.rotateOk || 0, chats: chatMode(), toDelete: (st.toDelete || []).length,
+           deleted: st.deleted || 0, deleteError: st.deleteError || '',
            model: st.session && st.session.model ? st.session.model.label : 'default' };
 }
 
@@ -399,12 +469,14 @@ function once(question, lang, j) {
     .then(function () { return session(j); })
     .then(function (x) { s = x; return model(j, s, lang); })
     .then(function (m) {
-      var r = buildRequest(question, lang, s, m);
+      var mode = chatMode();
+      var r = buildRequest(question, lang, s, m, mode === 'temporary');
       return req('POST', r.url, j, r.headers, r.body, ASK_TIMEOUT).then(function (res) {
         store.setJson(LAST, { at: Date.now(), question: question, status: res.status, body: res.text.slice(0, 60000) });
         if (res.status === 401 || res.status === 403) throw new Error('signed_out');
         if (res.status !== 200) throw new Error('Gemini returned HTTP ' + res.status + '.');
         var p = parse(res.text);
+        if (p.cid && mode === 'delete') { forget(p.cid); tidy(j); }
         if (!p.text && !p.images.length) throw new Error(p.errorCode != null ? 'Gemini error code ' + p.errorCode + '.' : 'Empty answer (Google may have changed the website).');
         return { text: plain(p.text), images: p.images, model: m ? m.label : 'default' };
       });
@@ -440,5 +512,6 @@ function lastReply() { return store.getJson(LAST, null); }
 module.exports = {
   ask: ask, status: status, enabled: enabled, keepAlive: keepAlive, lastReply: lastReply, NEEDS_SIGN_IN: NEEDS_SIGN_IN,
   // for tests
-  parseCookies: parseCookies, mergeSetCookie: mergeSetCookie, parse: parse, plain: plain, buildRequest: buildRequest, chooseModel: chooseModel
+  parseCookies: parseCookies, mergeSetCookie: mergeSetCookie, parse: parse, plain: plain, buildRequest: buildRequest, chooseModel: chooseModel,
+  deleteRequest: deleteRequest, tidy: tidy
 };
