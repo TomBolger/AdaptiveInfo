@@ -38,6 +38,16 @@ code, pre { font-size: 12px; }
 .presets button { display: flex; align-items: center; gap: 6px; background: transparent; color: inherit; border: 1px solid rgba(128,128,128,.45); padding: 6px 10px; font-weight: 500; }
 .presets i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(128,128,128,.5); }
 #preview { display: block; margin: 6px auto 4px; }
+details.card > summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
+.rate { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(128,128,128,.18); }
+.rate .name { flex: 1; line-height: 1.25; }
+.rate .name small { display: block; font-size: 12px; opacity: .6; }
+.rate .score { min-width: 44px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rate .score.pin { color: var(--accent); }
+.rate .score.never { color: #d33; }
+.rate.never .name { opacity: .45; text-decoration: line-through; }
+.rate button { width: 38px; height: 34px; padding: 0; font-size: 15px; background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.rate button:disabled { opacity: .3; }
 pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; background: rgba(128,128,128,.12); padding: 8px; border-radius: 8px; }
 </style>
 </head>
@@ -83,6 +93,16 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <div class="row"><label for="restfulSleep">Sleep widget counts restful sleep only</label><input type="checkbox" id="restfulSleep"></div>
   <div class="row"><label for="units">Units</label><select id="units"><option value="auto">Automatic</option><option value="imperial">Imperial</option><option value="metric">Metric</option></select></div>
 </div>
+
+<h2>Card types</h2>
+<details class="card" id="ratingsBox">
+  <summary>Your score for each card type <span id="ratingsCount" class="hint"></span></summary>
+  <p class="hint">Most recently shown first. 0 leaves it to the face; up makes a type show more, down less.
+    <b>+10 pins it</b>: on screen whenever there's one to show (in every context but sleep and the full-screen driving view);
+    with more than 3 pinned, the 3 most useful of them stay pinned. <b>−10 never shows it again</b>. Picked-for-you
+    scores are passed on to Gemini too.</p>
+  <div id="ratings"></div>
+</details>
 
 <h2>World clock widget</h2>
 <div class="card">
@@ -255,6 +275,7 @@ function render(st) {
   lines.push('Agent calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
   el('now').innerHTML = lines.join('<br>');
   renderGem(st);
+  renderRatings(st);
   el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' : '');
 }
 
@@ -267,6 +288,43 @@ FIELDS.forEach(function (f) {
     send({ type: 'set', patch: patch });
   };
 });
+
+// ---- card type scores ------------------------------------------------------------------
+var rates = null, ratesPending = 0;
+function ago(ms) {
+  if (!ms) return 'not shown yet';
+  var m = Math.round((Date.now() - ms) / 60000);
+  return m < 1 ? 'shown just now' : m < 60 ? 'shown ' + m + ' min ago' : m < 1440 ? 'shown ' + Math.round(m / 60) + ' h ago' : 'shown ' + Math.round(m / 1440) + ' d ago';
+}
+function scoreText(v) { return v >= 10 ? '+10 📌' : v <= -10 ? '−10' : v > 0 ? '+' + v : v < 0 ? '−' + (-v) : '0'; }
+function renderRatings(st) {
+  if (!ratesPending) rates = Object.assign({}, st.settings.ratings || {});
+  var list = st.cardTypes || [], box = el('ratings'), pins = 0, set = 0;
+  box.innerHTML = '';
+  list.forEach(function (t) {
+    var v = Number(rates[t.key]) || 0;
+    if (v >= 10) pins++;
+    if (v) set++;
+    var row = document.createElement('div');
+    row.className = 'rate' + (v <= -10 ? ' never' : '');
+    row.innerHTML = '<button aria-label="Less">▼</button><span class="name">' + esc(t.label) + '<small>' + ago(t.seen) + '</small></span>' +
+                    '<span class="score' + (v >= 10 ? ' pin' : v <= -10 ? ' never' : '') + '">' + scoreText(v) + '</span><button aria-label="More">▲</button>';
+    var b = row.querySelectorAll('button');
+    b[0].disabled = v <= -10; b[1].disabled = v >= 10;
+    b[0].onclick = function () { bump(t.key, -1); };
+    b[1].onclick = function () { bump(t.key, 1); };
+    box.appendChild(row);
+  });
+  el('ratingsCount').textContent = set ? '(' + set + ' set' + (pins ? ', ' + pins + ' pinned' + (pins > 3 ? ': only 3 stay pinned' : '') : '') + ')' : '';
+}
+function bump(key, d) {
+  var v = Math.max(-10, Math.min(10, (Number(rates[key]) || 0) + d));
+  if (v) rates[key] = v; else delete rates[key];
+  ratesPending++;
+  renderRatings(state);
+  send({ type: 'set', patch: { ratings: Object.assign({}, rates) } }).then(function () { ratesPending--; if (!ratesPending && state) renderRatings(state); },
+                                                                          function () { ratesPending--; });
+}
 
 // ---- Gemini account link --------------------------------------------------------------
 var GEM_STATES = { off: 'Off', not_signed_in: 'Not signed in', working: 'Linked', needs_attention: 'Needs attention' };

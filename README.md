@@ -75,6 +75,10 @@ server. Bring your own API keys.
   given the most room: what you're doing (10), a meeting within the hour (9), a trip to leave for or
   rain on its way (7-8), the weather (5, more in the morning or when it changes your plans), the
   agent's picks (its own score; news never above 3).
+- **Your score for each card type** (settings, *Card types*, most recently shown first): from -10 to
+  +10, added to the card's usefulness. +10 pins a type: on screen whenever there's one to show, in
+  every context but sleep and the full-screen driving view (3 at most; with more pinned, the 3 most
+  useful). -10 never shows it again. Scores for picked-for-you types are passed on to Gemini.
 - **Calm main screen:** at home or idle, when nothing scores 6 or more, the face shows just the most
   useful card, near the bottom at the size it needs, under a bigger clock, and the rail keeps its
   widgets.

@@ -45,6 +45,7 @@ var DEFAULTS = {
   mapsKey: '',             // Google Maps Platform (Routes + Geocoding): traffic on trip cards
   places: '',              // 'Name: address' per line
   profile: '',
+  ratings: {},             // your score for each type of card, -10..+10 (ratings.js); 0 when absent
   myGemini: false,         // link to your own Gemini account (unofficial, see mygemini.js)
   myGeminiChats: 'delete', // the chats its questions start: 'delete' after each answer, 'temporary', or 'keep'
   myGeminiCookies: '',     // pasted gemini.google.com cookies; never shown back in settings             // 'About you' for the planner, <= 1200 chars

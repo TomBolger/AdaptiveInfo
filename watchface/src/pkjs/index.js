@@ -19,6 +19,7 @@ var directions = require('./directions');
 var places = require('./places');
 var planner = require('./planner');
 var mygemini = require('./mygemini');
+var ratings = require('./ratings');
 var staticmap = require('./staticmap');
 var drive = require('./drive');
 var feed = require('./feed');
@@ -337,7 +338,7 @@ function maybeFeed() {
   var ctx = S.decision.ctx;
   if (!FEED_CTX[ctx] && S.showAll !== ctx) return;
   feed.get({ now: now(), ctx: P.CTX_NAMES[ctx], pos: S.pos, place: placeNow(), weather: S.weather,
-             events: calendar.upcoming(now(), 12 * 3600000) }).then(function (set) {
+             events: calendar.upcoming(now(), 12 * 3600000), ratings: settings().ratings }).then(function (set) {
     var before = JSON.stringify(S.feed && S.feed.cards);
     S.feed = set;
     if (set && JSON.stringify(set.cards) !== before) render();
@@ -605,12 +606,14 @@ function render(force) {
     ski: { name: S.ski && S.ski.name, lifts: nearestLifts() },
     map: m ? m.card : null, agent: S.agent.cards, idleCards: S.showAll === ctx ? 'both' : s.idleCards,
     drive: drive.active() ? { to: drive.dest() ? drive.dest().name : '' } : null,
-    feed: FEED_CTX[ctx] || S.showAll === ctx ? feed.pick(S.feed, now(), FEED_CTX[ctx] || 2) : [], linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
+    feed: FEED_CTX[ctx] || S.showAll === ctx ? feed.pick(S.feed, now(), FEED_CTX[ctx] || 2, s.ratings) : [],
+    feedAll: feed.live(S.feed, now(), s.ratings), ratings: s.ratings || {}, linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
     trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
     signals: s.signals === false ? [] : signals.collect(signalState())
   };
   var layout = dismissedFilter(composer.compose(data), ctx);
+  ratings.saw(layout.cards, now());
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
   if (hasMap) sendMap(m.bytes, force);
   // the picture goes before the layout that shows it (while driving, drive.js sends its own)
@@ -780,7 +783,7 @@ function status() {
   var shown = JSON.parse(JSON.stringify(s));
   shown.myGeminiCookies = '';   // the sign-in never goes back to the page
   return {
-    settings: shown, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies,
+    settings: shown, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardTypes: ratings.list(),
     ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
     speed: S.speed, cadence: S.cadence, steps: S.steps,

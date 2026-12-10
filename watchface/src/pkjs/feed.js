@@ -11,6 +11,7 @@ var agent = require('./agent');
 var mygemini = require('./mygemini');
 var store = require('./store');
 var text = require('./text');
+var ratings = require('./ratings');
 
 var CACHE = 'ai.feed';
 var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 'home', 'briefcase', 'walk', 'run', 'clock', 'mountain', 'moon',
@@ -76,6 +77,10 @@ function situation(d) {
     .map(function (e) { return hhmm(e.start) + ' ' + e.title; });
   lines.push('Still on my calendar today: ' + (ev.length ? ev.join('; ') : 'nothing') + '.');
   if (d.recent && d.recent.length) lines.push('Already shown lately (pick other things): ' + d.recent.slice(0, 8).join('; ') + '.');
+  var taste = ratings.ideaTaste(d.ratings);
+  if (taste.likes.length) lines.push('Card types I especially want: ' + taste.likes.join(', ') + '.');
+  if (taste.fewer.length) lines.push('Card types I rarely want: ' + taste.fewer.join(', ') + '.');
+  if (taste.never.length) lines.push('Never suggest these card types: ' + taste.never.join(', ') + '.');
   return lines.join(' ');
 }
 
@@ -170,11 +175,15 @@ function get(d) {
 }
 
 // The cards to show now: the most useful still-live ones, never two of a type. Cards about as
-// useful as the best take turns, a different one every 10 minutes.
-function pick(set, now, n) {
+// useful as the best take turns, a different one every 10 minutes. Your scores for each type
+// (ratings.js) shift their usefulness; pinned types come first, blocked ones never.
+function pick(set, now, n, R) {
   if (!set || !set.cards) return [];
-  var live = set.cards.filter(function (c) { return !c.until || c.until > now; });
-  var score = function (c) { return c.useful || 4; };
+  var live = set.cards.filter(function (c) { return (!c.until || c.until > now) && !ratings.blocked(R, 'idea.' + (c.type || 'other')); });
+  var score = function (c) {
+    var r = ratings.score(R, 'idea.' + (c.type || 'other'));
+    return r >= ratings.MAX ? 11 : Math.max(0, Math.min(10, (c.useful || 4) + r));
+  };
   var ranked = live.map(function (c, i) { return { c: c, i: i }; })
     .sort(function (a, b) { return score(b.c) - score(a.c) || a.i - b.i; }).map(function (x) { return x.c; });
   if (!ranked.length) return [];
@@ -204,5 +213,10 @@ function forget(keepShown) {
   store.setJson(CACHE, keepShown && hit ? { at: 0, source: hit.source, place: hit.place, cards: hit.cards, error: null } : null);
 }
 
-module.exports = { get: get, pick: pick, clean: clean, situation: situation, personalQuestion: personalQuestion,
+// Every still-live card in the set that isn't blocked (pinned types can come from here).
+function live(set, now, R) {
+  return (set && set.cards || []).filter(function (c) { return (!c.until || c.until > now) && !ratings.blocked(R, 'idea.' + (c.type || 'other')); });
+}
+
+module.exports = { get: get, pick: pick, live: live, clean: clean, situation: situation, personalQuestion: personalQuestion,
                    status: status, forget: forget, SYSTEM: SYSTEM };
