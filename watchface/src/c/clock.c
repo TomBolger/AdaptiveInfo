@@ -193,6 +193,12 @@ void clock_draw(GContext *ctx) {
     Pose p = pose(to);
     draw_pose(ctx, &p, to == 1);
     draw_ampm(ctx, &p, to == 1);
+    if (to == 1) {   // the first two widgets ride beside the one-line clock
+      int right = p.r[1].origin.x + p.r[1].size.w;
+      if (s_ampm[0]) right += 3 + graphics_text_layout_get_content_size(s_ampm, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                                  GRect(0, 0, 40, 20), GTextOverflowModeFill, GTextAlignmentLeft).w;
+      widgets_header(ctx, p.r[0].origin.x, right, p.r[0].origin.y + p.h - (geo.round ? 5 : 13));
+    }
     return;
   }
   int32_t e = spring(g.t);

@@ -228,6 +228,8 @@ GColor clock_color(int line);
 
 // widgets.c
 void widgets_draw(GContext *ctx);
+void widgets_header(GContext *ctx, int clock_left, int clock_right, int cy);
+void widgets_deinit(void);
 void status_draw(GContext *ctx);
 
 // main.c

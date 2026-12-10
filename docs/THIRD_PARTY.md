@@ -8,9 +8,10 @@
 | PebbleOS timeline icons (16 × 25×25 SVG → PDC) | `watchface/icons/svg/Pebble_25x25_*.svg`, `watchface/resources/icons/` | Apache-2.0 (`watchface/icons/PebbleOS-LICENSE`) | Copied unchanged from PebbleOS `resources/normal/base/images/`, converted with PebbleOS's `tools/generate_pdcs`. |
 | Clock fonts: Figtree, EB Garamond (digits only) | `watchface/tools/fontsrc/`, flattened into `watchface/resources/glyphs/` | SIL OFL 1.1 (licence files alongside) | From google/fonts. Shipped as vector outlines. |
 | Clock font: LECO 1976 (digits only) | `watchface/tools/fontsrc/leco-*.ttf` (shipped as `resources/glyphs/leco-*.bin`) | **Unclear**: Pebble's system face, taken from TimeStyle's repo, which has no licence for it | Fine for personal use; resolve before an app store release. |
+| TimeStyle sidebar icons (20 × 25×25 PDC: weather, sunrise/sunset, calendar page, battery, steps, sleep, distance) | `watchface/resources/timestyle/` | MIT (`watchface/resources/timestyle/LICENSE`) | Copied unchanged from TimeStyle's `resources/data/`. The rail widgets draw them recoloured, as TimeStyle does; the battery's level bar uses TimeStyle's proportions. |
 | GraphHopper Routing API (user's own key) | `watchface/src/pkjs/route.js` | GraphHopper terms | Fetched at runtime. |
 
-No code is copied from TimeStyle: its settings (clock typeface and per-line weight, colours and presets, leading zero, sidebar widgets, status icons, disconnect and hourly buzzes, restful sleep) were reimplemented here. The rail and card shapes follow PebbleOS-NS's round timeline list and Weather app (the author's own firmware); the drawing code here is written fresh. The spring curve in `anim.c` is our own
+No code is copied from TimeStyle (its sidebar icons are, above): its settings (clock typeface and per-line weight, colours and presets, leading zero, sidebar widgets, status icons, disconnect and hourly buzzes, restful sleep) were reimplemented here. The rail and card shapes follow PebbleOS-NS's round timeline list and Weather app (the author's own firmware); the drawing code here is written fresh. The spring curve in `anim.c` is our own
 (an exponentially damped cosine), written to feel like PebbleOS's "moook" motion; no PebbleOS code
 is ported yet. If any is, keep its `SPDX` Apache-2.0 header and add it here.
 

@@ -391,6 +391,106 @@
           "type": "raw",
           "name": "GLYPHS_SERIF_BOLD",
           "file": "glyphs/garamond-bold.bin"
+        },
+        {
+          "type": "raw",
+          "name": "TS_CLEAR_DAY",
+          "file": "timestyle/clear_day.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_CLEAR_NIGHT",
+          "file": "timestyle/clear_night.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_CLOUDY_DAY",
+          "file": "timestyle/cloudy_day.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_PARTLY_CLOUDY",
+          "file": "timestyle/partly_cloudy.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_PARTLY_CLOUDY_NIGHT",
+          "file": "timestyle/partly_cloudy_night.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_LIGHT_RAIN",
+          "file": "timestyle/light_rain.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_HEAVY_RAIN",
+          "file": "timestyle/heavy_rain.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_LIGHT_SNOW",
+          "file": "timestyle/light_snow.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_HEAVY_SNOW",
+          "file": "timestyle/heavy_snow.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_RAINING_AND_SNOWING",
+          "file": "timestyle/raining_and_snowing.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_THUNDERSTORM",
+          "file": "timestyle/thunderstorm.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_WEATHER_GENERIC",
+          "file": "timestyle/weather_generic.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_SUNRISE",
+          "file": "timestyle/sunrise.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_SUNSET",
+          "file": "timestyle/sunset.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_DATE_BG",
+          "file": "timestyle/date_bg.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_BATTERY_BG",
+          "file": "timestyle/battery_bg.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_BATTERY_CHARGE",
+          "file": "timestyle/battery_charge.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_HEALTH_STEPS",
+          "file": "timestyle/health_steps.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_HEALTH_SLEEP",
+          "file": "timestyle/health_sleep.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "TS_DISTANCE",
+          "file": "timestyle/distance.pdc"
         }
       ]
     }

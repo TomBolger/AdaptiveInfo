@@ -922,6 +922,7 @@ void ui_deinit(void) {
   if (s_scroll_timer) { app_timer_cancel(s_scroll_timer); s_scroll_timer = NULL; }
   if (s_busy_timer) { app_timer_cancel(s_busy_timer); s_busy_timer = NULL; }
   icons_deinit();
+  widgets_deinit();
   clock_deinit();
   layer_destroy(s_canvas);
   s_canvas = NULL;

@@ -239,19 +239,21 @@ void menu_draw(GContext *ctx) {
     ty += 16;
   }
   GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
-  GRect tr = GRect(cx - tw / 2, ty, tw, cy + 40 - ty);
+  GRect tr = GRect(cx - tw / 2, ty, tw, cy + 38 - ty);
   GSize sz = graphics_text_layout_get_content_size(label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
   if (sz.h > tr.size.h - 4 || sz.h > 34 * 2) big = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   sz = graphics_text_layout_get_content_size(label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
   tr.origin.y += (tr.size.h - sz.h) / 2 - 4;   // centred in its space
   graphics_draw_text(ctx, label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  char hint[24];
-  if (s_state == M_PICKER && g.alt_count > 1)
-    snprintf(hint, sizeof hint, armed ? "Shake: yes  %d/%d" : "%d/%d", s_index + 1, picker_count());
-  else
-    snprintf(hint, sizeof hint, armed ? "Shake: yes" : "...");
-  graphics_draw_text(ctx, hint, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(cx - tw / 2, cy + 44, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  // What each answer is: shake for yes, wait for no (and which choice of how many).
+  char no[24];
+  if (s_state == M_PICKER && g.alt_count > 1) snprintf(no, sizeof no, "Wait: no  %d/%d", s_index + 1, picker_count());
+  else snprintf(no, sizeof no, "Wait: no");
+  GFont hf = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  graphics_draw_text(ctx, armed ? "Shake: yes" : "...", hf, GRect(cx - tw / 2, cy + 40, tw, 24), GTextOverflowModeFill,
+                     GTextAlignmentCenter, NULL);
+  if (armed)
+    graphics_draw_text(ctx, no, hf, GRect(cx - tw / 2, cy + 58, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
 void menu_init(void) { accel_tap_service_subscribe(tap); }

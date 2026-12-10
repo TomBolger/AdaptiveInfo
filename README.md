@@ -72,9 +72,11 @@ server. Bring your own API keys.
   doesn't fit **glides** up (sideways on one-line cards) at reading speed, pausing at the start and
   end, when the cards change and every minute. No street addresses: a place's name is enough.
 - Card icons live on the rail, each level with the middle of its card; cards carry just a title.
+- With no cards, the rail shows up to three widgets with TimeStyle's own icons (its calendar page,
+  battery, weather). With cards up, the first two ride beside the clock in the top bar.
 - Bouncing dots at the bottom while the agent is working on cards.
 - **Shake** opens a pop-up over the middle of the face: *Refresh?* → *Different cards?* →
-  *Dismiss cards?* (or *Bring cards back?*). Shake again to say yes; wait to say no. "Different
+  *Dismiss cards?* (or *Bring cards back?*). It says so on screen: *Shake: yes*, *Wait: no*. "Different
   cards" asks "Switch to …?" for each other place or context in turn, and the face remembers the
   correction.
 
