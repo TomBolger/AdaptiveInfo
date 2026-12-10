@@ -6,8 +6,8 @@
 | Open-Meteo forecast API | `watchface/src/pkjs/weather.js` | CC BY 4.0 (data) | Fetched at runtime. |
 | Gemini API (user's own key) | `watchface/src/pkjs/agent.js` | Google terms | Request shape modelled on Billy's companionless client; no code copied. |
 | PebbleOS timeline icons (16 × 25×25 SVG → PDC) | `watchface/icons/svg/Pebble_25x25_*.svg`, `watchface/resources/icons/` | Apache-2.0 (`watchface/icons/PebbleOS-LICENSE`) | Copied unchanged from PebbleOS `resources/normal/base/images/`, converted with PebbleOS's `tools/generate_pdcs`. |
-| Clock fonts: Figtree, EB Garamond (digits only) | `watchface/resources/fonts/` | SIL OFL 1.1 (licence files alongside) | From google/fonts. |
-| Clock font: LECO 1976 (digits only) | `watchface/resources/fonts/leco-*.ttf` | **Unclear**: Pebble's system face, taken from TimeStyle's repo, which has no licence for it | Fine for personal use; resolve before an app store release. |
+| Clock fonts: Figtree, EB Garamond (digits only) | `watchface/tools/fontsrc/`, flattened into `watchface/resources/glyphs/` | SIL OFL 1.1 (licence files alongside) | From google/fonts. Shipped as vector outlines. |
+| Clock font: LECO 1976 (digits only) | `watchface/tools/fontsrc/leco-*.ttf` (shipped as `resources/glyphs/leco-*.bin`) | **Unclear**: Pebble's system face, taken from TimeStyle's repo, which has no licence for it | Fine for personal use; resolve before an app store release. |
 | GraphHopper Routing API (user's own key) | `watchface/src/pkjs/route.js` | GraphHopper terms | Fetched at runtime. |
 
 No code is copied from TimeStyle: its settings (clock typeface and per-line weight, colours and presets, leading zero, sidebar widgets, status icons, disconnect and hourly buzzes, restful sleep) were reimplemented here. The rail and card shapes follow PebbleOS-NS's round timeline list and Weather app (the author's own firmware); the drawing code here is written fresh. The spring curve in `anim.c` is our own

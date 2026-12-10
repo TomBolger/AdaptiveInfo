@@ -4,7 +4,7 @@ var P = require('./protocol');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
 var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
-           STEPS: 11, AGENT: 20 };
+           STEPS: 11, TRIP: 12, TRIP_WX: 13, INSIGHT: 14, AGENT: 20 };
 
 // ---- formatting ------------------------------------------------------------------
 function clock(ms, twelve) {
@@ -96,6 +96,12 @@ function agendaCard(events, now, twelve) {
                 items: items(list.map(function (e) { return [e.title, clock(e.start, twelve)]; })), prio: 7, fallback: SIZE.M });
 }
 
+function noMeetings(workEnd, now, twelve) {
+  var endAt = new Date(now); endAt.setHours(workEnd || 17, 0, 0, 0);
+  return card({ id: ID.AGENDA, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.purple, title: 'No meetings left',
+                body: endAt.getTime() > now ? 'Clear until ' + clock(endAt.getTime(), twelve) : 'Clear for today', prio: 9 });
+}
+
 function agentCards(list, color) {
   return (list || []).slice(0, 2).map(function (a, i) {
     var size = a.size === 'L' ? SIZE.L : a.size === 'S' ? SIZE.S : SIZE.M;
@@ -107,7 +113,38 @@ function agentCards(list, color) {
 function mapCard(m, size, color, prio) {
   if (!m) return null;
   return card({ id: ID.MAP, kind: KIND.MAP, size: size, icon: ICON.PIN, color: color, title: m.title || '', body: m.body || '',
-                value: m.heading == null ? -1 : Math.round(m.heading), prio: prio || 6, fallback: size === SIZE.FULL ? null : SIZE.M });
+                value: m.overview ? -2 : m.heading == null ? -1 : Math.round(m.heading), prio: prio || 6, fallback: size === SIZE.FULL ? null : SIZE.M });
+}
+
+// Where you're going next: the whole route on a little map, with when to leave and how long it takes.
+function tripCard(trip, map, now, twelve) {
+  if (!trip || !trip.route || !map) return null;
+  var r = trip.route, min = Math.max(1, Math.round(r.durationS / 60));
+  var delay = Math.round((r.durationS - r.typicalS) / 60);
+  var leave = trip.leave;
+  if (trip.arrive) leave = Math.min(leave, trip.arrive - r.durationS * 1000 - 5 * 60000);
+  var when = leave - now < 2 * 60000 ? 'leave now' : 'leave ' + clock(leave, twelve);
+  var body = min + ' min' + (!r.traffic ? '' : delay >= 2 ? ' · +' + delay + ' traffic' : ' · clear');
+  return mapCard({ title: trim(trip.label || (trip.dest && trip.dest.name) || 'Trip', 14) + ' · ' + when, body: body, overview: true },
+                 SIZE.M, COLOR.folly, 8);
+}
+
+function hourLabel(ms, twelve) {
+  var d = new Date(ms + 30 * 60000);   // the hour you'll mostly be out in
+  d.setMinutes(0, 0, 0);
+  return clock(d.getTime(), twelve);
+}
+
+// What it will be like at the hour you're out.
+function tripWeatherCard(h, trip, sunsetMs, now, twelve, imp) {
+  if (!h) return null;
+  var parts = [deg(h.temp) + (h.feels != null && h.feels !== h.temp ? ', feels ' + h.feels + '°' : '')];
+  var rain = h.pop != null && h.pop >= 10 ? ' · ' + h.pop + '%' : '';
+  if (h.wind != null && h.wind >= (imp ? 8 : 12)) parts.push(h.wind + (imp ? 'mph' : 'km/h'));
+  var back = trip.leave + ((trip.route && trip.route.durationS) || 1800) * 2000 + 15 * 60000;
+  if (sunsetMs && sunsetMs > trip.leave - 3600000 && sunsetMs < back) parts.push('dark ' + clock(sunsetMs, twelve));
+  return card({ id: ID.TRIP_WX, kind: KIND.TEXT, size: SIZE.S, icon: h.icon, color: COLOR.cerulean,
+                title: h.text + ' ' + hourLabel(trip.leave, twelve) + rain, body: parts.join(' · '), prio: 7 });
 }
 
 // ---- per context ---------------------------------------------------------------------
@@ -118,11 +155,21 @@ function build(d) {
   var upcoming = (d.events || []).filter(function (e) { return e.end > now; });
 
   switch (d.ctx) {
-    case CTX.DESK:
-      add(nextEventCard(upcoming, now, twelve));
-      add(agendaCard(upcoming.slice(1), now, twelve));
+    case CTX.DESK: {
+      // Shift-long blocks ("Work") and tomorrow's events are background, not news.
+      var eod = new Date(now); eod.setHours(23, 59, 59, 999);
+      var real = upcoming.filter(function (e) { return e.end - e.start < 4 * 3600000 && e.start <= eod.getTime(); });
+      var trip = tripCard(d.trip, d.map, now, twelve);
+      if (real.length) add(nextEventCard(real, now, twelve));
+      if (!trip) add(real.length ? agendaCard(real.slice(1), now, twelve) : noMeetings(d.workEnd, now, twelve));
+      else if (!real.length) add(noMeetings(d.workEnd, now, twelve));
+      add(trip);
+      if (d.trip) add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp));
+      if (d.insight) add(card({ id: ID.INSIGHT, size: SIZE.S, icon: ICON[String(d.insight.icon).toUpperCase()] || ICON.SPARK, color: COLOR.yellow,
+                               title: d.insight.title, body: d.insight.body, prio: 4 }));
       agentCards(d.agent, COLOR.purple).forEach(add);
       break;
+    }
 
     case CTX.RUN: {
       var r = d.run || {};
@@ -190,6 +237,8 @@ function build(d) {
 
     default: {   // idle / home: the main screen, as configured
       var idle = d.idleCards || 'none';
+      var homeTrip = tripCard(d.trip, d.map, now, twelve);
+      if (homeTrip) { add(homeTrip); add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp)); }
       if (idle === 'weather' || idle === 'both') add(weatherCard(d.weather, SIZE.S));
       if (idle === 'next' || idle === 'both') add(nextEventCard(upcoming.filter(function (e) { return e.start - now < 3 * 3600000; }), now, twelve));
       break;
@@ -242,4 +291,4 @@ function compose(d) {
   return { ctx: d.ctx, railColor: P.CTX_COLOR[d.ctx] || COLOR.cerulean, cards: cards };
 }
 
-module.exports = { compose: compose, build: build, pack: pack, ID: ID, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };
+module.exports = { compose: compose, build: build, pack: pack, ID: ID, tripCard: tripCard, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };

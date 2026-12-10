@@ -19,7 +19,10 @@ server. Bring your own API keys.
 3. Open the watchface's settings in the Pebble app:
    - Turn on **Demo mode** to see every context with made-up data.
    - Set **Home** and **Work** (stand there and tap *Here*) and your work hours.
-   - Optional keys: **Gemini** (smart cards) and **GraphHopper** (running loops).
+   - Under **Your places**, add the places you drive to (`School: 1200 Oak St, Springfield`), and
+     under **About you**, describe your routine the way you'd brief an assistant.
+   - Optional keys: **Gemini** (the planner and smart cards), **Google Maps Platform** (live traffic
+     on trip cards) and **GraphHopper** (running loops).
 
 ## How it works
 
@@ -29,8 +32,15 @@ server. Bring your own API keys.
 - Cards for that context are composed and packed into a 2×4 grid (sizes T, Q, S, M, L, V3, V4, FULL).
   The watch animates the difference: cards stretch out of the rail, move with a spring, and zip away
   with speed lines.
-- Gemini (your key) writes card content when the context changes — what to order, today's mountain
-  news, meeting prep — with a daily call limit.
+- Gemini (your key) writes card content when the context changes (what to order, today's mountain
+  news), with a daily call limit.
+- At your desk or at home, a **planner** works out what's next from your calendar, your places and
+  your "About you" text: e.g. *leave at 2:50 for school*. The face then shows the route on a little
+  map coloured by traffic, the drive time, and the weather for the hour you'll be out. The model only
+  proposes the trip; the route, traffic and weather come from real APIs. A Gemini API key does not
+  carry what the Gemini app or Google knows about you (no Gmail, Maps history or saved memories):
+  the planner sees only what's listed here. Without Gemini, the next calendar event with a location
+  becomes the trip.
 - **Shake** opens a one-at-a-time menu: *Refresh info?* → *Dismiss all cards?* (or *Bring cards
   back?*) → *Different cards?*. Shake again to say yes; wait to say no. "Different cards" lets you
   pick the right place or context, and the face remembers the correction.
@@ -47,6 +57,8 @@ See [plan.md](plan.md) for the architecture, limits and roadmap.
 | Run, walk, sleep | Pebble Health on the watch | none |
 | Smart cards | Gemini | yours |
 | Running loops | GraphHopper | yours |
+| Trip routes | Google Routes API (traffic), else the public OSRM router (no traffic) | yours, optional |
+| Addresses | Google Geocoding, else Photon (OpenStreetMap) | yours, optional |
 
 ## Build
 

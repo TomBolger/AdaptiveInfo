@@ -23,7 +23,7 @@ function minutesOfDay(s) {
 function fetchWeather(pos, imperial) {
   var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat.toFixed(4) + '&longitude=' + pos.lon.toFixed(4) +
     '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m' +
-    '&hourly=temperature_2m,weather_code,precipitation_probability,snowfall,snow_depth' +
+    '&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m,snowfall,snow_depth' +
     '&daily=temperature_2m_max,temperature_2m_min,weather_code,snowfall_sum,sunrise,sunset,uv_index_max,precipitation_probability_max' +
     '&forecast_days=2&timezone=auto' +
     (imperial ? '&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch' : '');
@@ -39,6 +39,18 @@ function fetchWeather(pos, imperial) {
       if (t < now - 1800000) continue;
       var hd = describe(hourly.weather_code[i]);
       hours.push({ t: t, temp: Math.round(hourly.temperature_2m[i]), icon: hd.icon, pop: hourly.precipitation_probability ? hourly.precipitation_probability[i] : null });
+    }
+    // The next day and a half, hour by hour, for "what will it be like when I'm out".
+    var detail = [];
+    for (var x = 0; x < times.length && detail.length < 36; x++) {
+      var tx = Date.parse(times[x] + ':00Z') - offset;
+      if (tx < now - 3600000) continue;
+      var dx = describe(hourly.weather_code[x]);
+      detail.push({ t: tx, temp: Math.round(hourly.temperature_2m[x]),
+                    feels: hourly.apparent_temperature ? Math.round(hourly.apparent_temperature[x]) : null,
+                    icon: dx.icon, text: dx.text,
+                    pop: hourly.precipitation_probability ? hourly.precipitation_probability[x] : null,
+                    wind: hourly.wind_speed_10m ? Math.round(hourly.wind_speed_10m[x]) : null });
     }
     var depthNow = null;
     if (hourly.snow_depth) {
@@ -75,9 +87,19 @@ function fetchWeather(pos, imperial) {
       sunrise: minutesOfDay(daily.sunrise && daily.sunrise[0]),
       sunset: minutesOfDay(daily.sunset && daily.sunset[0]),
       tomorrow: daily.weather_code ? describe(daily.weather_code[1]).text : '',
-      hours: hours
+      hours: hours,
+      detail: detail,
+      sunsetMs: daily.sunset && daily.sunset[0] ? Date.parse(daily.sunset[0] + ':00Z') - offset : null
     };
   });
 }
 
-module.exports = { fetchWeather: fetchWeather, describe: describe };
+// The forecast for the hour around `t` (ms), or null.
+function at(w, t) {
+  if (!w || !w.detail) return null;
+  var best = null;
+  w.detail.forEach(function (h) { if (h.t <= t + 1800000 && (!best || h.t > best.t)) best = h; });
+  return best;
+}
+
+module.exports = { fetchWeather: fetchWeather, describe: describe, at: at };

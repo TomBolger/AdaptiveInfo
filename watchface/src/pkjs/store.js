@@ -10,6 +10,9 @@ var DEFAULTS = {
   hoursBold: true,
   minutesBold: true,
   leadingZero: false,
+  hourFormat: 'watch',     // watch | 12 | 24
+  ampm: true,
+  clockAlign: 'right',     // right | center
   hourColor: '',           // '#RRGGBB' from the Pebble palette; '' = text colour
   minuteColor: '',
   bgColor: '#FFFFFF',
@@ -36,6 +39,9 @@ var DEFAULTS = {
   geminiModel: 'gemini-3.1-flash-lite',
   agentDailyLimit: 60,
   graphhopperKey: '',
+  mapsKey: '',             // Google Maps Platform (Routes + Geocoding): traffic on trip cards
+  places: '',              // 'Name: address' per line
+  profile: '',             // 'About you' for the planner, <= 1200 chars
   runLoopKm: 5,
   demo: false
 };

@@ -55,13 +55,15 @@ function validate(obj) {
   });
 }
 
-function call(prompt, opts) {
+// Any JSON answer under a system prompt; counts against the daily budget.
+function ask(system, prompt, opts) {
   var s = store.get();
   if (!s.geminiKey) return Promise.reject(new Error('no Gemini key'));
+  if (budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
   var body = {
-    systemInstruction: { parts: [{ text: SYSTEM }] },
+    systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.5, maxOutputTokens: 700 }
+    generationConfig: { temperature: 0.4, maxOutputTokens: (opts && opts.maxTokens) || 700 }
   };
   if (opts && opts.search) body.tools = [{ google_search: {} }];
   var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
@@ -70,8 +72,12 @@ function call(prompt, opts) {
   return net.postJson(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: 30000 }).then(function (r) {
     var parts = (r.candidates && r.candidates[0] && r.candidates[0].content && r.candidates[0].content.parts) || [];
     var text = parts.map(function (p) { return p.text || ''; }).join('');
-    return validate(extractJson(text));
+    return extractJson(text);
   });
+}
+
+function call(prompt, opts) {
+  return ask(SYSTEM, prompt, opts).then(validate);
 }
 
 // key: what this content is about (e.g. "venue:node/123"); ttlMin: how long it stays good.
@@ -95,4 +101,4 @@ function test() {
   return call('Say hello as one card titled "Agent ready" with a 6-word body.', {});
 }
 
-module.exports = { cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+module.exports = { ask: ask, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };

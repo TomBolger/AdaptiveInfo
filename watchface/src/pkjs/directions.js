@@ -1,0 +1,83 @@
+// Driving directions for trip cards. Traffic comes from your own Google Maps Platform key
+// (Routes API, BYO-API); without one we fall back to the public OSRM demo router (no traffic).
+var net = require('./net');
+
+// Google's encoded polyline format.
+function decode(str) {
+  var pts = [], i = 0, lat = 0, lon = 0;
+  while (i < str.length) {
+    var r = [0, 0];
+    for (var k = 0; k < 2; k++) {
+      var shift = 0, result = 0, b;
+      do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20 && i <= str.length);
+      r[k] = (result & 1) ? ~(result >> 1) : (result >> 1);
+    }
+    lat += r[0]; lon += r[1];
+    pts.push({ lat: lat / 1e5, lon: lon / 1e5 });
+  }
+  return pts;
+}
+
+// Traffic level per stretch: 0 normal, 1 slow, 2 jam.
+var SPEED = { NORMAL: 0, SLOW: 1, TRAFFIC_JAM: 2 };
+
+function google(from, to, departMs, key) {
+  var body = {
+    origin: { location: { latLng: { latitude: from.lat, longitude: from.lon } } },
+    destination: { location: { latLng: { latitude: to.lat, longitude: to.lon } } },
+    travelMode: 'DRIVE',
+    routingPreference: 'TRAFFIC_AWARE_OPTIMAL',
+    extraComputations: ['TRAFFIC_ON_POLYLINE'],
+    units: 'METRIC'
+  };
+  if (departMs && departMs > Date.now() + 60000) body.departureTime = new Date(departMs).toISOString();
+  return net.postJson('https://routes.googleapis.com/directions/v2:computeRoutes', body, {
+    timeoutMs: 20000,
+    headers: {
+      'X-Goog-Api-Key': key,
+      'X-Goog-FieldMask': 'routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,' +
+                          'routes.travelAdvisory.speedReadingIntervals,routes.description'
+    }
+  }).then(function (d) {
+    var r = d.routes && d.routes[0];
+    if (!r) throw new Error('no route');
+    var pts = decode(r.polyline.encodedPolyline);
+    var segs = [];
+    var iv = (r.travelAdvisory && r.travelAdvisory.speedReadingIntervals) || [];
+    if (iv.length) {
+      iv.forEach(function (s) {
+        var a = s.startPolylinePointIndex || 0, b = s.endPolylinePointIndex || pts.length - 1;
+        segs.push({ level: SPEED[s.speed] || 0, pts: pts.slice(a, b + 1) });
+      });
+    } else {
+      segs.push({ level: 0, pts: pts });
+    }
+    return {
+      source: 'google', traffic: true, via: r.description || '',
+      durationS: parseInt(r.duration, 10) || 0, typicalS: parseInt(r.staticDuration, 10) || 0,
+      distM: r.distanceMeters || 0, pts: pts, segs: segs
+    };
+  });
+}
+
+function osrm(from, to) {
+  var url = 'https://router.project-osrm.org/route/v1/driving/' + from.lon.toFixed(5) + ',' + from.lat.toFixed(5) + ';' +
+            to.lon.toFixed(5) + ',' + to.lat.toFixed(5) + '?overview=full&geometries=polyline';
+  return net.getJson(url, { timeoutMs: 15000 }).then(function (d) {
+    var r = d.routes && d.routes[0];
+    if (!r) throw new Error('no route');
+    var pts = decode(r.geometry);
+    return { source: 'osrm', traffic: false, via: '', durationS: Math.round(r.duration), typicalS: Math.round(r.duration),
+             distM: r.distance, pts: pts, segs: [{ level: 0, pts: pts }] };
+  });
+}
+
+function drive(from, to, departMs, key) {
+  if (key) return google(from, to, departMs, key).catch(function (e) {
+    console.log('[ai] routes api: ' + e.message + (e.body ? ' ' + String(e.body).slice(0, 200) : ''));
+    return osrm(from, to);
+  });
+  return osrm(from, to);
+}
+
+module.exports = { drive: drive, decode: decode };

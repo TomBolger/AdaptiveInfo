@@ -15,6 +15,9 @@ var context = require('./context');
 var composer = require('./compose');
 var agent = require('./agent');
 var route = require('./route');
+var directions = require('./directions');
+var places = require('./places');
+var planner = require('./planner');
 var demo = require('./demo');
 var sender = require('./sender');
 
@@ -31,6 +34,7 @@ var S = {
   venues: [], venueCheckPos: null,
   run: null, route: null, routeTried: false,
   agent: { key: null, cards: [], error: null },
+  trip: null, plan: null, planError: null,
   lastLayout: '', lastMap: '', lastAlts: '', lastRail: '',
   altActions: [],
   working: false,
@@ -50,7 +54,8 @@ function sendCfg() {
     cmd: P.CMD.CFG, anim: s.anim ? 1 : 0, vibe: s.vibe ? 1 : 0,
     dbl: s.dbl === 'always' ? 1 : s.dbl === 'never' ? 2 : 0,
     font: fonts[s.clockFont] || 0, hBold: s.hoursBold ? 1 : 0, mBold: s.minutesBold ? 1 : 0,
-    lead: s.leadingZero ? 1 : 0, hColor: P.hex(s.hourColor), mColor: P.hex(s.minuteColor),
+    lead: s.leadingZero ? 1 : 0, h24: s.hourFormat === '24' ? 2 : s.hourFormat === '12' ? 1 : 0,
+    ampm: s.ampm ? 1 : 0, align: s.clockAlign === 'center' ? 1 : 0, hColor: P.hex(s.hourColor), mColor: P.hex(s.minuteColor),
     bg: P.hex(s.bgColor) || P.rgb(3, 3, 3), railFixed: P.hex(s.railColor),
     status: s.statusIcons ? 1 : 0, btVibe: s.btVibe ? 1 : 0,
     hourly: s.hourlyVibe === 'hour' ? 1 : s.hourlyVibe === 'half' ? 2 : 0,
@@ -249,7 +254,57 @@ function contextData() {
   if (ctx === CTX.SKI && (!S.skiMap || geo.distance(S.skiMap.center, S.pos) > 1500) && mayTry('skimap', 3)) {
     jobs.push(osm.skiMap(S.pos, 2500).then(function (m) { S.skiMap = m; }).catch(function (e) { log('ski map: ' + e.message); }));
   }
+  jobs.push(planTrip());
   return Promise.all(jobs).then(maybeAgent);
+}
+
+// ---- trips (the desk planner) ------------------------------------------------------------------
+var TRIP_CTX = [CTX.DESK, CTX.HOME, CTX.IDLE];
+
+// Events worth thinking about: today and tomorrow, without all-day items or shift-long blocks.
+function planEvents() {
+  return calendar.upcoming(now(), 30 * 3600000).filter(function (e) { return e.end - e.start < 4 * 3600000; }).slice(0, 8);
+}
+
+// Without a Gemini key: the next event within 3 hours that has a location is the trip.
+function ruleTrip(events) {
+  var e = events.filter(function (x) { return x.location && x.start > now() && x.start - now() < 3 * 3600000; })[0];
+  return e ? { to: e.location, label: e.title.slice(0, 14), leave: e.start - 20 * 60000, arrive: e.start, why: e.title } : null;
+}
+
+function destination(trip) {
+  var s = settings(), to = String(trip.to || '').toLowerCase();
+  if (to === 'home' && s.home) return Promise.resolve({ name: 'Home', pos: s.home });
+  if (to === 'work' && s.work) return Promise.resolve({ name: 'Work', pos: s.work });
+  var p = places.resolveName(trip.to);
+  return places.geocode(p.address, S.pos).then(function (pos) { return { name: p.name, pos: pos }; });
+}
+
+function planTrip() {
+  var s = settings();
+  if (TRIP_CTX.indexOf(S.decision.ctx) < 0 || !S.pos) { S.trip = null; return Promise.resolve(); }
+  var events = planEvents();
+  var planned = s.geminiKey
+    ? planner.plan({ now: now(), ctx: P.CTX_NAMES[S.decision.ctx], events: events, weather: S.weather })
+        .catch(function (e) { S.planError = e.message; log('planner: ' + e.message); return { trip: ruleTrip(events), insight: null }; })
+    : Promise.resolve({ trip: ruleTrip(events), insight: null });
+  return planned.then(function (plan) {
+    S.plan = plan;
+    var t = plan.trip;
+    if (!t || now() > t.leave + 20 * 60000) { S.trip = null; return; }
+    var same = S.trip && S.trip.to === t.to && S.trip.leave === t.leave;
+    var soon = t.leave - now() < 40 * 60000;
+    if (same && S.trip.route && !stale(S.trip.at, soon ? 5 : 15)) return;
+    if (!mayTry('trip', 3)) return;
+    return destination(t).then(function (dest) {
+      if (geo.distance(dest.pos, S.pos) < 300) { S.trip = null; return; }   // already there
+      return directions.drive(S.pos, dest.pos, t.leave, s.mapsKey).then(function (r) {
+        succeeded('trip');
+        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, dest: dest, route: r, at: now() };
+        log('trip to ' + dest.name + ': ' + Math.round(r.durationS / 60) + ' min (' + r.source + ')');
+      });
+    }).catch(function (e) { log('trip: ' + e.message); });
+  });
 }
 
 function agentRequest() {
@@ -267,6 +322,8 @@ function agentRequest() {
     return { key: 'ski:' + name + ':' + day + ':' + new Date().getHours(), ttlMin: 90, search: true,
              prompt: 'I am skiing at ' + name + ' today (' + day + '). Weather now: ' + wx + '. Give today\'s most useful mountain news: openings, closures, lift holds, avalanche or wind warnings, where the best snow is. 1-2 cards.' };
   }
+  if (ctx === CTX.DESK && !settings().geminiKey) return null;
+  if (ctx === CTX.DESK && S.plan) return null;   // the planner covers the desk
   if (ctx === CTX.DESK) {
     var evs = calendar.upcoming(now(), 6 * 3600000).slice(0, 4).map(function (e) {
       return composer.fmt.clock(e.start, true) + ' ' + e.title + (e.location ? ' @ ' + e.location : '');
@@ -313,11 +370,23 @@ function mapFor(ctx) {
     layers = maps.skiLayers(S.skiMap);
     radius = 1100;
     title = (S.ski && S.ski.name) || 'Trail map';
+  } else if (S.trip && S.trip.route && TRIP_CTX.indexOf(ctx) >= 0) {
+    return tripMap(S.trip);
   } else {
     return null;
   }
   var bytes = maps.encode(S.pos, radius, layers);
   return { bytes: bytes, card: { title: title, body: body, heading: S.speed != null && S.speed > 1 ? S.heading : null } };
+}
+
+// The whole route, fitted to the card, coloured by traffic.
+function tripMap(trip) {
+  var f = maps.fit(trip.route.pts);
+  var style = [P.MS.TRAFFIC_OK, P.MS.TRAFFIC_SLOW, P.MS.TRAFFIC_JAM];
+  var layers = trip.route.segs.map(function (sg) { return { style: style[sg.level] || P.MS.TRAFFIC_OK, pts: sg.pts }; });
+  // the card is wider than tall: leave room for the pills top and bottom
+  var bytes = maps.encode(f.center, f.radius, layers, { tolerance: 0.8 });
+  return { bytes: bytes, card: { title: '', body: '', heading: null, overview: true } };
 }
 
 function nearestRoadName() {
@@ -350,7 +419,9 @@ function render(force) {
     weather: S.weather, events: calendar.upcoming(now(), 12 * 3600000), steps: S.steps, cadence: S.cadence,
     speed: S.speed, run: S.run, venue: venue,
     ski: { name: S.ski && S.ski.name, lifts: nearestLifts() },
-    map: m ? m.card : null, agent: S.agent.cards, idleCards: s.idleCards
+    map: m ? m.card : null, agent: S.agent.cards, idleCards: s.idleCards,
+    trip: S.trip, insight: S.plan && S.plan.insight, tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
+    sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd
   };
   var layout = composer.compose(data);
   if (m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; })) sendMap(m.bytes, force);
@@ -415,6 +486,8 @@ function onEvent(evt, arg) {
       if (S.ski) S.ski.at = 0;
       S.venueCheckPos = null;
       S.agent = { key: null, cards: [], error: null };
+      store.setJson('ai.plan', null);
+      if (S.trip) S.trip.at = 0;
       if (settings().demo) { S.demoIndex++; showDemo(true); } else beat(true);
       break;
     case P.EVT.DISMISS:
@@ -493,7 +566,8 @@ function status() {
     ski: S.ski ? { ski: S.ski.ski, name: S.ski.name } : null,
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
-    agent: { used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error, cards: S.agent.cards.length },
+    agent: { used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
+    plan: S.plan, trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
     version: '0.1.0'
   };
 }

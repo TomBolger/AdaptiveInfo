@@ -141,7 +141,10 @@
       "sunrise",
       "sunset",
       "altName",
-      "altOffset"
+      "altOffset",
+      "h24",
+      "ampm",
+      "align"
     ],
     "resources": {
       "media": [
@@ -296,76 +299,34 @@
           "file": "icons/dismissed_call.pdc"
         },
         {
-          "type": "font",
-          "name": "CLOCK_LECO_LIGHT_108",
-          "file": "fonts/leco-light.ttf",
-          "characterRegex": "[0-9:]"
+          "type": "raw",
+          "name": "GLYPHS_LECO_LIGHT",
+          "file": "glyphs/leco-light.bin"
         },
         {
-          "type": "font",
-          "name": "CLOCK_LECO_LIGHT_40",
-          "file": "fonts/leco-light.ttf",
-          "characterRegex": "[0-9:]"
+          "type": "raw",
+          "name": "GLYPHS_LECO_REGULAR",
+          "file": "glyphs/leco-regular.bin"
         },
         {
-          "type": "font",
-          "name": "CLOCK_LECO_REGULAR_108",
-          "file": "fonts/leco-regular.ttf",
-          "characterRegex": "[0-9:]"
+          "type": "raw",
+          "name": "GLYPHS_SANS_MEDIUM",
+          "file": "glyphs/figtree-medium.bin"
         },
         {
-          "type": "font",
-          "name": "CLOCK_LECO_REGULAR_40",
-          "file": "fonts/leco-regular.ttf",
-          "characterRegex": "[0-9:]"
+          "type": "raw",
+          "name": "GLYPHS_SANS_BOLD",
+          "file": "glyphs/figtree-bold.bin"
         },
         {
-          "type": "font",
-          "name": "CLOCK_SANS_MEDIUM_98",
-          "file": "fonts/figtree-medium.ttf",
-          "characterRegex": "[0-9:]"
+          "type": "raw",
+          "name": "GLYPHS_SERIF_REGULAR",
+          "file": "glyphs/garamond-regular.bin"
         },
         {
-          "type": "font",
-          "name": "CLOCK_SANS_MEDIUM_40",
-          "file": "fonts/figtree-medium.ttf",
-          "characterRegex": "[0-9:]"
-        },
-        {
-          "type": "font",
-          "name": "CLOCK_SANS_BOLD_98",
-          "file": "fonts/figtree-bold.ttf",
-          "characterRegex": "[0-9:]"
-        },
-        {
-          "type": "font",
-          "name": "CLOCK_SANS_BOLD_40",
-          "file": "fonts/figtree-bold.ttf",
-          "characterRegex": "[0-9:]"
-        },
-        {
-          "type": "font",
-          "name": "CLOCK_SERIF_REGULAR_108",
-          "file": "fonts/garamond-regular.ttf",
-          "characterRegex": "[0-9:]"
-        },
-        {
-          "type": "font",
-          "name": "CLOCK_SERIF_REGULAR_44",
-          "file": "fonts/garamond-regular.ttf",
-          "characterRegex": "[0-9:]"
-        },
-        {
-          "type": "font",
-          "name": "CLOCK_SERIF_BOLD_108",
-          "file": "fonts/garamond-bold.ttf",
-          "characterRegex": "[0-9:]"
-        },
-        {
-          "type": "font",
-          "name": "CLOCK_SERIF_BOLD_44",
-          "file": "fonts/garamond-bold.ttf",
-          "characterRegex": "[0-9:]"
+          "type": "raw",
+          "name": "GLYPHS_SERIF_BOLD",
+          "file": "glyphs/garamond-bold.bin"
         }
       ]
     }

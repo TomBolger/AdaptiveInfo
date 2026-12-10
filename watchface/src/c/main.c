@@ -17,7 +17,7 @@ static void connection(bool connected) {
 static void load_settings(void) {
   g.cfg = (Settings){
     .anim = true, .dbl = 0, .vibe = true,
-    .font = 0, .hours_bold = true, .minutes_bold = true, .leading_zero = false,
+    .font = 0, .hours_bold = true, .minutes_bold = true, .leading_zero = false, .hours24 = 0, .ampm = true, .align = 0,
     .hour_color = 0, .minute_color = 0, .bg_color = GColorWhiteARGB8, .rail_fixed = 0,
     .widgets = { W_WEATHER, W_DATE, W_BATTERY }, .status = true,
     .bt_vibe = true, .hourly = 0, .restful = false, .metric = false,

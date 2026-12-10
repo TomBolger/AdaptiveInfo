@@ -1,78 +1,112 @@
 #include "common.h"
 
-// The time. With no cards it is two big lines, hours over minutes, in the chosen typeface, weight
-// and colours. With cards it rises to one line across the top in the same typeface; with a
-// full-screen card it tucks into the rail.
+// The time. With no cards it is two big lines, hours over minutes, right-aligned against the rail
+// as TimeStyle sets it, with AM/PM beside them. With cards it rises to one line across the top in
+// the same typeface and colours; with a full-screen card it tucks into the rail.
 //
-// Fonts are digits-only resources. Pebble's font generator puts the baseline at the font's pixel
-// size, so a digit's ink starts size * (1 - yMax/em) below the text box: `top` holds that in
-// thousandths of the size, and the digits are `ink` thousandths tall.
+// Digits are filled outlines (see tools/glyphs.py): Pebble can't draw bitmap glyphs this big, so,
+// as TimeStyle does, the clock is vector and can be any size.
 
-typedef struct {
-  uint32_t big[2], small[2];   // [light, bold]
-  uint8_t big_px, small_px;
-  uint16_t top, ink;
-} Family;
-
-static const Family FAMILIES[] = {
-  { { RESOURCE_ID_CLOCK_LECO_LIGHT_108, RESOURCE_ID_CLOCK_LECO_REGULAR_108 },
-    { RESOURCE_ID_CLOCK_LECO_LIGHT_40, RESOURCE_ID_CLOCK_LECO_REGULAR_40 }, 108, 40, 300, 700 },
-  { { RESOURCE_ID_CLOCK_SANS_MEDIUM_98, RESOURCE_ID_CLOCK_SANS_BOLD_98 },
-    { RESOURCE_ID_CLOCK_SANS_MEDIUM_40, RESOURCE_ID_CLOCK_SANS_BOLD_40 }, 98, 40, 287, 713 },
-  { { RESOURCE_ID_CLOCK_SERIF_REGULAR_108, RESOURCE_ID_CLOCK_SERIF_BOLD_108 },
-    { RESOURCE_ID_CLOCK_SERIF_REGULAR_44, RESOURCE_ID_CLOCK_SERIF_BOLD_44 }, 108, 44, 357, 643 },
+static const uint32_t FONTS[3][2] = {   // [family][light, bold]
+  { RESOURCE_ID_GLYPHS_LECO_LIGHT, RESOURCE_ID_GLYPHS_LECO_REGULAR },
+  { RESOURCE_ID_GLYPHS_SANS_MEDIUM, RESOURCE_ID_GLYPHS_SANS_BOLD },
+  { RESOURCE_ID_GLYPHS_SERIF_REGULAR, RESOURCE_ID_GLYPHS_SERIF_BOLD },
 };
-#define NUM_FAMILIES (sizeof FAMILIES / sizeof FAMILIES[0])
 
-// Loaded fonts: [big, small][hours, minutes]
-static GFont s_font[2][2];
-static uint32_t s_font_res[2][2];
+typedef struct { uint32_t res; uint8_t *data; } VFont;
+static VFont s_vf[2];   // [hours, minutes]
 static char s_hh[4], s_mm[4];
+static const char *s_ampm = "";
 
-static const Family *fam(void) { return &FAMILIES[g.cfg.font < NUM_FAMILIES ? g.cfg.font : 0]; }
+static uint16_t u16(const uint8_t *p) { return p[0] | (p[1] << 8); }
+static int16_t i16(const uint8_t *p) { return (int16_t)u16(p); }
 
-static GFont load(int sz, int line, uint32_t res) {
-  if (s_font_res[sz][line] == res) return s_font[sz][line];
-  // Another slot may already hold it (hours and minutes in the same weight).
-  GFont f = NULL;
-  for (int a = 0; a < 2 && !f; a++)
-    for (int b = 0; b < 2 && !f; b++)
-      if (s_font_res[a][b] == res) f = s_font[a][b];
-  GFont old = s_font[sz][line];
-  uint32_t old_res = s_font_res[sz][line];
-  s_font[sz][line] = f ? f : fonts_load_custom_font(resource_get_handle(res));
-  s_font_res[sz][line] = res;
-  // Unload the old font once nothing else uses it.
-  bool used = false;
-  for (int a = 0; a < 2; a++)
-    for (int b = 0; b < 2; b++)
-      if (s_font_res[a][b] == old_res) used = true;
-  if (old && !used) fonts_unload_custom_font(old);
-  return s_font[sz][line];
-}
-
-static GFont font(int sz, int line) {
-  const Family *f = fam();
+static const uint8_t *vfont(int line) {
+  int fam = g.cfg.font < 3 ? g.cfg.font : 0;
   bool bold = line == 0 ? g.cfg.hours_bold : g.cfg.minutes_bold;
-  return load(sz, line, sz == 0 ? f->big[bold] : f->small[bold]);
+  uint32_t res = FONTS[fam][bold];
+  VFont *v = &s_vf[line];
+  if (v->res == res && v->data) return v->data;
+  VFont *other = &s_vf[!line];
+  bool shared = v->data && other->data == v->data;
+  if (v->data && !shared) free(v->data);
+  v->data = NULL;
+  v->res = res;
+  if (other->res == res && other->data) { v->data = other->data; return v->data; }
+  ResHandle h = resource_get_handle(res);
+  size_t n = resource_size(h);
+  v->data = malloc(n);
+  if (v->data) resource_load(h, v->data, n);
+  return v->data;
 }
 
 void clock_deinit(void) {
-  for (int a = 0; a < 2; a++)
-    for (int b = 0; b < 2; b++) {
-      if (!s_font[a][b]) continue;
-      GFont f = s_font[a][b];
-      for (int c = 0; c < 2; c++)
-        for (int d = 0; d < 2; d++)
-          if (s_font[c][d] == f) { s_font[c][d] = NULL; s_font_res[c][d] = 0; }
-      fonts_unload_custom_font(f);
-    }
+  if (s_vf[0].data && s_vf[0].data != s_vf[1].data) free(s_vf[0].data);
+  if (s_vf[1].data) free(s_vf[1].data);
+  s_vf[0] = s_vf[1] = (VFont){ 0 };
 }
 
+static const uint8_t *glyph(const uint8_t *f, char ch) {
+  int i = ch == ':' ? 10 : ch - '0';
+  if (i < 0 || i > 10) return NULL;
+  return f + u16(f + 5 + 2 * i);
+}
+
+// Scale, in 1/4096 px per font unit, that makes the digits h pixels tall.
+static int32_t scale(const uint8_t *f, int h) { return (int32_t)h * 4096 / i16(f + 2); }
+
+static int text_width(const uint8_t *f, const char *s, int h) {
+  if (!f) return 0;
+  int32_t k = scale(f, h), w = 0;
+  for (; *s; s++) { const uint8_t *gl = glyph(f, *s); if (gl) w += i16(gl); }
+  return w * k / 4096;
+}
+
+static GPoint s_pts[128];
+
+// Fill a string's outlines with its digits' tops on row `top`. Outer contours are filled in `col`
+// first, then the holes in the background.
+static void draw_text(GContext *ctx, const uint8_t *f, const char *s, int x, int top, int h, GColor col) {
+  if (!f) return;
+  int32_t k = scale(f, h);
+  int base = top + h;
+  graphics_context_set_antialiased(ctx, true);
+  for (; *s; s++) {
+    const uint8_t *gl = glyph(f, *s);
+    if (!gl) continue;
+    for (int pass = 0; pass < 2; pass++) {
+      const uint8_t *p = gl + 3;
+      for (int c = 0; c < gl[2]; c++) {
+        int n = *p++;
+        int32_t area = 0;
+        for (int i = 0; i < n; i++) {
+          int16_t x0 = i16(p + 4 * i), y0 = i16(p + 4 * i + 2);
+          int j = (i + 1) % n;
+          area += (int32_t)x0 * i16(p + 4 * j + 2) - (int32_t)i16(p + 4 * j) * y0;
+        }
+        bool hole = area > 0;   // counter-clockwise, y up
+        if (hole == (pass == 1) && n <= 128) {
+          for (int i = 0; i < n; i++)
+            s_pts[i] = GPoint(x + i16(p + 4 * i) * k / 4096, base - i16(p + 4 * i + 2) * k / 4096);
+          GPath path = { .num_points = n, .points = s_pts, .rotation = 0, .offset = GPointZero };
+          graphics_context_set_fill_color(ctx, hole ? ui_bg() : col);
+          gpath_draw_filled(ctx, &path);
+        }
+        p += 4 * n;
+      }
+    }
+    x += i16(gl) * k / 4096;
+  }
+}
+
+static bool is_24h(void) { return g.cfg.hours24 == 2 || (g.cfg.hours24 == 0 && clock_is_24h_style()); }
+
 void clock_update(struct tm *t) {
-  strftime(s_hh, sizeof s_hh, clock_is_24h_style() ? "%H" : "%I", t);
+  bool h24 = is_24h();
+  strftime(s_hh, sizeof s_hh, h24 ? "%H" : "%I", t);
   if (!g.cfg.leading_zero && s_hh[0] == '0') memmove(s_hh, s_hh + 1, strlen(s_hh));
   strftime(s_mm, sizeof s_mm, "%M", t);
+  s_ampm = (!h24 && g.cfg.ampm) ? (t->tm_hour < 12 ? "AM" : "PM") : "";
 }
 
 GColor clock_color(int line) {
@@ -80,54 +114,59 @@ GColor clock_color(int line) {
   return c ? (GColor){ .argb = c } : ui_fg();
 }
 
-static int width(const char *s, GFont f) {
-  return graphics_text_layout_get_content_size(s, f, GRect(0, 0, 300, 200), GTextOverflowModeFill,
-                                               GTextAlignmentLeft).w;
-}
-
-// Where each piece's ink box goes in a mode: [0] hours, [1] minutes, [2] the colon (header only).
-// Rects are ink boxes: the digits' visible top and height.
-typedef struct { GRect r[3]; int sz; } Pose;
+// Where each piece goes in a mode, as the digits' ink: [0] hours, [1] minutes, [2] the colon
+// (header only). `h` is the digits' height.
+typedef struct { GRect r[3]; int h; } Pose;
 
 static Pose pose(int mode) {
-  Pose p = { .sz = mode == 0 ? 0 : 1 };
-  const Family *f = fam();
-  int px = mode == 0 ? f->big_px : f->small_px;
-  int ink = px * f->ink / 1000;
-  GFont fh = font(p.sz, 0), fm = font(p.sz, 1);
-  int wh = width(s_hh, fh), wm = width(s_mm, fm);
+  Pose p;
+  const uint8_t *fh = vfont(0), *fm = vfont(1);
   if (mode == 0) {
-    int gap = geo.round ? 12 : 14;
-    int cx = geo.round ? 108 : geo.rail_x / 2;
-    int top = geo.center.y - (ink * 2 + gap) / 2;
-    p.r[0] = GRect(cx - wh / 2, top, wh, ink);
-    p.r[1] = GRect(cx - wm / 2, top + ink + gap, wm, ink);
-    p.r[2] = GRect(cx, top + ink + gap / 2, 0, 0);
+    p.h = geo.round ? 86 : 84;
+    int gap = 6;
+    int right = geo.rail_x - 6;
+    int wh = text_width(fh, s_hh, p.h), wm = text_width(fm, s_mm, p.h);
+    int top = geo.center.y - 3 - p.h - gap / 2;
+    int cx = geo.round ? 112 : geo.rail_x / 2;
+    int xh = g.cfg.align ? cx - wh / 2 : right - wh;
+    int xm = g.cfg.align ? cx - wm / 2 : right - wm;
+    p.r[0] = GRect(xh, top, wh, p.h);
+    p.r[1] = GRect(xm, top + p.h + gap, wm, p.h);
+    p.r[2] = GRect(xm, top + p.h + gap / 2, 0, 0);
   } else {
-    int wc = width(":", fm);
+    p.h = 28;
+    int wh = text_width(fh, s_hh, p.h), wm = text_width(fm, s_mm, p.h), wc = text_width(fm, ":", p.h);
     int cx = geo.header.origin.x + geo.header.size.w / 2;
-    int top = geo.header.origin.y + (geo.header.size.h - ink) / 2;
+    int top = geo.header.origin.y + (geo.header.size.h - p.h) / 2;
     int x = cx - (wh + wc + wm) / 2;
-    p.r[0] = GRect(x, top, wh, ink);
-    p.r[2] = GRect(x + wh, top, wc, ink);
-    p.r[1] = GRect(x + wh + wc, top, wm, ink);
+    p.r[0] = GRect(x, top, wh, p.h);
+    p.r[2] = GRect(x + wh, top, wc, p.h);
+    p.r[1] = GRect(x + wh + wc, top, wm, p.h);
   }
   return p;
 }
 
-static void piece(GContext *ctx, const char *s, GFont f, int px, GRect ink, GColor c) {
-  int top = px * fam()->top / 1000;
-  graphics_context_set_text_color(ctx, c);
-  graphics_draw_text(ctx, s, f, GRect(ink.origin.x - 4, ink.origin.y - top, ink.size.w + 12, px + 20),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+static void draw_ampm(GContext *ctx, const Pose *p, bool header) {
+  if (!s_ampm[0]) return;
+  GFont f = fonts_get_system_font(header ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
+  graphics_context_set_text_color(ctx, clock_color(1));
+  if (header) {   // after the minutes, on their baseline
+    GRect m = p->r[1];
+    graphics_draw_text(ctx, s_ampm, f, GRect(m.origin.x + m.size.w + 3, m.origin.y + m.size.h - 14, 30, 18),
+                       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+    return;
+  }
+  // Left of the lines, centred on the gap between them, as TimeStyle has it.
+  int left = p->r[0].origin.x < p->r[1].origin.x ? p->r[0].origin.x : p->r[1].origin.x;
+  int y = p->r[1].origin.y - 3;
+  graphics_draw_text(ctx, s_ampm, f, GRect(left - 10 - 40, y - 12, 40, 22), GTextOverflowModeFill,
+                     GTextAlignmentRight, NULL);
 }
 
-static void draw_pose(GContext *ctx, int sz, GRect r[3], bool colon) {
-  const Family *f = fam();
-  int px = sz == 0 ? f->big_px : f->small_px;
-  piece(ctx, s_hh, font(sz, 0), px, r[0], clock_color(0));
-  piece(ctx, s_mm, font(sz, 1), px, r[1], clock_color(1));
-  if (colon) piece(ctx, ":", font(sz, 1), px, r[2], clock_color(1));
+static void draw_pose(GContext *ctx, const Pose *p, bool colon) {
+  draw_text(ctx, vfont(0), s_hh, p->r[0].origin.x, p->r[0].origin.y, p->h, clock_color(0));
+  draw_text(ctx, vfont(1), s_mm, p->r[1].origin.x, p->r[1].origin.y, p->h, clock_color(1));
+  if (colon) draw_text(ctx, vfont(1), ":", p->r[2].origin.x, p->r[2].origin.y, p->h, clock_color(1));
 }
 
 // The time inside the rail, two small lines, when a card fills the screen.
@@ -145,11 +184,6 @@ static GPoint rail_spot(void) {
 
 static GRect shift(GRect r, int dx, int dy) { return GRect(r.origin.x + dx, r.origin.y + dy, r.size.w, r.size.h); }
 
-static GRect lerp(GRect a, GRect b, int32_t e) {
-  GPoint p = anim_point(a.origin, b.origin, e);
-  return GRect(p.x, p.y, a.size.w + (b.size.w - a.size.w) * e / 1000, a.size.h);
-}
-
 void clock_draw(GContext *ctx) {
   int to = g.time_mode, from = g.time_mode_from;
   bool moving = g.animating && from != to;
@@ -157,11 +191,12 @@ void clock_draw(GContext *ctx) {
   if (!moving) {
     if (to == 2) { draw_in_rail(ctx, rail_spot(), on_rail); return; }
     Pose p = pose(to);
-    draw_pose(ctx, p.sz, p.r, to == 1);
+    draw_pose(ctx, &p, to == 1);
+    draw_ampm(ctx, &p, to == 1);
     return;
   }
   int32_t e = spring(g.t);
-  bool late = g.t >= 350;        // the pieces take their new size partway through the move
+  bool late = g.t >= 350;   // the size changes partway through the move
   if (to == 2 || from == 2) {
     // Into or out of the rail: the whole time slides between there and its place.
     int other = to == 2 ? from : to;
@@ -169,17 +204,18 @@ void clock_draw(GContext *ctx) {
     GPoint home = GPoint(p.r[0].origin.x + p.r[0].size.w / 2, p.r[0].origin.y);
     GPoint rail = rail_spot();
     GPoint at = anim_point(from == 2 ? rail : home, to == 2 ? rail : home, e);
-    bool in_rail = (to == 2) ? late : !late;
-    if (in_rail) { draw_in_rail(ctx, at, on_rail); return; }
-    GRect r[3];
-    for (int i = 0; i < 3; i++) r[i] = shift(p.r[i], at.x - home.x, at.y - home.y);
-    draw_pose(ctx, p.sz, r, other == 1);
+    if ((to == 2) ? late : !late) { draw_in_rail(ctx, at, on_rail); return; }
+    for (int i = 0; i < 3; i++) p.r[i] = shift(p.r[i], at.x - home.x, at.y - home.y);
+    draw_pose(ctx, &p, other == 1);
     return;
   }
-  // Between two lines and the header: hours and minutes each fly to their new place.
-  Pose a = pose(from), b = pose(to);
-  GRect r[3];
-  for (int i = 0; i < 3; i++) r[i] = lerp(a.r[i], b.r[i], e);
-  draw_pose(ctx, late ? b.sz : a.sz, r, late ? to == 1 : from == 1);
+  // Between two lines and the header: hours and minutes each fly to their new place, and the
+  // digits grow or shrink on the way.
+  Pose a = pose(from), b = pose(to), m;
+  m.h = a.h + (b.h - a.h) * e / 1000;
+  for (int i = 0; i < 3; i++) {
+    GPoint o = anim_point(a.r[i].origin, b.r[i].origin, e);
+    m.r[i] = GRect(o.x, o.y, 0, m.h);
+  }
+  draw_pose(ctx, &m, late ? to == 1 : from == 1);
 }
-

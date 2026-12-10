@@ -16,6 +16,7 @@ p.hint { font-size: 13px; opacity: .7; margin: 4px 0 10px; }
 .row label { flex: 1; }
 select, input[type=text], input[type=password], input[type=number] { font-size: 16px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.45); background: transparent; color: inherit; }
 input[type=text], input[type=password] { width: 100%; box-sizing: border-box; }
+textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.45); background: transparent; color: inherit; }
 input[type=number] { width: 70px; }
 input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
 button { font-size: 15px; padding: 9px 14px; border-radius: 9px; border: 0; background: var(--accent); color: #fff; font-weight: 600; }
@@ -51,9 +52,12 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <h2>Clock</h2>
 <div class="card">
   <div class="row"><label for="clockFont">Typeface</label><select id="clockFont"><option value="leco">LECO</option><option value="sans">Sans (Figtree)</option><option value="serif">Serif (EB Garamond)</option></select></div>
-  <div class="row"><label for="hoursBold">Hours</label><select id="hoursBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
-  <div class="row"><label for="minutesBold">Minutes</label><select id="minutesBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
+  <div class="row"><label for="hoursBold">Hours weight</label><select id="hoursBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
+  <div class="row"><label for="minutesBold">Minutes weight</label><select id="minutesBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
+  <div class="row"><label for="hourFormat">Hours</label><select id="hourFormat"><option value="watch">As the watch is set</option><option value="12">12-hour</option><option value="24">24-hour</option></select></div>
+  <div class="row"><label for="ampm">AM / PM (12-hour)</label><input type="checkbox" id="ampm"></div>
   <div class="row"><label for="leadingZero">Leading zero (09)</label><input type="checkbox" id="leadingZero"></div>
+  <div class="row"><label for="clockAlign">Line up</label><select id="clockAlign"><option value="right">Right, against the rail</option><option value="center">Centred</option></select></div>
   <div class="row"><label for="anim">Animations</label><input type="checkbox" id="anim"></div>
 </div>
 
@@ -102,6 +106,23 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <div class="row"><span>Home: <b id="homeText">not set</b></span><span><button class="ghost" data-here="home">Here</button></span></div>
   <div class="row"><span>Work: <b id="workText">not set</b></span><span><button class="ghost" data-here="work">Here</button></span></div>
   <div class="row"><label>Work hours</label><span><input type="number" id="workStart" min="0" max="23"> – <input type="number" id="workEnd" min="1" max="24"></span></div>
+  <div class="stack">
+    <label for="places"><b>Your places</b>: one per line, <i>Name: address</i>.</label>
+    <p class="hint">E.g. <i>School: 1200 Oak St, Springfield</i>. Trips to these get a route map with traffic.</p>
+    <textarea id="places" rows="4" placeholder="School: 1200 Oak St, Springfield&#10;Gym: 55 Main St, Springfield"></textarea>
+  </div>
+</div>
+
+<h2>About you</h2>
+<div class="card">
+  <div class="stack">
+    <label for="profile"><b>Your routine</b>: what the planner should know.</label>
+    <p class="hint">A Gemini API key does <b>not</b> carry what the Gemini app or Google knows about you: no Gmail, Maps history or saved memories.
+      The planner only sees your phone's calendar, your places and this text. Write it the way you'd brief an assistant, e.g.
+      <i>"Weekdays I leave work at 2:50 to pick up my daughter Ava from School at 3:15. Wednesdays she has swim at the Y until 5."</i>
+      Up to 1200 characters, stored only on this phone and sent only to Gemini with your key.</p>
+    <textarea id="profile" rows="6" maxlength="1200"></textarea>
+  </div>
 </div>
 
 <h2>Contexts</h2>
@@ -123,6 +144,12 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     <input type="password" id="graphhopperKey" placeholder="optional" autocomplete="off">
     <div class="row"><label for="runLoopKm">Loop length (km)</label><input type="number" id="runLoopKm" min="1" max="42"></div>
   </div>
+  <div class="stack">
+    <label for="mapsKey"><b>Google Maps Platform key</b>: live traffic on trip cards, and better address lookups.</label>
+    <p class="hint">console.cloud.google.com, enable <i>Routes API</i> and <i>Geocoding API</i>, then create a key (restrict it to those two APIs).
+      Without it, trips still get a route from the public OSRM router and OpenStreetMap lookups, but no traffic.</p>
+    <input type="password" id="mapsKey" placeholder="optional" autocomplete="off">
+  </div>
 </div>
 
 <h2>Try it</h2>
@@ -138,11 +165,12 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
 function send(msg) { return Pebble.sendMessage('pkjs', msg).then(function (r) { if (r && r.settings) render(r); return r; }); }
+function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 function place(p) { return p ? p.lat.toFixed(4) + ', ' + p.lon.toFixed(4) : 'not set'; }
 
 function render(st) {
@@ -170,9 +198,12 @@ function render(st) {
   if (st.pos) lines.push('Location: ' + place(st.pos) + ' (±' + Math.round(st.pos.acc || 0) + ' m)');
   if (st.speed != null) lines.push('Speed: ' + (st.speed * 3.6).toFixed(1) + ' km/h · cadence ' + st.cadence + ' spm');
   if (st.ski && st.ski.ski) lines.push('Ski area: ' + (st.ski.name || 'yes'));
-  if (st.venues && st.venues.length) lines.push('Nearby: ' + st.venues.join(', '));
+  if (st.venues && st.venues.length) lines.push('Nearby: ' + esc(st.venues.join(', ')));
   lines.push('Calendar events seen: ' + st.events);
-  lines.push('Agent calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + st.agent.error : ''));
+  if (st.trip) lines.push('Trip: ' + esc(st.trip.to) + ', leave ' + new Date(st.trip.leave).toTimeString().slice(0, 5) + ', ' + st.trip.min + ' min (' + st.trip.source + ')');
+  else if (st.plan) lines.push('Planner: no trip coming up');
+  if (st.plan && st.plan.insight) lines.push('Insight: ' + esc(st.plan.insight.title) + ': ' + esc(st.plan.insight.body));
+  lines.push('Agent calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
   el('now').innerHTML = lines.join('<br>');
   el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' : '');
 }

@@ -136,6 +136,9 @@ static void map_style(GContext *ctx, int st) {
     case MS_ROUTE: c = GColorFolly; w = 4; break;
     case MS_TRAIL: c = GColorVividViolet; w = 3; break;
     case MS_WATER: c = GColorPictonBlue; w = 2; break;
+    case MS_TRAFFIC_OK: c = dark_ ? GColorGreen : GColorIslamicGreen; w = 4; break;
+    case MS_TRAFFIC_SLOW: c = GColorChromeYellow; w = 4; break;
+    case MS_TRAFFIC_JAM: c = GColorRed; w = 4; break;
     default: c = GColorDarkGray; break;
   }
   graphics_context_set_stroke_color(ctx, c);
@@ -180,7 +183,7 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
       const uint8_t *p = &g.map[i + 2];
       i += 2 + n * 2;
       if (i > g.map_len) break;
-      bool top = st == MS_ROAD_MAJOR || st == MS_HIGHWAY || st == MS_ROUTE || st == MS_TRAIL || st == MS_LIFT;
+      bool top = st == MS_ROAD_MAJOR || st == MS_HIGHWAY || st == MS_ROUTE || st == MS_TRAIL || st == MS_LIFT || st >= MS_TRAFFIC_OK;
       if (top != (pass == 1)) continue;
       map_style(ctx, st);
       for (int k = 0; k + 1 < n; k++) {
@@ -190,8 +193,36 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
       }
     }
   }
-  // You are here: the heading as an arrow, else a dot.
   GColor accent = color8(c->color);
+  if (c->value == -2) {
+    // Route overview: you at the start, a target at the end. No "you are here" in the middle.
+    bool have = false;
+    GPoint a = GPointZero, b = GPointZero;
+    for (int i = 0; i + 1 < g.map_len;) {
+      int st = g.map[i], n = g.map[i + 1];
+      const uint8_t *p = &g.map[i + 2];
+      if (i + 2 + n * 2 > g.map_len) break;
+      i += 2 + n * 2;
+      if (st < MS_TRAFFIC_OK || n < 1) continue;
+      GPoint f = GPoint(cx + ((int)p[0] - 128) * S / 256, cy + ((int)p[1] - 128) * S / 256);
+      GPoint l = GPoint(cx + ((int)p[n * 2 - 2] - 128) * S / 256, cy + ((int)p[n * 2 - 1] - 128) * S / 256);
+      if (!have) a = f;
+      b = l;
+      have = true;
+    }
+    if (have) {
+      graphics_context_set_fill_color(ctx, GColorWhite);
+      graphics_fill_circle(ctx, a, 5);
+      graphics_context_set_fill_color(ctx, GColorBlack);
+      graphics_fill_circle(ctx, a, 3);
+      graphics_fill_circle(ctx, b, 7);
+      graphics_context_set_fill_color(ctx, GColorWhite);
+      graphics_fill_circle(ctx, b, 4);
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_circle(ctx, b, 2);
+    }
+  } else {
+  // You are here: the heading as an arrow, else a dot.
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_circle(ctx, GPoint(cx, cy), 8);
   graphics_context_set_fill_color(ctx, accent);
@@ -206,6 +237,7 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
     gpath_draw_filled(ctx, &path);
   } else {
     graphics_fill_circle(ctx, GPoint(cx, cy), 5);
+  }
   }
   if (!full) {
     mask_shape(ctx, rc);
@@ -232,6 +264,10 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
     GRect box = full ? geom_content(geo.screen, geo.round ? 34 : 6, 20, 4)
                      : geom_content(rc, rc.origin.y + STROKE + 3, 20, 2);
     pill(ctx, c->title, box, accent, full && geo.round);
+  }
+  if (c->body[0] && !full) {   // ETA and the like, on a dark pill across the bottom
+    GRect box = geom_content(rc, rc.origin.y + rc.size.h - STROKE - 23, 20, 2);
+    pill(ctx, c->body, box, GColorBlack, false);
   }
   if (c->body[0] && full) {
     int y = geo.screen.size.h - (geo.round ? 56 : 28);
@@ -466,6 +502,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, ui_bg());
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
   graphics_context_set_antialiased(ctx, true);
+  if (menu_covers()) { menu_draw(ctx); return; }   // nothing under the pop-up shows
   // exiting cards first so live ones sit on top
   for (int pass = 0; pass < 2; pass++)
     for (int i = 0; i < MAX_SLOTS; i++) {

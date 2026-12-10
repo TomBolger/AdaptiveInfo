@@ -44,7 +44,7 @@ enum {
 // Map polyline styles
 enum {
   MS_ROAD_MINOR = 0, MS_ROAD_MAJOR, MS_HIGHWAY, MS_PATH, MS_PISTE_EASY, MS_PISTE_MID, MS_PISTE_HARD,
-  MS_PISTE_EXPERT, MS_LIFT, MS_ROUTE, MS_TRAIL, MS_WATER
+  MS_PISTE_EXPERT, MS_LIFT, MS_ROUTE, MS_TRAIL, MS_WATER, MS_TRAFFIC_OK, MS_TRAFFIC_SLOW, MS_TRAFFIC_JAM
 };
 
 // ---- Model -------------------------------------------------------------------
@@ -81,6 +81,9 @@ typedef struct {
   uint8_t font;         // 0 LECO, 1 sans, 2 serif
   bool hours_bold, minutes_bold;
   bool leading_zero;
+  uint8_t hours24;      // 0 as the watch is set, 1 12-hour, 2 24-hour
+  bool ampm;            // AM/PM beside the time in 12-hour
+  uint8_t align;        // 0 right against the rail, 1 centred
   uint8_t hour_color, minute_color;   // GColor8; 0 = the text colour
   uint8_t bg_color;     // GColor8 background; text is black or white to suit
   uint8_t rail_fixed;   // GColor8; 0 = the rail takes the context's colour
@@ -208,6 +211,7 @@ void menu_init(void);
 void menu_deinit(void);
 void menu_draw(GContext *ctx);
 bool menu_active(void);
+bool menu_covers(void);
 
 // comm.c
 void comm_init(void);

@@ -4,22 +4,60 @@
 // does, riding the rail's orbit. And a status icon over the time when the phone is away or quiet
 // time is on.
 
-static void label(GContext *ctx, const char *s, const char *font, GPoint c, int dy, int h, GColor col) {
-  graphics_context_set_text_color(ctx, col);
-  graphics_draw_text(ctx, s, fonts_get_system_font(font), GRect(c.x - 30, c.y + dy, 60, h),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+// Room in the rail for rows y0..y1: from the rail's edge to the display's.
+static void lens(int y0, int y1, int *l, int *r) {
+  if (!geo.round) { *l = geo.rail_x + 2; *r = geo.screen.size.w - 2; return; }
+  int a = geom_rail_left(y0, 0), b = geom_rail_left(y1, 0);
+  *l = (a > b ? a : b) + 3;
+  int d0 = y0 - geo.center.y, d1 = y1 - geo.center.y;
+  int far = d0 * d0 > d1 * d1 ? d0 : d1;
+  *r = geo.center.x + isqrt(geo.radius * geo.radius - far * far) - 2;
 }
 
-// An icon over a value, centred on c.
+// Ink rows of a system font drawn in a box at y: its caps start `dy` down and are `h` tall.
+typedef struct { const char *key; int8_t dy, h; } Face;
+static const Face F14 = { FONT_KEY_GOTHIC_14_BOLD, 4, 10 };
+static const Face F18 = { FONT_KEY_GOTHIC_18_BOLD, 5, 13 };
+static const Face F24 = { FONT_KEY_GOTHIC_24_BOLD, 7, 17 };
+static const Face L26 = { FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM, 4, 19 };
+
+// A line of text whose caps start on row `top`, centred in the rail's room at those rows. Too wide,
+// it tries `small`; still too wide, it starts at the rail's edge and runs off the display's side
+// rather than into the face.
+static void fit(GContext *ctx, const char *s, int top, Face face, Face small, GColor col) {
+  for (int pass = 0; pass < 2; pass++) {
+    Face f = pass ? small : face;
+    int l, r;
+    lens(top, top + f.h, &l, &r);
+    GFont font = fonts_get_system_font(f.key);
+    int w = graphics_text_layout_get_content_size(s, font, GRect(0, 0, 120, 40), GTextOverflowModeFill,
+                                                  GTextAlignmentLeft).w;
+    if (w > r - l && pass == 0 && small.key != face.key) continue;
+    int x = w <= r - l ? l + (r - l - w) / 2 : l;
+    graphics_context_set_text_color(ctx, col);
+    graphics_draw_text(ctx, s, font, GRect(x, top - f.dy, w + 4, f.h + f.dy + 8), GTextOverflowModeFill,
+                       GTextAlignmentLeft, NULL);
+    return;
+  }
+}
+
+static void fit_icon(GContext *ctx, int icon, int cy) {
+  int l, r;
+  lens(cy - ICON_SIZE / 2, cy + ICON_SIZE / 2, &l, &r);
+  int cx = r - l >= ICON_SIZE ? (l + r) / 2 : l + ICON_SIZE / 2;
+  icon_draw(ctx, icon, GPoint(cx, cy));
+}
+
+// An icon over a value; c.y is the middle of the pair.
 static void icon_value(GContext *ctx, GPoint c, int icon, const char *value, GColor col) {
-  icon_draw(ctx, icon, GPoint(c.x, c.y - 9));
-  label(ctx, value, FONT_KEY_GOTHIC_18_BOLD, c, 1, 22, col);
+  fit_icon(ctx, icon, c.y - 8);
+  fit(ctx, value, c.y + 7, F18, F14, col);
 }
 
-// A word over a big number, centred on c.
+// A word over a big number.
 static void word_number(GContext *ctx, GPoint c, const char *word, const char *num, GColor col) {
-  label(ctx, word, FONT_KEY_GOTHIC_14_BOLD, c, -24, 16, col);
-  label(ctx, num, FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM, c, -8, 30, col);
+  fit(ctx, word, c.y - 18, F14, F14, col);
+  fit(ctx, num, c.y - 3, L26, F24, col);
 }
 
 static void fmt_clock(char *buf, int n, int minutes_of_day) {
@@ -95,8 +133,8 @@ static bool draw_widget(GContext *ctx, int type, GPoint c, GColor col) {
       time_t there = now + g.alt_offset * 60;
       struct tm *u = gmtime(&there);
       fmt_clock(buf, sizeof buf, u->tm_hour * 60 + u->tm_min);
-      label(ctx, g.alt_name, FONT_KEY_GOTHIC_14_BOLD, c, -22, 16, col);
-      label(ctx, buf, FONT_KEY_GOTHIC_18_BOLD, c, -8, 22, col);
+      fit(ctx, g.alt_name, c.y - 16, F14, F14, col);
+      fit(ctx, buf, c.y - 1, F18, F14, col);
       return true;
     }
     case W_SUN: {
@@ -122,9 +160,11 @@ static bool draw_widget(GContext *ctx, int type, GPoint c, GColor col) {
   }
 }
 
+// Middle of the index-th of `count` widgets: stacked down the middle of the rail, where the
+// mandorla is widest.
 static GPoint spot(int index, int count) {
-  if (geo.round) return geom_rail_point(index, count, false);
-  return GPoint(geo.rail_c.x, geo.screen.size.h / 2 + (index * 2 - (count - 1)) * 27);
+  int step = geo.round ? 43 : 54;
+  return GPoint(geo.rail_c.x, geo.center.y + 2 + (index * 2 - (count - 1)) * step / 2);
 }
 
 void widgets_draw(GContext *ctx) {
@@ -144,6 +184,6 @@ void status_draw(GContext *ctx) {
   int icon = !connection_service_peek_pebble_app_connection() ? ICON_DISCONNECTED
              : quiet_time_is_active() ? ICON_MOON : 0;
   if (!icon) return;
-  GPoint c = geo.round ? GPoint(108, 25) : GPoint(geo.rail_x / 2, 16);
+  GPoint c = geo.round ? GPoint(112, 20) : GPoint(geo.rail_x / 2, 12);
   icon_draw(ctx, icon, c);
 }

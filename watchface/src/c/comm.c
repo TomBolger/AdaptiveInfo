@@ -82,6 +82,9 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       c->hours_bold = i32(it, MESSAGE_KEY_hBold, c->hours_bold);
       c->minutes_bold = i32(it, MESSAGE_KEY_mBold, c->minutes_bold);
       c->leading_zero = i32(it, MESSAGE_KEY_lead, c->leading_zero);
+      c->hours24 = i32(it, MESSAGE_KEY_h24, c->hours24);
+      c->ampm = i32(it, MESSAGE_KEY_ampm, c->ampm);
+      c->align = i32(it, MESSAGE_KEY_align, c->align);
       c->hour_color = i32(it, MESSAGE_KEY_hColor, c->hour_color);
       c->minute_color = i32(it, MESSAGE_KEY_mColor, c->minute_color);
       c->bg_color = i32(it, MESSAGE_KEY_bg, c->bg_color);

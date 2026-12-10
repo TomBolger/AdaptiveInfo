@@ -132,7 +132,16 @@ function chunks(bytes, size) {
   return out;
 }
 
+// Centre and radius that fit a route into a wide, short card (pills top and bottom).
+function fit(pts) {
+  var la0 = Infinity, la1 = -Infinity, lo0 = Infinity, lo1 = -Infinity;
+  pts.forEach(function (p) { la0 = Math.min(la0, p.lat); la1 = Math.max(la1, p.lat); lo0 = Math.min(lo0, p.lon); lo1 = Math.max(lo1, p.lon); });
+  var center = { lat: (la0 + la1) / 2, lon: (lo0 + lo1) / 2 };
+  var halfX = (lo1 - lo0) / 2 * Math.cos(center.lat * Math.PI / 180) * 111320, halfY = (la1 - la0) / 2 * 110540;
+  return { center: center, radius: Math.max(300, halfX * 1.35, halfY * 3.2) };
+}
+
 module.exports = {
-  encode: encode, projector: projector, simplify: simplify, clipRuns: clipRuns,
+  encode: encode, fit: fit, projector: projector, simplify: simplify, clipRuns: clipRuns,
   roadLayers: roadLayers, skiLayers: skiLayers, pisteStyle: pisteStyle, chunks: chunks, MAX_BYTES: MAX_BYTES
 };

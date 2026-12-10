@@ -30,7 +30,7 @@ test('every demo scene packs into the grid', () => {
 });
 
 test('fullscreen map is alone', () => {
-  const sc = demo.scene(4, Date.now());   // drive
+  const sc = [...Array(demo.count).keys()].map(i => demo.scene(i, Date.now())).find(s => s.name === 'Drive');
   const layout = C.compose(sc.data);
   assert.strictEqual(layout.cards.length, 1);
   assert.strictEqual(layout.cards[0].size, P.SIZE.FULL);

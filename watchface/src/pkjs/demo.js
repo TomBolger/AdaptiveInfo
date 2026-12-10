@@ -1,6 +1,7 @@
 // Demo mode: cycles through every context with made-up data, so you can see (and refine) the
 // layouts and animations without going skiing. Turn it on in settings.
 var P = require('./protocol');
+var maps = require('./maps');
 var CTX = P.CTX;
 
 var C = { lat: 40.7484, lon: -73.9857 };
@@ -51,10 +52,25 @@ var EVENTS = function (now) {
 
 var WEATHER = { temp: 41, text: 'Partly cloudy', icon: P.ICON.PARTLY, high: 46, low: 33, wind: 9, snow24: 6, hours: [{}, { pop: 30 }] };
 
+// The school run: leave work, cross town, pick up at school. Traffic coloured along the way.
+var SCHOOL_PTS = [off(-1500, -900), off(-1100, -880), off(-700, -700), off(-650, -200), off(-200, -150), off(300, -120),
+                  off(700, 100), off(900, 500), off(1250, 650), off(1500, 900)];
+function schoolRoute() {
+  return [{ style: P.MS.TRAFFIC_OK, pts: SCHOOL_PTS.slice(0, 4) }, { style: P.MS.TRAFFIC_SLOW, pts: SCHOOL_PTS.slice(3, 6) },
+          { style: P.MS.TRAFFIC_JAM, pts: SCHOOL_PTS.slice(5, 7) }, { style: P.MS.TRAFFIC_OK, pts: SCHOOL_PTS.slice(6) }];
+}
+function schoolTrip(now) {
+  return { to: 'School', label: 'School', leave: now + 52 * 60000, why: 'pick up Ava',
+           route: { traffic: true, durationS: 23 * 60, typicalS: 17 * 60, distM: 9800, pts: SCHOOL_PTS, segs: [] } };
+}
+
 var SCENES = [
   { name: 'Idle', ctx: CTX.IDLE, data: { idleCards: 'none' } },
   { name: 'Idle + cards', ctx: CTX.HOME, data: { idleCards: 'both' } },
   { name: 'Desk', ctx: CTX.DESK, data: {} },
+  { name: 'School run', ctx: CTX.DESK, data: { events: [], trip: 'school',
+    tripWeather: { temp: 38, feels: 31, icon: P.ICON.RAIN, text: 'Light rain', pop: 70, wind: 14 } },
+    map: { layers: schoolRoute, fit: true, title: '', overview: true } },
   { name: 'Run', ctx: CTX.RUN, data: { run: { distM: 3120 }, cadence: 168 }, map: { layers: function () { return [{ style: P.MS.ROUTE, pts: loopPts(700, 0, 360) }, { style: P.MS.TRAIL, pts: loopPts(700, 0, 150) }].concat(grid()); }, radius: 1100, title: '5 km loop', heading: 120 } },
   { name: 'Drive', ctx: CTX.DRIVE, data: { speed: 15.6 }, map: { layers: grid, radius: 900, title: 'W 34th St', heading: 35 } },
   { name: 'Ski', ctx: CTX.SKI, data: { speed: 6, weather: { temp: 24, text: 'Snow', snow24: 8 } }, map: { layers: ski, radius: 1100, title: 'Snowbird', heading: 200 } },
@@ -73,8 +89,10 @@ function scene(i, now) {
                           run: { startedAt: now - 1140000, distM: 3120 } }, s.data);
   if (s.data.weather) d.weather = Object.assign({}, WEATHER, s.data.weather);
   if (s.data.run) d.run.startedAt = now - 1140000;
-  if (s.map) d.map = { title: s.map.title, heading: s.map.heading };
-  return { name: s.name, data: d, map: s.map ? { layers: s.map.layers(), radius: s.map.radius, center: C } : null,
+  if (s.map) d.map = { title: s.map.title, heading: s.map.heading, overview: !!s.map.overview };
+  if (s.data.trip === 'school') { d.trip = schoolTrip(now); d.sunsetMs = now + 80 * 60000; }
+  var ft = s.map && s.map.fit ? maps.fit(SCHOOL_PTS) : null;
+  return { name: s.name, data: d, map: s.map ? { layers: s.map.layers(), radius: ft ? ft.radius : s.map.radius, center: ft ? ft.center : C } : null,
            alts: ALTS[s.ctx] || ['Out for a walk', 'At my desk', 'Driving'] };
 }
 
