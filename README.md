@@ -12,6 +12,12 @@ server. Bring your own API keys.
 ![Pebble Round 2 demo](docs/screenshots/gabbro-demo.png)
 ![Pebble Time 2 demo](docs/screenshots/emery-demo.png)
 
+| Driving | Arrived | No destination | Picked for you |
+|---|---|---|---|
+| ![](docs/screenshots/drive-turn.png) | ![](docs/screenshots/drive-arrived.png) | ![](docs/screenshots/drive-free.png) | ![](docs/screenshots/picked-for-you.png) |
+
+(Emulator, simulated drive. The map in these shots is OpenStreetMap tiles with the route drawn on, standing in for Google's picture, which needs a key.)
+
 ## Install
 
 1. Get `adaptiveinfo.pbw` from the latest **Build PBW** run in the Actions tab (or build it yourself, below).
@@ -22,7 +28,8 @@ server. Bring your own API keys.
    - Under **Your places**, add the places you drive to (`School: 1200 Oak St, Springfield`), and
      under **About you**, describe your routine the way you'd brief an assistant.
    - Optional keys: **Gemini** (the planner and smart cards), **Google Maps Platform** (live traffic
-     on trip cards) and **GraphHopper** (running loops).
+     on trip cards, the driving map) and **GraphHopper** (running loops). Linking your **Gemini
+     account** makes the cards picked for you personal.
 
 ## How it works
 
@@ -47,6 +54,23 @@ server. Bring your own API keys.
   `ask_my_gemini`, with no companion app: the Pebble app makes PebbleKit JS requests natively, so they
   can carry the cookies. It can break whenever Google changes the website and may be against Google's
   terms. The cookies are your sign-in: they stay on the phone and go only to Google.
+- **Driving** turns the face into turn-by-turn navigation, ported from PebbleMaps: the next turn
+  with its arrow and distance, a "then" chip when two turns come close together, time and distance
+  left, your arrival time and the clock, a buzz before each turn and at it, rerouting when you leave
+  the route, and *You've arrived*. The map is heading-up with you on it: Google's (your Maps key; one
+  640×640 picture is fetched, then cut and turned on the phone for each view, as PebbleMaps does)
+  or, without a key, OpenStreetMap roads. Where to: your planned trip, else the next event with a
+  place in the next two hours, else Home or Work when you're heading that way; with none of those
+  it's a moving map with the road name and your speed. Google Maps' own route can't be read (see
+  plan.md), so it's our route, from Google's Routes API or OSRM.
+- **Picked for you:** when nothing else needs the screen (idle, home, a quiet desk, a walk), your
+  own Gemini account (if linked) picks a few cards for right now, using what it knows about you and
+  the web: a headline you'd care about, an idea for dinner, something on nearby, a reminder from your
+  email. Without the link, your Gemini key does it with Google Search and your *About you* text. A
+  new set every 50 minutes, two at a time, a different pair every 10 minutes.
+- Cards that have more to say than fits **grow into empty space** next to them, and text that still
+  doesn't fit **scrolls**, a line at a time (a word at a time on one-line cards), when the cards
+  change and every other minute.
 - **Shake** opens a one-at-a-time menu: *Refresh info?* → *Dismiss all cards?* (or *Bring cards
   back?*) → *Different cards?*. Shake again to say yes; wait to say no. "Different cards" lets you
   pick the right place or context, and the face remembers the correction.
@@ -64,7 +88,9 @@ See [plan.md](plan.md) for the architecture, limits and roadmap.
 | Smart cards | Gemini | yours |
 | Running loops | GraphHopper | yours |
 | Trip routes | Google Routes API (traffic), else the public OSRM router (no traffic) | yours, optional |
-| Trip map picture | Google Maps Static API, as in PebbleMaps | yours, optional |
+| Trip map picture, driving map | Google Maps Static API, as in PebbleMaps | yours, optional |
+| Turn-by-turn | Google Routes API steps, else OSRM steps (converted) | yours, optional |
+| Picked for you | your Gemini account, else your Gemini key with Google Search | yours, optional |
 | Addresses | Google Geocoding, else Photon (OpenStreetMap) | yours, optional |
 | Your Gemini account | gemini.google.com (unofficial, session cookies) | your sign-in, optional |
 

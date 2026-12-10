@@ -1,0 +1,228 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const P = require('../src/pkjs/protocol');
+const directions = require('../src/pkjs/directions');
+const nav = require('../src/pkjs/nav');
+const navmap = require('../src/pkjs/navmap');
+const mgeo = require('../src/pkjs/mgeo');
+const maps = require('../src/pkjs/maps');
+const C = require('../src/pkjs/compose');
+
+// A real OSRM answer (San Francisco, Market St to Maiden Lane), steps on.
+const osrm = require('./fixtures/osrm-sf.json').routes[0];
+const DEST = { name: 'Maiden Ln', lat: 37.788, lng: -122.4058 };
+
+function route() { return nav.buildRoute(directions.osrmRaw(osrm), DEST); }
+
+// Positions along the route every `step` metres.
+function along(r, step) {
+  const out = [];
+  for (let s = 0; s <= r.total; s += step) {
+    let i = 0;
+    while (i < r.cum.length - 2 && r.cum[i + 1] < s) i++;
+    const t = Math.min(1, (s - r.cum[i]) / Math.max(1, r.cum[i + 1] - r.cum[i]));
+    const a = r.points[i], b = r.points[i + 1] || a;
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  out.push(r.points[r.points.length - 1]);
+  return out;
+}
+
+test('OSRM steps become the Routes API shape, then short watch instructions', () => {
+  const r = route();
+  assert.equal(r.steps.length, 8);   // OSRM's "arrive" step is dropped, as Google has none
+  assert.equal(r.source, 'osrm');
+  assert.equal(r.steps[0].man, P.MAN.DEPART);
+  assert.equal(r.steps[1].man, P.MAN.RIGHT);
+  assert.equal(r.steps[1].short, 'Turn right onto 10th St');
+  assert.equal(r.steps[2].man, P.MAN.LEFT);
+  assert.equal(r.steps[4].short, 'Stay on Larkin St');
+  assert.ok(Math.abs(r.total - osrm.distance) < 60, 'route length ' + r.total);
+  assert.ok(r.steps.every((s, i) => i === 0 || s.startDist >= r.steps[i - 1].startDist));
+});
+
+test('driving the route: next turn, buzz before it, time left, then arrival', () => {
+  const r = route();
+  const sent = [];
+  let arrived = false;
+  const n = new nav.Navigator({ route: r, imperial: true, send: s => sent.push(s), reroute: () => assert.fail('no reroute'),
+                                onArrive: () => { arrived = true; } });
+  let t = Date.now() - 600000;
+  const realNow = Date.now;
+  try {
+    for (const p of along(r, 15)) {
+      t += 1500;
+      Date.now = () => t;
+      n.update(p, 8, t);
+    }
+  } finally { Date.now = realNow; }
+  assert.equal(sent[0].man, P.MAN.DEPART);
+  assert.match(sent[0].text, /Market St/);
+  const turn = sent.find(s => s.man === P.MAN.RIGHT && /10th St/.test(s.text));
+  assert.ok(turn, 'shows the turn onto 10th St');
+  assert.match(turn.dist, /ft$/);
+  assert.match(turn.remain, /min · [\d.]+ mi$/);
+  assert.ok(turn.eta > 0);
+  assert.ok(sent.some(s => s.flags & P.NAV_FLAG.ALERT_NOW), 'buzzes at a turn');
+  assert.ok(sent.some(s => s.then !== P.MAN.NONE), 'a "then" chip for close turns (Stockton then Maiden Ln)');
+  assert.ok(arrived);
+  assert.ok(sent[sent.length - 1].flags & P.NAV_FLAG.ARRIVED);
+});
+
+test('three fixes off the route ask for a new one', () => {
+  const r = route();
+  let asked = null;
+  const n = new nav.Navigator({ route: r, imperial: false, send: () => {}, reroute: (pos, cb) => { asked = pos; cb(null, r); } });
+  n.update(r.points[0], 10);
+  const off = [r.points[0][0] + 0.004, r.points[0][1] + 0.004];   // ~500 m away
+  n.update(off, 10); n.update(off, 10);
+  assert.equal(asked, null);
+  n.update(off, 10);
+  assert.deepEqual(asked, off);
+});
+
+test('the driving map: a rotated cut puts you where the watch draws you', () => {
+  const zoom = 16, pos = [37.7749, -122.4194];
+  const p = mgeo.project(pos[0], pos[1], zoom);
+  // a fake 640 picture: all background, one marked pixel at your position
+  const t = { key: 'k', zoom, style: 'light', w: 640, h: 640, px: new Uint8Array(640 * 640), x0: Math.round(p[0]) - 320, y0: Math.round(p[1]) - 320 };
+  t.px.fill(0x3F);
+  const mx = Math.round(p[0]) - t.x0, my = Math.round(p[1]) - t.y0;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) t.px[(my + dy) * 640 + mx + dx] = 0x30;   // red
+  navmap._tiles().length = 0;
+  navmap._tiles().push(t);
+  return navmap.view({ pos, heading: 75, zoom, w: 240, h: 240, puckX: 120, puckY: 206, style: 'light', key: 'k' }).then(v => {
+    const at = (x, y) => { const b = v.img.data[y * v.img.stride + (x >> 1)]; return x & 1 ? b & 15 : b >> 4; };
+    const red = mapimage().PALETTES.light.indexOf(0x30);
+    assert.equal(at(120, 206), red);
+    assert.notEqual(at(120, 100), red);
+    const pk = navmap.puckIn(v, pos, 75);
+    assert.ok(Math.abs(pk.x - 120) <= 1 && Math.abs(pk.y - 206) <= 1, JSON.stringify(pk));
+    assert.equal(pk.head, 0);
+    // drive 100 m on at 75°: you move up the picture
+    const ahead = [pos[0] + 100 * Math.cos(75 * Math.PI / 180) / 111320, pos[1] + 100 * Math.sin(75 * Math.PI / 180) / (111320 * Math.cos(pos[0] * Math.PI / 180))];
+    const pk2 = navmap.puckIn(v, ahead, 75);
+    assert.ok(pk2.y < 206 - 30 && Math.abs(pk2.x - 120) < 3, JSON.stringify(pk2));
+  });
+});
+function mapimage() { return require('../src/pkjs/mapimage'); }
+
+test('a Static Maps tile carries the route near it, the destination and your key', () => {
+  const r = route();
+  const c = mgeo.project(r.points[0][0], r.points[0][1], 16);
+  const u = navmap.tileUrl({ zoom: 16, style: 'dark', mapsKey: 'KEY', route: r.points, slow: [], dest: [DEST.lat, DEST.lng] }, c);
+  assert.match(u, /size=640x640/);
+  assert.match(u, /path=color%3A0x55aaffff/);
+  assert.match(u, /markers=size%3Asmall/);
+  assert.match(u, /key=KEY$/);
+  assert.ok(u.length < 16000);
+  // only the part of the route near the picture
+  const runs = navmap.runsNear(r.points, c, 16, 200);
+  assert.ok(runs.length >= 1 && runs[0].length < r.points.length);
+});
+
+test('without a Maps key the roads are turned heading-up', () => {
+  const center = { lat: 37.7749, lon: -122.4194 };
+  const north = { lat: 37.7749 + 300 / 110540, lon: -122.4194 };
+  const proj = maps.projector(center, 450, 90);   // driving east: north is to the left
+  const q = proj(north);
+  assert.ok(q[0] < 128 - 60 && Math.abs(q[1] - 128) < 2, JSON.stringify(q));
+  const up = maps.projector(center, 450, 0)(north);
+  assert.ok(Math.abs(up[0] - 128) < 2 && up[1] < 128 - 60);
+});
+
+test('the drive session sends turn-by-turn and keeps the map coming', () => {
+  const sent = [];
+  global.Pebble = { sendAppMessage: (m, ok) => { sent.push(m); setImmediate(ok); } };
+  global.navigator = undefined;
+  const drive = require('../src/pkjs/drive');
+  const r = route();
+  const raw = directions.osrmRaw(osrm);
+  const start = { lat: r.points[0][0], lon: r.points[0][1] };
+  drive.start({ dest: null, mapsKey: '', imperial: true, style: 'light', platform: 'gabbro', roads: () => null, roadName: () => 'Market St' });
+  drive.feed(Object.assign({ acc: 8, speed: 12, heading: 45, t: Date.now() }, start));
+  return new Promise(res => setTimeout(res, 30)).then(() => {
+    const free = sent.filter(m => m.cmd === P.CMD.NAV).pop();
+    assert.ok(free.navFlags & P.NAV_FLAG.FREE);
+    assert.equal(free.navText, 'Market St');
+    assert.equal(free.navSpeed, '27 mph');
+    assert.ok(sent.some(m => m.cmd === P.CMD.MAP), 'roads map without a key');
+    drive.setDest({ name: 'Maiden Ln', lat: DEST.lat, lon: DEST.lng }, { raw, pts: [start], at: Date.now() });
+    drive.feed(Object.assign({ acc: 8, speed: 12, heading: 45, t: Date.now() + 1500 }, { lat: r.points[1][0], lon: r.points[1][1] }));
+    return new Promise(res => setTimeout(res, 30));
+  }).then(() => {
+    const m = sent.filter(x => x.cmd === P.CMD.NAV).pop();
+    assert.ok(!(m.navFlags & P.NAV_FLAG.FREE));
+    assert.match(m.navText, /Market St|10th St/);
+    assert.ok(m.navRemain.length > 3);
+    assert.equal(drive.status().to, 'Maiden Ln');
+    assert.equal(drive.status().routed, true);
+    drive.stop();
+    assert.equal(drive.active(), false);
+  });
+});
+
+test('driving shows the nav view, not cards', () => {
+  const l = C.compose({ ctx: P.CTX.DRIVE, now: Date.now(), drive: { to: 'Home' }, events: [] });
+  assert.equal(l.cards.length, 1);
+  assert.equal(l.cards[0].kind, P.KIND.NAV);
+  assert.equal(l.cards[0].size, P.SIZE.FULL);
+  assert.equal(l.cards[0].title, 'Home');
+});
+
+test('a cut-off card grows into the blank space below it; one that fits stays put', () => {
+  const now = Date.now();
+  const long = 'Knicks beat the Celtics 112-104; Brunson scored 38 and the Garden sold out for the first home playoff game since May.';
+  const l = C.compose({ ctx: P.CTX.IDLE, now, events: [], idleCards: 'weather', weather: { temp: 4, text: 'Cloudy', icon: 3, high: 6, low: 1 },
+                        feed: [{ title: 'Knicks win', body: long, icon: 'spark' }] });
+  const f = l.cards.find(c => c.id === C.ID.FEED);
+  const w = l.cards.find(c => c.id === C.ID.WEATHER);
+  assert.equal(f.size, P.SIZE.L, 'the long story takes three rows');
+  assert.equal(w.size, P.SIZE.S, 'weather fits in one');
+  assert.equal(f.body, long, 'and nothing is cut on the phone side (the watch scrolls what does not fit)');
+});
+
+test('the feed: personal question, cleaned cards, a different pair every 10 minutes', () => {
+  const feed = require('../src/pkjs/feed');
+  const now = new Date(2026, 11, 10, 15, 40).getTime();
+  const q = feed.personalQuestion({ now, ctx: 'idle', place: 'home', pos: { lat: 40.7128, lon: -74.006 },
+                                    weather: { temp: 4, text: 'Cloudy', high: 6, low: 1 }, events: [], recent: ['Knicks win'] });
+  assert.match(q, /Thursday Dec 10 2026, 15:40/);
+  assert.match(q, /at home \(near 40\.713, -74\.006\)/);
+  assert.match(q, /Already shown lately \(pick other things\): Knicks win/);
+  assert.match(q, /Reply with only this JSON/);
+  const cards = feed.clean({ cards: [
+    { title: 'Dinner: miso salmon', body: '**20 min**, you have salmon from Tuesday\'s FreshDirect order', icon: 'fork', until: '19:00' },
+    { title: 'Tree lighting', body: 'Bryant Park, 6pm tonight', icon: 'unknown' },
+    { title: 'No body' },
+    { title: 'Flu shot', body: 'CVS reminder from your email: book by Friday', icon: 'alert' }
+  ] }, now);
+  assert.equal(cards.length, 3);
+  assert.equal(cards[0].body, '20 min, you have salmon from Tuesday\'s FreshDirect order');
+  assert.equal(cards[1].icon, 'spark');
+  assert.equal(new Date(cards[0].until).getHours(), 19);
+  const a = feed.pick({ cards }, now, 2), b = feed.pick({ cards }, now + 600000, 2);
+  assert.equal(a.length, 2);
+  assert.notDeepEqual(a.map(c => c.title), b.map(c => c.title));
+  assert.equal(feed.pick({ cards }, new Date(2026, 11, 10, 19, 30).getTime(), 5).length, 2, 'dinner idea expires at 19:00');
+});
+
+test('with your Gemini account linked, the feed asks it (not the API) and shows what it says', () => {
+  const store = require('../src/pkjs/store');
+  const mygemini = require('../src/pkjs/mygemini');
+  const feed = require('../src/pkjs/feed');
+  const mem = {};
+  global.localStorage = { getItem: k => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } };
+  store.set({ myGemini: true, myGeminiCookies: '__Secure-1PSID=x', geminiKey: '' });
+  const realEnabled = mygemini.enabled, realAsk = mygemini.ask;
+  let asked = null;
+  mygemini.enabled = () => true;
+  mygemini.ask = q => { asked = q; return Promise.resolve({ text: '```json\n{"cards":[{"title":"Snow Saturday","body":"6-9 in. forecast; your ski trip to Hunter is on","icon":"mountain"}]}\n```', images: [] }); };
+  feed.forget();
+  return feed.get({ now: Date.now(), ctx: 'home', place: 'home', events: [] }).then(set => {
+    assert.match(asked, /I'm glancing at my smartwatch/);
+    assert.equal(set.source, 'my-gemini');
+    assert.equal(set.cards[0].title, 'Snow Saturday');
+    assert.equal(feed.status().cards, 1);
+  }).finally(() => { mygemini.enabled = realEnabled; mygemini.ask = realAsk; store.set({ myGemini: false, myGeminiCookies: '' }); });
+});

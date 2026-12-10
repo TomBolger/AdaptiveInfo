@@ -88,6 +88,48 @@
         },
         "reason": "To suggest running loops with your own GraphHopper key",
         "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "maps.googleapis.com",
+            "routes.googleapis.com"
+          ]
+        },
+        "reason": "To draw Google maps, routes with traffic and turn-by-turn directions with your own Google Maps key",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "router.project-osrm.org"
+          ]
+        },
+        "reason": "To find driving routes and turn-by-turn directions when you have no Google Maps key (OpenStreetMap)",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "photon.komoot.io"
+          ]
+        },
+        "reason": "To find the places in your calendar and settings on the map (OpenStreetMap)",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "gemini.google.com",
+            "accounts.google.com"
+          ]
+        },
+        "reason": "To ask your own signed-in Gemini account, if you link it in settings",
+        "required": false
       }
     ],
     "messageKeys": [
@@ -152,7 +194,20 @@
       "altOffset",
       "h24",
       "ampm",
-      "align"
+      "align",
+      "imgId",
+      "navText",
+      "navDist",
+      "navRemain",
+      "navEta",
+      "navMan",
+      "navThen",
+      "navFlags",
+      "navX",
+      "navY",
+      "navHead",
+      "navImg",
+      "navSpeed"
     ],
     "resources": {
       "media": [

@@ -173,4 +173,29 @@ function pack(img, style) {
   return { width: w, height: h, stride: stride, palette: (PALETTES[style] || PALETTES.light).map(function (c) { return 0xC0 | c; }), data: data };
 }
 
-module.exports = { decodePNG: decodePNG, pebbleColor: pebbleColor, pack: pack, PALETTES: PALETTES };
+// For the driving map, as in PebbleMaps' image.js: a big picture is turned into Pebble colours once
+// (toBase), and each watch view cut from it is packed with packBase.
+function toBase(img) {
+  var n = img.width * img.height, rgb = img.rgb, px = new Uint8Array(n);
+  for (var i = 0; i < n; i++) px[i] = pebbleColor(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+  return { width: img.width, height: img.height, px: px };
+}
+
+var palMaps = {};
+function packBase(px, w, h, style) {
+  var key = PALETTES[style] ? style : 'light';
+  var map = palMaps[key] || (palMaps[key] = paletteMap(key));
+  var stride = (w + 1) >> 1, data = new Uint8Array(stride * h);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      var v = map[px[y * w + x]], o = y * stride + (x >> 1);
+      if (x & 1) data[o] |= v; else data[o] |= v << 4;
+    }
+  }
+  return { width: w, height: h, stride: stride, palette: PALETTES[key].map(function (c) { return 0xC0 | c; }), data: data };
+}
+
+function background(style) { return (PALETTES[style] || PALETTES.light)[0]; }
+
+module.exports = { decodePNG: decodePNG, pebbleColor: pebbleColor, pack: pack, toBase: toBase, packBase: packBase,
+                   background: background, PALETTES: PALETTES };

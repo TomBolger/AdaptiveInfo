@@ -30,6 +30,7 @@ var DEFAULTS = {
   dbl: 'auto',             // auto | always | never  (double-shake to open the menu)
   units: 'auto',           // auto | metric | imperial
   idleCards: 'none',       // none | weather | next | both
+  feed: true,              // fill quiet moments with cards picked for you (feed.js)
   home: null,              // {lat, lon}
   work: null,
   workStart: 8,

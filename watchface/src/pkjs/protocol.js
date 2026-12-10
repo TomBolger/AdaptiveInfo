@@ -1,8 +1,8 @@
 // Protocol constants shared with the watch (keep in sync with src/c/common.h).
 
-var CMD = { BEGIN: 1, CARD: 2, COMMIT: 3, MAP: 4, CFG: 5, RAIL: 6, ALTS: 7, IMG: 8 };
+var CMD = { BEGIN: 1, CARD: 2, COMMIT: 3, MAP: 4, CFG: 5, RAIL: 6, ALTS: 7, IMG: 8, NAV: 9 };
 var EVT = { REFRESH: 1, DISMISS: 2, RESTORE: 3, PICK: 4, NONE: 5, HELLO: 9 };
-var KIND = { TEXT: 0, METRICS: 1, LIST: 2, MAP: 3 };
+var KIND = { TEXT: 0, METRICS: 1, LIST: 2, MAP: 3, NAV: 4 };
 var SIZE = { T: 0, Q: 1, S: 2, M: 3, L: 4, V3: 5, V4: 6, FULL: 7 };
 var CTX = { IDLE: 0, HOME: 1, DESK: 2, RUN: 3, WALK: 4, DRIVE: 5, SKI: 6, VENUE: 7, SLEEP: 8, TRAVEL: 9 };
 var CTX_NAMES = ['idle', 'home', 'desk', 'run', 'walk', 'drive', 'ski', 'venue', 'sleep', 'travel'];
@@ -22,6 +22,15 @@ var MS = {
   ROAD_MINOR: 0, ROAD_MAJOR: 1, HIGHWAY: 2, PATH: 3, PISTE_EASY: 4, PISTE_MID: 5, PISTE_HARD: 6,
   PISTE_EXPERT: 7, LIFT: 8, ROUTE: 9, TRAIL: 10, WATER: 11, TRAFFIC_OK: 12, TRAFFIC_SLOW: 13, TRAFFIC_JAM: 14
 };
+
+// Turn-by-turn (as in the author's PebbleMaps; keep in sync with src/c/common.h)
+var MAN = {
+  STRAIGHT: 0, SLIGHT_LEFT: 1, LEFT: 2, SHARP_LEFT: 3, UTURN_LEFT: 4,
+  SLIGHT_RIGHT: 5, RIGHT: 6, SHARP_RIGHT: 7, UTURN_RIGHT: 8,
+  RAMP_LEFT: 9, RAMP_RIGHT: 10, MERGE: 11, FORK_LEFT: 12, FORK_RIGHT: 13,
+  FERRY: 14, ROUNDABOUT_LEFT: 15, ROUNDABOUT_RIGHT: 16, DEPART: 17, ARRIVE: 18, NONE: 255
+};
+var NAV_FLAG = { ALERT_SOON: 1, ALERT_NOW: 2, ARRIVED: 4, REROUTING: 8, FREE: 16, NO_GPS: 32, NEAR: 128 };
 
 // Pebble 64-colour palette: 2 bits per channel.
 function rgb(r, g, b) { return 0xC0 | (r << 4) | (g << 2) | b; }
@@ -64,5 +73,5 @@ CTX_COLOR[CTX.TRAVEL] = COLOR.folly;
 
 module.exports = {
   CMD: CMD, EVT: EVT, KIND: KIND, SIZE: SIZE, CTX: CTX, CTX_NAMES: CTX_NAMES, ICON: ICON, MS: MS,
-  COLOR: COLOR, CTX_COLOR: CTX_COLOR, rgb: rgb, hex: hex, WIDGET: WIDGET
+  COLOR: COLOR, CTX_COLOR: CTX_COLOR, MAN: MAN, NAV_FLAG: NAV_FLAG, rgb: rgb, hex: hex, WIDGET: WIDGET
 };

@@ -20,6 +20,8 @@ var places = require('./places');
 var planner = require('./planner');
 var mygemini = require('./mygemini');
 var staticmap = require('./staticmap');
+var drive = require('./drive');
+var feed = require('./feed');
 var demo = require('./demo');
 var sender = require('./sender');
 
@@ -36,7 +38,7 @@ var S = {
   venues: [], venueCheckPos: null,
   run: null, route: null, routeTried: false,
   agent: { key: null, cards: [], error: null },
-  trip: null, plan: null, planError: null,
+  trip: null, plan: null, planError: null, feed: null,
   lastLayout: '', lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
   altActions: [],
   working: false,
@@ -227,6 +229,8 @@ function decide() {
 
 function onContextChange(from, to) {
   log('context ' + P.CTX_NAMES[from] + ' -> ' + P.CTX_NAMES[to] + ' (' + S.decision.reason + ')');
+  if (to === CTX.DRIVE) startDrive();
+  else if (drive.active()) { drive.stop(); S.lastImg = ''; S.lastMap = ''; }
   if (to === CTX.RUN && !S.run) S.run = { startedAt: now(), distM: 0, trail: S.pos ? [{ lat: S.pos.lat, lon: S.pos.lon }] : [], startSteps: S.steps };
   if (to !== CTX.RUN && from === CTX.RUN) { S.run = null; S.route = null; S.routeTried = false; }
   S.agent = { key: null, cards: [], error: null };
@@ -257,7 +261,33 @@ function contextData() {
     jobs.push(osm.skiMap(S.pos, 2500).then(function (m) { S.skiMap = m; }).catch(function (e) { log('ski map: ' + e.message); }));
   }
   jobs.push(planTrip());
+  if (ctx === CTX.DRIVE) jobs.push(pickDriveDest());
+  maybeFeed();
   return Promise.all(jobs).then(maybeAgent);
+}
+
+// ---- the feed: cards picked for you when nothing else needs the screen ---------------------------
+var FEED_CTX = {};
+FEED_CTX[CTX.IDLE] = 2; FEED_CTX[CTX.HOME] = 2; FEED_CTX[CTX.DESK] = 1; FEED_CTX[CTX.WALK] = 1;
+
+function placeNow() {
+  var s = settings();
+  if (!S.pos) return '';
+  if (s.home && geo.distance(s.home, S.pos) < 150) return 'home';
+  if (s.work && geo.distance(s.work, S.pos) < 200) return 'work';
+  return '';
+}
+
+// Doesn't hold up the beat: My Gemini can take half a minute. The cards show when they arrive.
+function maybeFeed() {
+  var ctx = S.decision.ctx;
+  if (!FEED_CTX[ctx]) return;
+  feed.get({ now: now(), ctx: P.CTX_NAMES[ctx], pos: S.pos, place: placeNow(), weather: S.weather,
+             events: calendar.upcoming(now(), 12 * 3600000) }).then(function (set) {
+    var before = JSON.stringify(S.feed && S.feed.cards);
+    S.feed = set;
+    if (set && JSON.stringify(set.cards) !== before) render();
+  }).catch(function (e) { log('feed: ' + e.message); });
 }
 
 // Once you've linked your Gemini account, a broken link is shown, not hidden.
@@ -291,6 +321,7 @@ function destination(trip) {
 
 function planTrip() {
   var s = settings();
+  if (S.decision.ctx === CTX.DRIVE) return Promise.resolve();   // the trip you're on stays
   if (TRIP_CTX.indexOf(S.decision.ctx) < 0 || !S.pos) { S.trip = null; return Promise.resolve(); }
   var events = planEvents();
   var planned = s.geminiKey
@@ -354,6 +385,57 @@ function sendImg(pic, force) {
   sender.sendAll(msgs, 'img');
 }
 
+// ---- driving ------------------------------------------------------------------------------------
+function platform() {
+  var info = typeof Pebble !== 'undefined' && Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
+  return info ? info.platform : 'gabbro';
+}
+
+function startDrive() {
+  var s = settings();
+  drive.start({
+    dest: null, mapsKey: s.mapsKey, imperial: units.imperial(), style: darkFace() ? 'dark' : 'light', platform: platform(),
+    onFix: function (fix) { updatePosition(fix); },
+    roads: function () { return S.roads; },
+    roadName: nearestRoadName
+  });
+  S.lastImg = 'drive';
+  S.driveDestTried = 0;
+  pickDriveDest();
+}
+
+// Where you're driving to: the trip you planned, else the next event with a place in the next
+// two hours, else home or work when you're heading that way.
+function pickDriveDest() {
+  if (!drive.active() || drive.dest()) return Promise.resolve();
+  var s = settings();
+  if (S.trip && S.trip.dest && S.trip.dest.pos) {
+    var r = S.trip.route;
+    if (r) r.at = S.trip.at;
+    drive.setDest({ name: S.trip.dest.name, lat: S.trip.dest.pos.lat, lon: S.trip.dest.pos.lon }, r);
+    return Promise.resolve();
+  }
+  var ev = calendar.upcoming(now(), 2 * 3600000).filter(function (e) { return e.location && e.start > now() - 10 * 60000; })[0];
+  if (ev && now() - (S.driveDestTried || 0) > 5 * 60000) {
+    S.driveDestTried = now();
+    return destination({ to: ev.location }).then(function (d) {
+      if (drive.active() && !drive.dest() && S.pos && geo.distance(d.pos, S.pos) > 300)
+        drive.setDest({ name: d.name || ev.title.slice(0, 20), lat: d.pos.lat, lon: d.pos.lon }, null);
+    }).catch(function (e) { log('drive dest: ' + e.message); });
+  }
+  if (!S.pos || S.heading == null) return Promise.resolve();
+  var best = null;
+  [['Home', s.home], ['Work', s.work]].forEach(function (c) {
+    if (!c[1]) return;
+    var d = geo.distance(S.pos, c[1]);
+    if (d < 1000) return;
+    var off = Math.abs(((geo.bearing(S.pos, c[1]) - S.heading + 540) % 360) - 180);
+    if (off < 40 && (!best || d < best.d)) best = { name: c[0], pos: c[1], d: d };
+  });
+  if (best) drive.setDest({ name: best.name, lat: best.pos.lat, lon: best.pos.lon }, null);
+  return Promise.resolve();
+}
+
 function agentRequest() {
   var ctx = S.decision.ctx, w = S.weather;
   var wx = w ? w.temp + '° ' + w.text + ', high ' + w.high + '°, wind ' + w.wind + (w.imperial ? ' mph' : ' km/h') : 'unknown';
@@ -402,6 +484,7 @@ function maybeAgent() {
 function mapFor(ctx) {
   if (!S.pos) return null;
   var layers = [], radius = 900, title = '', body = '';
+  if (ctx === CTX.DRIVE && drive.active()) return null;   // drive.js draws the driving map
   if (ctx === CTX.DRIVE) {
     layers = maps.roadLayers(S.roads);
     radius = 800;
@@ -467,14 +550,16 @@ function render(force) {
     speed: S.speed, run: S.run, venue: venue,
     ski: { name: S.ski && S.ski.name, lifts: nearestLifts() },
     map: m ? m.card : null, agent: S.agent.cards, idleCards: s.idleCards,
+    drive: drive.active() ? { to: drive.dest() ? drive.dest().name : '' } : null,
+    feed: FEED_CTX[ctx] ? feed.pick(S.feed, now(), FEED_CTX[ctx]) : [], linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
     trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd
   };
   var layout = composer.compose(data);
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
   if (hasMap) sendMap(m.bytes, force);
-  // the picture goes before the layout that shows it
-  sendImg(hasMap && m.pic ? m.pic : null, force);
+  // the picture goes before the layout that shows it (while driving, drive.js sends its own)
+  if (!drive.active()) sendImg(hasMap && m.pic ? m.pic : null, force);
   sendLayout(layout, force);
   sendAlts(alternatives(), force);
 }
@@ -508,6 +593,8 @@ function beat(force) {
   var fixP = wantFix ? geo.getPosition(moving()).catch(function (e) { log(e.message); return null; }) : Promise.resolve(null);
   fixP.then(function (fix) {
     updatePosition(fix);
+    var ds = drive._st();
+    if (fix && ds && (!ds.fix || fix.t - ds.fix.t > 30000)) drive.feed(fix);
     return refreshCommon();
   }).then(function () {
     decide();
@@ -537,6 +624,7 @@ function onEvent(evt, arg) {
       S.venueCheckPos = null;
       S.agent = { key: null, cards: [], error: null };
       store.setJson('ai.plan', null);
+      feed.forget();
       if (S.trip) S.trip.at = 0;
       if (settings().demo) { S.demoIndex++; showDemo(true); } else beat(true);
       break;
@@ -620,6 +708,7 @@ function status() {
     events: calendar.all().length,
     agent: { used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
     mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
+    drive: drive.status(), feed: feed.status(),
     plan: S.plan, trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
     version: '0.1.0'
   };

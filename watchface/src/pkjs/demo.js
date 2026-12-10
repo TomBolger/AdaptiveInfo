@@ -67,6 +67,9 @@ function schoolTrip(now) {
 var SCENES = [
   { name: 'Idle', ctx: CTX.IDLE, data: { idleCards: 'none' } },
   { name: 'Idle + cards', ctx: CTX.HOME, data: { idleCards: 'both' } },
+  { name: 'Picked for you', ctx: CTX.HOME, data: { idleCards: 'none', feed: [
+    { title: 'Dinner idea', icon: 'fork', body: 'Sheet-pan miso salmon with broccoli: 25 minutes, and you bought salmon on Tuesday. Rice is in the pantry.' },
+    { title: 'Tree lighting tonight', icon: 'pin', body: 'Bryant Park, 6pm, a 12 min walk from you. Free, no tickets.' }] } },
   { name: 'Desk', ctx: CTX.DESK, data: {} },
   { name: 'School run', ctx: CTX.DESK, data: { events: [], trip: 'school',
     tripWeather: { temp: 38, feels: 31, icon: P.ICON.RAIN, text: 'Light rain', pop: 70, wind: 14 } },

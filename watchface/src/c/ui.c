@@ -157,6 +157,26 @@ static void pill(GContext *ctx, const char *s, GRect box, GColor fill, bool cent
   text(ctx, s, FONT_KEY_GOTHIC_14_BOLD, GRect(x + 6, box.origin.y + 1, sz.w + 2, 18), GTextAlignmentLeft, GColorWhite);
 }
 
+// The phone's polylines (a 256-unit square) drawn S pixels across, centred on (cx, cy).
+void ui_map_lines(GContext *ctx, GRect clip, int cx, int cy, int S) {
+  for (int pass = 0; pass < 2; pass++) {   // majors, routes and lifts over minors
+    for (int i = 0; i + 1 < g.map_len;) {
+      int st = g.map[i], n = g.map[i + 1];
+      const uint8_t *p = &g.map[i + 2];
+      i += 2 + n * 2;
+      if (i > g.map_len) break;
+      bool top = st == MS_ROAD_MAJOR || st == MS_HIGHWAY || st == MS_ROUTE || st == MS_TRAIL || st == MS_LIFT || st >= MS_TRAFFIC_OK;
+      if (top != (pass == 1)) continue;
+      map_style(ctx, st);
+      for (int k = 0; k + 1 < n; k++) {
+        int x0 = cx + ((int)p[k * 2] - 128) * S / 256, y0 = cy + ((int)p[k * 2 + 1] - 128) * S / 256;
+        int x1 = cx + ((int)p[k * 2 + 2] - 128) * S / 256, y1 = cy + ((int)p[k * 2 + 3] - 128) * S / 256;
+        if (clip_line(clip, &x0, &y0, &x1, &y1)) graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x1, y1));
+      }
+    }
+  }
+}
+
 static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
   bool snow = false;
   for (int i = 0; i + 1 < g.map_len;) {
@@ -185,22 +205,7 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
     graphics_context_set_compositing_mode(ctx, GCompOpAssign);
     graphics_draw_bitmap_in_rect(ctx, g.img, at);
   }
-  for (int pass = 0; pass < 2 && !picture; pass++) {   // majors, routes and lifts over minors
-    for (int i = 0; i + 1 < g.map_len;) {
-      int st = g.map[i], n = g.map[i + 1];
-      const uint8_t *p = &g.map[i + 2];
-      i += 2 + n * 2;
-      if (i > g.map_len) break;
-      bool top = st == MS_ROAD_MAJOR || st == MS_HIGHWAY || st == MS_ROUTE || st == MS_TRAIL || st == MS_LIFT || st >= MS_TRAFFIC_OK;
-      if (top != (pass == 1)) continue;
-      map_style(ctx, st);
-      for (int k = 0; k + 1 < n; k++) {
-        int x0 = cx + ((int)p[k * 2] - 128) * S / 256, y0 = cy + ((int)p[k * 2 + 1] - 128) * S / 256;
-        int x1 = cx + ((int)p[k * 2 + 2] - 128) * S / 256, y1 = cy + ((int)p[k * 2 + 3] - 128) * S / 256;
-        if (clip_line(clip, &x0, &y0, &x1, &y1)) graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x1, y1));
-      }
-    }
-  }
+  if (!picture) ui_map_lines(ctx, clip, cx, cy, S);
   GColor accent = color8(c->color);
   if (picture) {
     // Google drew the route and its ends.
@@ -315,35 +320,109 @@ static int line(GContext *ctx, GRect rc, int y, const char *s, const char *font,
   return y + h;
 }
 
-// Wrapped text from row y down to `bottom`, a line at a time so each fits the shape.
+// ---- Scrolling --------------------------------------------------------------------------
+// Text that doesn't fit its card scrolls up a line at a time (a one-line body, a word at a time),
+// pauses at the end, and returns to the top: once when the cards change, then every other minute.
+#define SCROLL_MS 2200
+static int s_scroll;          // steps into the current pass
+static int s_scroll_need;     // most steps any card needs (worked out as cards are drawn)
+static AppTimer *s_scroll_timer;
+
+static void scroll_tick(void *ctx) {
+  s_scroll_timer = NULL;
+  if (s_scroll_need <= 0 || s_scroll > s_scroll_need) {   // done (after a pause at the end)
+    if (s_scroll) { s_scroll = 0; ui_dirty(); }
+    return;
+  }
+  s_scroll++;
+  ui_dirty();
+  s_scroll_timer = app_timer_register(SCROLL_MS, scroll_tick, NULL);
+}
+
+static void scroll_pass(int delay) {
+  if (s_scroll_timer) return;
+  s_scroll = 0;
+  s_scroll_timer = app_timer_register(delay, scroll_tick, NULL);
+}
+
+static void scroll_needs(int n) { if (n > s_scroll_need) s_scroll_need = n; }
+
+// Characters of p (whole words) that fit in width w; 0 if not even one word does.
+static int fit(const char *p, GFont f, int w) {
+  char buf[BODY_LEN];
+  int n = strlen(p), best = 0;
+  for (int i = 1; i <= n; i++) {
+    if (p[i] != ' ' && p[i] != 0 && p[i] != '\n') continue;
+    if (i >= (int)sizeof buf) break;
+    memcpy(buf, p, i); buf[i] = 0;
+    GSize sz = graphics_text_layout_get_content_size(buf, f, GRect(0, 0, 400, 40), GTextOverflowModeFill, GTextAlignmentLeft);
+    if (sz.w > w && best) break;
+    best = i;
+    if (p[i] == '\n') break;
+  }
+  return best;
+}
+
+static const char *next_line(const char *p, GFont f, int w) {
+  int n = fit(p, f, w);
+  if (!n) n = strlen(p) < BODY_LEN - 1 ? (int)strlen(p) : BODY_LEN - 1;
+  p += n;
+  while (*p == ' ' || *p == '\n') p++;
+  return p;
+}
+
+// Wrapped text from row y down to `bottom`, a line at a time so each fits the shape. What
+// doesn't fit scrolls.
 static void para(GContext *ctx, GRect rc, int y, int bottom, const char *s, const char *font, GColor col) {
   int h = font_h(font), lh = h + 6;
   GFont f = fonts_get_system_font(font);
+  int rows = 0;
+  for (int yy = y; yy + h <= bottom; yy += lh) rows++;
+  if (rows <= 0 || !*s) return;
+  // Lay it all out at these rows' widths (past the last row, at the last row's) to see how far over it runs.
+  const char *starts[24];
+  int lines = 0;
+  for (const char *p = s; *p && lines < 24; lines++) {
+    starts[lines] = p;
+    int r = lines < rows ? lines : rows - 1;
+    p = next_line(p, f, geom_content(rc, y + r * lh, h, PAD).size.w);
+  }
+  int over = lines - rows;
+  if (over > 0) scroll_needs(over);
+  const char *p = starts[over > 0 ? (s_scroll < over ? s_scroll : over) : 0];
   char buf[BODY_LEN];
-  const char *p = s;
-  while (*p && y + h <= bottom) {
+  for (int r = 0; r < rows && *p; r++, y += lh) {
     GRect c = geom_content(rc, y, h, PAD);
-    // Longest run of words that fits this line's width.
-    int n = strlen(p), best = 0;
-    for (int i = 1; i <= n; i++) {
-      if (p[i] != ' ' && p[i] != 0 && p[i] != '\n') continue;
-      if (i >= (int)sizeof buf) break;
-      memcpy(buf, p, i); buf[i] = 0;
-      GSize sz = graphics_text_layout_get_content_size(buf, f, GRect(0, 0, 400, 40), GTextOverflowModeFill, GTextAlignmentLeft);
-      if (sz.w > c.size.w && best) break;
-      best = i;
-      if (p[i] == '\n') break;
-    }
-    if (!best) best = n < (int)sizeof buf - 1 ? n : (int)sizeof buf - 1;
-    bool last = y + h + lh > bottom;
-    int len = last ? (n < (int)sizeof buf - 1 ? n : (int)sizeof buf - 1) : best;
+    const char *q = next_line(p, f, c.size.w);
+    // the last row takes the rest, cut with an ellipsis if there's still more
+    int len = r == rows - 1 ? (int)strlen(p) : (int)(q - p);
+    if (len >= (int)sizeof buf) len = sizeof buf - 1;
     memcpy(buf, p, len); buf[len] = 0;
     text(ctx, buf, font, GRect(c.origin.x, y - font_dy(font), c.size.w, lh + 4), GTextAlignmentLeft, col);
-    p += best;
-    while (*p == ' ' || *p == '\n') p++;
-    y += lh;
-    if (last) break;
+    p = q;
   }
+}
+
+// One line that may be too long: it scrolls along a word at a time.
+static int line_scroll(GContext *ctx, GRect rc, int y, const char *s, const char *font, GTextAlignment al,
+                       GColor col, int x_from) {
+  int h = font_h(font);
+  GRect c = geom_content(rc, y, h, PAD);
+  if (x_from > c.origin.x) { c.size.w -= x_from - c.origin.x; c.origin.x = x_from; }
+  GFont f = fonts_get_system_font(font);
+  const char *p = s;
+  int words = 0;
+  while (*p && words < 40 &&
+         graphics_text_layout_get_content_size(p, f, GRect(0, 0, 600, 40), GTextOverflowModeFill, GTextAlignmentLeft).w > c.size.w) {
+    while (*p && *p != ' ') p++;
+    while (*p == ' ') p++;
+    words++;
+  }
+  if (words) scroll_needs(words);
+  int skip = s_scroll < words ? s_scroll : words;
+  p = s;
+  for (int k = 0; k < skip && *p; k++) { while (*p && *p != ' ') p++; while (*p == ' ') p++; }
+  return line(ctx, rc, y, p, font, al, col, x_from);
 }
 
 // Icon disc and title across the top of a card. Returns the row below it.
@@ -381,6 +460,11 @@ static void draw_card(GContext *ctx, Card *c) {
     }
   }
   if (c->kind == KIND_MAP) { draw_map(ctx, rc, c, full); return; }
+  if (c->kind == KIND_NAV) {
+    if (g.animating && c->phase != PH_STATIC) ui_card_shape(ctx, rc, accent, ui_fg());   // still opening
+    else nav_draw(ctx, rc, c);
+    return;
+  }
 
   GColor fg = ui_fg(), tc = card_title(accent);
   ui_card_shape(ctx, rc, ui_bg(), fg);
@@ -411,7 +495,7 @@ static void draw_card(GContext *ctx, Card *c) {
       else { b = left; }
     }
     if (sz == SZ_T || !a[0]) {
-      line(ctx, rc, mid - 7, b[0] ? b : a, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, fg, x);
+      line_scroll(ctx, rc, mid - 7, b[0] ? b : a, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, fg, x);
     } else {
       line(ctx, rc, mid - 13, a, FONT_KEY_GOTHIC_14_BOLD, GTextAlignmentLeft, tc, x);
       if (c->kind == KIND_LIST && right[0]) {
@@ -423,7 +507,7 @@ static void draw_card(GContext *ctx, Card *c) {
         text(ctx, right, FONT_KEY_GOTHIC_18_BOLD, GRect(rx, mid + 2 - 6, rs.w + 2, 24), GTextAlignmentRight, tc);
         if (rx - 4 > x) text(ctx, b, FONT_KEY_GOTHIC_18_BOLD, GRect(x, mid + 2 - 6, rx - 4 - x, 24), GTextAlignmentLeft, fg);
       } else {
-        line(ctx, rc, mid + 2, b, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, fg, x);
+        line_scroll(ctx, rc, mid + 2, b, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, fg, x);
       }
     }
     return;
@@ -509,6 +593,7 @@ static void draw_rail(GContext *ctx) {
 
 // ---- Canvas -------------------------------------------------------------------------------
 static void canvas_update(Layer *layer, GContext *ctx) {
+  s_scroll_need = 0;
   graphics_context_set_fill_color(ctx, ui_bg());
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
   graphics_context_set_antialiased(ctx, true);
@@ -520,9 +605,11 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       if (!c->used || ((c->phase == PH_EXIT) != (pass == 0))) continue;
       draw_card(ctx, c);
     }
-  draw_rail(ctx);
-  status_draw(ctx);
-  clock_draw(ctx);
+  if (!nav_showing()) {   // the driving view has its own clock
+    draw_rail(ctx);
+    status_draw(ctx);
+    clock_draw(ctx);
+  }
   menu_draw(ctx);
 }
 
@@ -590,6 +677,7 @@ void ui_apply_layout(void) {
     } else {
       c = alloc_slot();
       if (!c) continue;
+      if (p->kind == KIND_NAV) g.nav.have = false;   // a new drive: no stale turn from the last one
       *c = *p;
       c->used = true;
       c->phase = PH_ENTER;
@@ -608,6 +696,7 @@ void ui_apply_layout(void) {
   g.time_mode_from = g.time_mode;
   g.time_mode = full ? 2 : (g.pending_count > 0 ? 1 : 0);
   anim_start();
+  scroll_pass(4000);   // after the cards have settled
 }
 
 void ui_dismiss_all(void) {
@@ -638,6 +727,7 @@ static void tick(struct tm *t, TimeUnits changed) {
       (t->tm_min == 0 || (g.cfg.hourly == 2 && t->tm_min == 30)))
     vibes_short_pulse();
   ui_dirty();
+  if (t->tm_min % 2 == 0) scroll_pass(1500);
   comm_send_heartbeat();
 }
 
@@ -656,6 +746,7 @@ void ui_init(Window *w) {
 
 void ui_deinit(void) {
   tick_timer_service_unsubscribe();
+  if (s_scroll_timer) { app_timer_cancel(s_scroll_timer); s_scroll_timer = NULL; }
   icons_deinit();
   clock_deinit();
   layer_destroy(s_canvas);

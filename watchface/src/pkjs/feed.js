@@ -1,0 +1,129 @@
+// The feed: when nothing else needs the screen, a few cards picked for you right now: a headline
+// you'd care about, an idea for dinner, something on nearby, a reminder from your email.
+//
+// Who picks: your own Gemini account when you've linked it (mygemini.js). It knows you (saved
+// info, past chats, Gmail, Keep, Maps places) and searches the web, so it can be personal and
+// current. Otherwise your Gemini API key with Google Search, told only what you wrote in "About
+// me". Otherwise nothing: no invented cards.
+var agent = require('./agent');
+var mygemini = require('./mygemini');
+var store = require('./store');
+
+var CACHE = 'ai.feed';
+var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 'home', 'briefcase', 'walk', 'run', 'clock', 'mountain', 'moon'];
+var REFRESH_MIN = 50;      // a new set this often
+var RETRY_MIN = 15;        // after a failure
+
+var JSON_SHAPE = '{"cards":[{"title":"<=24 characters","body":"<=160 characters","icon":"' + ICONS.join('|') + '","until":"HH:MM or null"}]}';
+
+var SYSTEM = [
+  'You pick what a smartwatch face shows its wearer when nothing urgent is going on. Pick 4 different things they',
+  'would genuinely want to glance at right now, given the time, where they are and what you know about them: e.g. a',
+  'news headline in their interests, an idea for dinner, something happening nearby today or this weekend, a timely',
+  'reminder. Be specific: names, places, times, numbers. Use Google Search for anything current. No greetings, no',
+  'filler, no emoji, no markdown, nothing you are unsure is true. Reply with JSON only: ' + JSON_SHAPE + '.',
+  '"until" is when a card stops being useful (24h local), or null.'
+].join(' ');
+
+function hhmm(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
+
+var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// d: { now, ctx, pos {lat, lon}, place ('home'|'work'|''), weather, events, recent [titles shown lately] }
+function situation(d) {
+  var t = new Date(d.now), lines = [];
+  lines.push('It is ' + DAYS[t.getDay()] + ' ' + t.toDateString().slice(4) + ', ' + hhmm(d.now) + '.');
+  var where = d.place === 'home' ? 'at home' : d.place === 'work' ? 'at work' : d.ctx === 'walk' ? 'out walking' : 'out';
+  lines.push('I am ' + where + (d.pos ? ' (near ' + d.pos.lat.toFixed(3) + ', ' + d.pos.lon.toFixed(3) + ')' : '') + '.');
+  if (d.weather) lines.push('Weather: ' + d.weather.temp + '° ' + d.weather.text + ', high ' + d.weather.high + '°, low ' + d.weather.low + '°.');
+  var ev = (d.events || []).slice(0, 4).map(function (e) { return hhmm(e.start) + ' ' + e.title + (e.location ? ' @ ' + e.location : ''); });
+  lines.push('Next on my calendar: ' + (ev.length ? ev.join('; ') : 'nothing') + '.');
+  if (d.recent && d.recent.length) lines.push('Already shown lately (pick other things): ' + d.recent.slice(0, 8).join('; ') + '.');
+  return lines.join(' ');
+}
+
+// What we ask your own Gemini account: written as you would type it into the Gemini app.
+function personalQuestion(d) {
+  return 'I\'m glancing at my smartwatch. ' + situation(d) + ' Using what you know about me (my interests, my plans, my ' +
+    'email, where I live and the places I go), pick 4 different things I\'d actually want to see on my watch right now: ' +
+    'e.g. a news headline I\'d care about, an idea for dinner tonight, something happening near me today or this weekend, ' +
+    'a reminder from my email or notes. Be specific (names, times, places) and only say what you know is true. Reply with ' +
+    'only this JSON and nothing else: ' + JSON_SHAPE;
+}
+
+function clean(obj, now) {
+  var list = obj && Array.isArray(obj.cards) ? obj.cards : [];
+  return list.filter(function (c) { return c && c.title && c.body; }).slice(0, 6).map(function (c) {
+    var until = null, m = /^(\d{1,2}):(\d\d)$/.exec(String(c.until || ''));
+    if (m) {
+      var t = new Date(now); t.setHours(+m[1], +m[2], 0, 0);
+      if (t.getTime() < now - 3600000) t.setDate(t.getDate() + 1);
+      until = t.getTime();
+    }
+    var icon = String(c.icon || '').toLowerCase();
+    return {
+      title: String(c.title).replace(/\s+/g, ' ').trim().slice(0, 31),
+      body: String(c.body).replace(/\s+/g, ' ').replace(/\*\*/g, '').trim().slice(0, 255),
+      icon: ICONS.indexOf(icon) >= 0 ? icon : 'spark',
+      until: until
+    };
+  });
+}
+
+function source() {
+  if (mygemini.enabled()) return 'my-gemini';
+  if (store.get().geminiKey) return 'api';
+  return null;
+}
+
+var inflight = null;
+
+// Resolves the current set {at, source, cards, error}; asks for a new one when stale.
+function get(d) {
+  var src = source(), hit = store.getJson(CACHE, null);
+  if (!src || store.get().feed === false) return Promise.resolve(null);
+  var fresh = hit && hit.source === src && d.now - hit.at < (hit.error ? RETRY_MIN : REFRESH_MIN) * 60000 &&
+              (hit.place || '') === (d.place || '');
+  if (fresh || (hit && hit.source === src && d.now - hit.at < 10 * 60000)) return Promise.resolve(hit);
+  if (inflight) return inflight;
+  var recent = (hit && hit.cards || []).map(function (c) { return c.title; });
+  var q = Object.assign({}, d, { recent: recent });
+  var ask = src === 'my-gemini'
+    ? mygemini.ask(personalQuestion(q)).then(function (r) { return agent.extractJson(r.text); })
+    : agent.ask(SYSTEM, situation(q) + (store.get().profile ? ' About me: ' + String(store.get().profile).slice(0, 1200) : ''),
+                { search: true, maxTokens: 900 });
+  inflight = ask.then(function (obj) {
+    var cards = clean(obj, d.now);
+    var set = { at: d.now, source: src, place: d.place || '', cards: cards.length ? cards : (hit && hit.cards) || [],
+                error: cards.length ? null : 'no cards in the answer' };
+    store.setJson(CACHE, set);
+    inflight = null;
+    return set;
+  }, function (e) {
+    var set = { at: d.now, source: src, place: d.place || '', cards: (hit && hit.cards) || [], error: e.message };
+    store.setJson(CACHE, set);
+    inflight = null;
+    return set;
+  });
+  return inflight;
+}
+
+// The cards to show now: still-useful ones, `n` at a time, a different pair every 10 minutes.
+function pick(set, now, n) {
+  if (!set || !set.cards) return [];
+  var live = set.cards.filter(function (c) { return !c.until || c.until > now; });
+  if (live.length <= n) return live;
+  var start = Math.floor(now / 600000) * n % live.length, out = [];
+  for (var i = 0; i < n; i++) out.push(live[(start + i) % live.length]);
+  return out;
+}
+
+function status() {
+  var hit = store.getJson(CACHE, null);
+  return { source: source(), at: hit ? hit.at : null, cards: hit ? hit.cards.length : 0, error: hit ? hit.error : null };
+}
+
+function forget() { store.setJson(CACHE, null); }
+
+module.exports = { get: get, pick: pick, clean: clean, situation: situation, personalQuestion: personalQuestion,
+                   status: status, forget: forget, SYSTEM: SYSTEM };

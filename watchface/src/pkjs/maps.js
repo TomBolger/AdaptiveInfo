@@ -6,10 +6,13 @@ var P = require('./protocol');
 var MAX_BYTES = 4000;   // keep in sync with MAP_MAX in common.h
 var MAX_POINTS = 120;
 
-function projector(center, radius) {
+// heading (degrees): turn the map so that direction points up (the driving view).
+function projector(center, radius, heading) {
   var kx = Math.cos(center.lat * Math.PI / 180) * 111320, ky = 110540;
+  var a = (heading || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
   return function (p) {
-    return [128 + (p.lon - center.lon) * kx / radius * 128, 128 - (p.lat - center.lat) * ky / radius * 128];
+    var x = (p.lon - center.lon) * kx / radius * 128, y = -(p.lat - center.lat) * ky / radius * 128;
+    return [128 + x * c + y * s, 128 - x * s + y * c];
   };
 }
 
@@ -76,7 +79,7 @@ function quantize(run) {
 // layers: [{ style, pts: [{lat, lon}] }] in priority order (most important first).
 function encode(center, radius, layers, opts) {
   var tol = (opts && opts.tolerance) || 1.0;
-  var proj = projector(center, radius);
+  var proj = projector(center, radius, opts && opts.heading);
   var bytes = [];
   for (var li = 0; li < layers.length; li++) {
     var layer = layers[li];

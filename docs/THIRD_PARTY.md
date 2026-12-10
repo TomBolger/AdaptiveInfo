@@ -25,3 +25,12 @@ github.com/HanaokaYuzu/Gemini-API documents; no code from that project (AGPL-3.0
 `watchface/src/pkjs/mapimage.js` and `staticmap.js` are ported from the author's own PebbleMaps
 (`image.js`, `geo.js`, `google.js`). PNG inflate uses the npm package `tiny-inflate` (MIT), bundled
 into the PBW. The pictures come from Google's Maps Static API with the user's own key.
+
+## Turn-by-turn
+
+`watchface/src/pkjs/nav.js`, `brief.js`, `navfmt.js`, `mgeo.js` and `navmap.js`, and in
+`watchface/src/c/nav.c` the maneuver arrows (`maneuver_draw`), the position arrow (`draw_puck`) and
+the navigation layout, are ported from the author's own PebbleMaps (`nav.js`, `brief.js`,
+`format.js`, `geo.js`, `tiles.js`, `ui.c`, `win_nav.c`). Routes come from Google's Routes API (the
+user's key) or the public OSRM demo server (router.project-osrm.org, OpenStreetMap data, ODbL).
+`watchface/tests/fixtures/osrm-sf.json` is one OSRM answer, kept for tests.

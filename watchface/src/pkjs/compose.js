@@ -4,7 +4,7 @@ var P = require('./protocol');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
 var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
-           STEPS: 11, TRIP: 12, TRIP_WX: 13, INSIGHT: 14, AGENT: 20 };
+           STEPS: 11, TRIP: 12, TRIP_WX: 13, INSIGHT: 14, NAV: 15, AGENT: 20, FEED: 30 };
 
 // ---- formatting ------------------------------------------------------------------
 function clock(ms, twelve) {
@@ -62,7 +62,7 @@ function items(pairs) {
 function card(o) {
   return {
     id: o.id, kind: o.kind || KIND.TEXT, size: o.size, icon: o.icon || 0, color: o.color || COLOR.cerulean,
-    title: trim(o.title, 31), body: trim(o.body, 127), items: trim(o.items || '', 199),
+    title: trim(o.title, 31), body: trim(o.body, 255), items: trim(o.items || '', 199),
     value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null
   };
 }
@@ -108,6 +108,22 @@ function agentCards(list, color) {
     var icon = ICON[(a.icon || 'SPARK').toUpperCase()] || ICON.SPARK;
     return card({ id: ID.AGENT + i, size: size, icon: icon, color: color || COLOR.yellow, title: a.title, body: a.body, prio: 4 - i, fallback: SIZE.S });
   });
+}
+
+// Picked-for-you cards (feed.js): sized to what they say; the packer may grow or shrink them.
+function feedCards(list, color, prio) {
+  return (list || []).map(function (f, i) {
+    var n = String(f.body || '').length;
+    var size = n <= 34 ? SIZE.S : n <= 100 ? SIZE.M : SIZE.L;
+    return card({ id: ID.FEED + i, size: size, icon: ICON[String(f.icon || 'spark').toUpperCase()] || ICON.SPARK,
+                  color: color || COLOR.yellow, title: f.title, body: f.body, prio: (prio || 4) - i * 0.5, fallback: SIZE.S });
+  });
+}
+
+function insightCard(ins) {
+  if (!ins) return null;
+  return card({ id: ID.INSIGHT, size: SIZE.S, icon: ICON[String(ins.icon).toUpperCase()] || ICON.SPARK, color: COLOR.yellow,
+                title: ins.title, body: ins.body, prio: 4 });
 }
 
 function mapCard(m, size, color, prio) {
@@ -165,9 +181,9 @@ function build(d) {
       else if (!real.length) add(noMeetings(d.workEnd, now, twelve));
       add(trip);
       if (d.trip) add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp));
-      if (d.insight) add(card({ id: ID.INSIGHT, size: SIZE.S, icon: ICON[String(d.insight.icon).toUpperCase()] || ICON.SPARK, color: COLOR.yellow,
-                               title: d.insight.title, body: d.insight.body, prio: 4 }));
+      add(insightCard(d.insight));
       agentCards(d.agent, COLOR.purple).forEach(add);
+      feedCards(d.feed, COLOR.purple, 3).forEach(add);
       break;
     }
 
@@ -188,9 +204,17 @@ function build(d) {
       add(weatherCard(d.weather, SIZE.S));
       add(nextEventCard(upcoming, now, twelve));
       agentCards(d.agent, COLOR.jaeger).forEach(add);
+      feedCards(d.feed, COLOR.jaeger, 3).forEach(add);
       break;
 
     case CTX.DRIVE: {
+      // The driving view: turn-by-turn and the moving map arrive as NAV messages (drive.js);
+      // this card only says where you're going.
+      if (d.drive) {
+        add(card({ id: ID.NAV, kind: KIND.NAV, size: SIZE.FULL, icon: ICON.CAR, color: P.CTX_COLOR[CTX.DRIVE],
+                   title: d.drive.to || '', prio: 10 }));
+        break;
+      }
       var m = d.map ? Object.assign({}, d.map) : { title: 'Driving' };
       if (!m.body) m.body = speedText(d.speed, imp);
       add(mapCard(m, SIZE.FULL, P.CTX_COLOR[CTX.DRIVE], 10));
@@ -239,6 +263,8 @@ function build(d) {
       var idle = d.idleCards || 'none';
       var homeTrip = tripCard(d.trip, d.map, now, twelve);
       if (homeTrip) { add(homeTrip); add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp)); }
+      if (d.linkTrouble) add(insightCard(d.linkTrouble));
+      feedCards(d.feed, COLOR.cerulean, 5).forEach(add);
       if (idle === 'weather' || idle === 'both') add(weatherCard(d.weather, SIZE.S));
       if (idle === 'next' || idle === 'both') add(nextEventCard(upcoming.filter(function (e) { return e.start - now < 3 * 3600000; }), now, twelve));
       break;
@@ -281,9 +307,59 @@ function pack(cards) {
       }
     }
   });
+  grow(placed, grid);
   // Show in reading order (top to bottom), which is also the rail icon order.
   placed.sort(function (a, b) { return a.row - b.row || a.col - b.col; });
   return placed;
+}
+
+// About how many characters of body each size shows (Gothic 18 on the round face's mandorla).
+var ROOM = {};
+ROOM[SIZE.T] = 10; ROOM[SIZE.Q] = 30; ROOM[SIZE.S] = 24; ROOM[SIZE.M] = 75; ROOM[SIZE.L] = 150; ROOM[SIZE.V3] = 50; ROOM[SIZE.V4] = 70;
+
+function demand(c) {
+  if (c.kind === KIND.MAP || c.kind === KIND.METRICS) return 0;
+  var n = String(c.body || '').length + String(c.items || '').length;
+  return n / (ROOM[c.size] || 24);
+}
+
+// Bigger shapes a card can take, and which way: [size, cols, rows, dCol, dRow] (d: where it starts).
+var GROW = {};
+GROW[SIZE.S] = [[SIZE.M, 2, 2, 0, 0], [SIZE.M, 2, 2, 0, -1]];
+GROW[SIZE.M] = [[SIZE.L, 2, 3, 0, 0], [SIZE.L, 2, 3, 0, -1]];
+GROW[SIZE.T] = [[SIZE.Q, 1, 2, 0, 0], [SIZE.Q, 1, 2, 0, -1], [SIZE.S, 2, 1, 0, 0], [SIZE.S, 2, 1, -1, 0]];
+GROW[SIZE.Q] = [[SIZE.M, 2, 2, 0, 0], [SIZE.M, 2, 2, -1, 0], [SIZE.V3, 1, 3, 0, 0], [SIZE.V3, 1, 3, 0, -1]];
+GROW[SIZE.V3] = [[SIZE.L, 2, 3, 0, 0], [SIZE.L, 2, 3, -1, 0], [SIZE.V4, 1, 4, 0, -1], [SIZE.V4, 1, 4, 0, 0]];
+
+// Fill blank space: cards that have more to say than fits take the empty cells next to them, the
+// most cut-off first. Cards that already fit stay as they are (a big empty card helps no one).
+function grow(placed, grid) {
+  function cellsFree(c0, r0, cols, rows, self) {
+    if (c0 < 0 || r0 < 0 || c0 + cols > 2 || r0 + rows > 4) return false;
+    for (var y = r0; y < r0 + rows; y++) for (var x = c0; x < c0 + cols; x++) {
+      var mine = x >= self.col && x < self.col + UNITS[self.size][0] && y >= self.row && y < self.row + UNITS[self.size][1];
+      if (grid[y][x] && !mine) return false;
+    }
+    return true;
+  }
+  function set(c, v) { var u = UNITS[c.size]; for (var y = c.row; y < c.row + u[1]; y++) for (var x = c.col; x < c.col + u[0]; x++) grid[y][x] = v; }
+  for (var round = 0; round < 6; round++) {
+    var order = placed.slice().sort(function (a, b) { return demand(b) - demand(a) || b.prio - a.prio; });
+    var grew = false;
+    for (var i = 0; i < order.length && !grew; i++) {
+      var c = order[i], opts = demand(c) > 1 ? GROW[c.size] || [] : [];
+      for (var k = 0; k < opts.length; k++) {
+        var o = opts[k], col = c.col + o[3], row = c.row + o[4];
+        if (!cellsFree(col, row, o[1], o[2], c)) continue;
+        set(c, 0);
+        c.size = o[0]; c.col = col; c.row = row;
+        set(c, 1);
+        grew = true;
+        break;
+      }
+    }
+    if (!grew) break;
+  }
 }
 
 function compose(d) {
@@ -291,4 +367,4 @@ function compose(d) {
   return { ctx: d.ctx, railColor: P.CTX_COLOR[d.ctx] || COLOR.cerulean, cards: cards };
 }
 
-module.exports = { compose: compose, build: build, pack: pack, ID: ID, tripCard: tripCard, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };
+module.exports = { compose: compose, build: build, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };

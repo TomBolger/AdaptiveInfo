@@ -76,6 +76,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   <div class="row"><label for="w2">Bottom</label><select id="w2" class="widget"></select></div>
   <div class="row"><label for="idleCards">Cards anyway</label>
     <select id="idleCards"><option value="none">None (just the time)</option><option value="weather">Weather</option><option value="next">Next event</option><option value="both">Weather + next event</option></select></div>
+  <div class="row"><label for="feed">Cards picked for you (headlines, dinner ideas, what's on nearby) from your Gemini account or key</label><input type="checkbox" id="feed"></div>
   <div class="row"><label for="statusIcons">Show when the phone is away or quiet time is on</label><input type="checkbox" id="statusIcons"></div>
   <div class="row"><label for="restfulSleep">Sleep widget counts restful sleep only</label><input type="checkbox" id="restfulSleep"></div>
   <div class="row"><label for="units">Units</label><select id="units"><option value="auto">Automatic</option><option value="imperial">Imperial</option><option value="metric">Metric</option></select></div>
@@ -176,10 +177,12 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     <div class="row"><label for="runLoopKm">Loop length (km)</label><input type="number" id="runLoopKm" min="1" max="42"></div>
   </div>
   <div class="stack">
-    <label for="mapsKey"><b>Google Maps Platform key</b>: the map picture and live traffic on trip cards, and better address lookups.</label>
+    <label for="mapsKey"><b>Google Maps Platform key</b>: the map picture and live traffic on trip cards, the moving map while you
+      drive, and better address lookups.</label>
     <p class="hint">console.cloud.google.com, enable <i>Maps Static API</i>, <i>Routes API</i> and <i>Geocoding API</i>, then create a key
       (restrict it to those three). Your PebbleMaps key works if it has them. Without a key, trips still get a drawn route from the public
-      OSRM router and OpenStreetMap lookups, but no map picture and no traffic.</p>
+      OSRM router and OpenStreetMap lookups, but no map picture and no traffic. Turn-by-turn works either way; without a key the
+      driving map is drawn from OpenStreetMap roads.</p>
     <input type="password" id="mapsKey" placeholder="optional" autocomplete="off">
   </div>
 </div>
@@ -197,7 +200,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiCookies'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiCookies', 'feed'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -236,6 +239,11 @@ function render(st) {
   else if (st.plan) lines.push('Planner: no trip coming up');
   if (st.trip && st.mapPicture) lines.push('Map picture: ' + esc(st.mapPicture));
   if (st.plan && st.plan.insight) lines.push('Insight: ' + esc(st.plan.insight.title) + ': ' + esc(st.plan.insight.body));
+  if (st.drive) lines.push('Driving: ' + (st.drive.to ? 'to ' + esc(st.drive.to) + (st.drive.routed ? ' (' + esc(st.drive.source) + ')' : ', finding a route') : 'no destination') +
+    (st.drive.next ? ' · next: ' + esc(st.drive.next) : '') + ' · GPS ' + esc(st.drive.gps) + ' · map: ' + esc(st.drive.map) + (st.drive.error ? ' · ' + esc(st.drive.error) : ''));
+  if (st.feed && st.feed.source) lines.push('Picked for you: ' + st.feed.cards + ' cards from ' + (st.feed.source === 'my-gemini' ? 'your Gemini account' : 'your Gemini key') +
+    (st.feed.at ? ' at ' + new Date(st.feed.at).toTimeString().slice(0, 5) : '') + (st.feed.error ? ' · last problem: ' + esc(st.feed.error) : ''));
+  else if (st.feed) lines.push('Picked for you: link your Gemini account or add a key');
   lines.push('Agent calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
   el('now').innerHTML = lines.join('<br>');
   renderGem(st);

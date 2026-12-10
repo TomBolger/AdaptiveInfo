@@ -1,0 +1,278 @@
+// The driving view: live GPS, turn-by-turn (nav.js, from PebbleMaps) and a heading-up map.
+//
+// With a destination (your planned trip, the next event with a place, or home/work when you're
+// heading that way) you get the next turn, its distance, the "then" turn, time and distance left
+// and your arrival time, with buzzes before each turn. Without one it's a moving map with your
+// speed. The map is Google's (your Maps key, navmap.js); without a key, OpenStreetMap roads turned
+// heading-up (maps.js).
+var P = require('./protocol');
+var nav = require('./nav');
+var navmap = require('./navmap');
+var navfmt = require('./navfmt');
+var maps = require('./maps');
+var directions = require('./directions');
+var mgeo = require('./mgeo');
+var sender = require('./sender');
+
+var st = null;
+var watchId = null, gpsTimer = null;
+
+function log(s) { console.log('[ai] drive: ' + s); }
+
+// Picture size and where you sit on it, per watch.
+function layout(platform) {
+  if (platform === 'emery') return { w: 200, h: 228, puckX: 100, puckY: 196 };
+  return { w: 240, h: 240, puckX: 120, puckY: 206 };
+}
+
+function ll(p) { return [p.lat, p.lon]; }
+
+function routeSlow(r) {
+  return (r && r.segs || []).filter(function (s) { return s.level; })
+    .map(function (s) { return { level: s.level, pts: s.pts.map(ll) }; });
+}
+
+// o: { dest: {name, lat, lon} | null, route: directions result | null, mapsKey, imperial, style,
+//      platform, onFix(fix), roads() -> osm roads | null, roadName() -> string }
+function start(o) {
+  stop();
+  st = { o: o, nav: null, slow: [], shown: null, rendering: false, imgId: 0, fix: null, heading: null,
+         zoom: 16, routeTry: 0, vecAt: 0, vecPos: null, vecHead: null, error: null, arrivedAt: 0, last: null, routeAt: 0 };
+  st.lay = layout(o.platform);
+  if (o.dest) setDest(o.dest, o.route);
+  if (typeof navigator !== 'undefined' && navigator.geolocation && navigator.geolocation.watchPosition) {
+    watchId = navigator.geolocation.watchPosition(onPosition, function (e) { log('gps ' + (e && e.message)); },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  }
+  gpsTimer = setInterval(function () {
+    if (!st) return;
+    if (st.fix && Date.now() - st.fix.t > 20000) {
+      if (st.nav && !st.nav.arrived) st.nav.noGps();
+      else sendState({ text: 'Waiting for GPS…', dist: '', remain: '', eta: 0, man: P.MAN.NONE, then: P.MAN.NONE, flags: P.NAV_FLAG.NO_GPS | P.NAV_FLAG.FREE });
+    }
+    if (st.arrivedAt && Date.now() - st.arrivedAt > 60000) { st.nav = null; st.arrivedAt = 0; st.o.dest = null; }
+  }, 10000);
+  log('start' + (o.dest ? ' to ' + o.dest.name : ' (no destination)'));
+}
+
+function stop() {
+  if (watchId !== null && typeof navigator !== 'undefined') navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  if (gpsTimer) clearInterval(gpsTimer);
+  gpsTimer = null;
+  if (st) log('stop');
+  st = null;
+}
+
+function active() { return !!st; }
+
+// A new destination. `route` may be a planned trip's route from elsewhere: it's used until a fresh
+// one from where you are arrives.
+function setDest(dest, route) {
+  if (!st) return;
+  st.o.dest = dest;
+  st.arrivedAt = 0;
+  st.routeTry = 0;
+  var d = { name: dest.name, lat: dest.lat, lng: dest.lon };
+  if (route && route.raw) useRoute(route, d);
+  else st.nav = null;
+  var stale = !route || !st.fix || Date.now() - (route.at || 0) > 10 * 60000 ||
+              (route.pts && route.pts[0] && mgeo.haversine(ll(route.pts[0]), ll(st.fix)) > 300);
+  if (stale) freshRoute();
+}
+
+function useRoute(r, d) {
+  var built = nav.buildRoute(r.raw, d);
+  if (built.points.length < 2) return;
+  st.slow = routeSlow(r);
+  st.routeAt = Date.now();
+  if (st.nav) { st.nav.setRoute(built); return; }
+  st.nav = new nav.Navigator({
+    route: built, imperial: st.o.imperial, send: sendState,
+    reroute: function (pos, cb) {
+      var mine = st;
+      directions.drive({ lat: pos[0], lon: pos[1] }, st.o.dest, 0, st.o.mapsKey).then(function (r2) {
+        if (st !== mine || !st.o.dest) return;
+        st.slow = routeSlow(r2);
+        st.shown = null;   // the old picture has the old route on it
+        cb(null, nav.buildRoute(r2.raw, d));
+      }, function (e) { cb(e); });
+    },
+    onArrive: function () { if (st) st.arrivedAt = Date.now(); }
+  });
+  st.shown = null;
+}
+
+var fetching = false;
+function freshRoute() {
+  if (!st || !st.o.dest || !st.fix || fetching || Date.now() - st.routeTry < 30000) return;
+  st.routeTry = Date.now();
+  fetching = true;
+  var mine = st, dest = st.o.dest;
+  directions.drive({ lat: st.fix.lat, lon: st.fix.lon }, dest, 0, st.o.mapsKey).then(function (r) {
+    fetching = false;
+    if (st !== mine || st.o.dest !== dest) return;
+    r.at = Date.now();
+    useRoute(r, { name: dest.name, lat: dest.lat, lng: dest.lon });
+    if (st.fix) update();
+  }, function (e) {
+    fetching = false;
+    if (st === mine) st.error = 'route: ' + e.message;
+    log('route: ' + e.message);
+  });
+}
+
+function onPosition(p) {
+  if (!st) return;
+  var fix = {
+    lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy,
+    speed: p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed : null,
+    heading: p.coords.heading != null && !isNaN(p.coords.heading) ? p.coords.heading : null, t: Date.now()
+  };
+  feed(fix);
+}
+
+// A position from anywhere (watchPosition, the beat, a test).
+function feed(fix) {
+  if (!st) return;
+  var prev = st.fix;
+  if (fix.heading != null && (fix.speed == null || fix.speed > 2)) st.heading = fix.heading;
+  else if (prev && mgeo.haversine(ll(prev), ll(fix)) > 10) st.heading = mgeo.bearing(ll(prev), ll(fix));
+  if (fix.speed == null && prev && fix.t - prev.t > 500) fix.speed = mgeo.haversine(ll(prev), ll(fix)) / ((fix.t - prev.t) / 1000);
+  st.fix = fix;
+  if (st.o.onFix) st.o.onFix(fix);
+  if (st.o.dest && !st.nav) freshRoute();
+  update();
+}
+
+function update() {
+  var f = st.fix;
+  if (st.nav && !st.nav.arrived) st.nav.update(ll(f), f.acc, f.t);
+  else if (!st.nav) sendState(freeState());
+  maybeMap();
+}
+
+function speedText() {
+  var s = st.fix && st.fix.speed;
+  if (s == null) return '';
+  return st.o.imperial ? Math.round(s * 2.23694) + ' mph' : Math.round(s * 3.6) + ' km/h';
+}
+
+function freeState() {
+  var name = st.o.roadName ? st.o.roadName() : '';
+  return { text: name || 'Driving', dist: '', remain: '', eta: 0, man: P.MAN.NONE, then: P.MAN.NONE, flags: P.NAV_FLAG.FREE };
+}
+
+// Where you are and which way you're going: on the route when there is one.
+function here() {
+  if (st.nav && st.nav.pos && st.nav.heading != null && !st.nav.arrived) return { pos: st.nav.pos, heading: st.nav.heading };
+  if (!st.fix) return null;
+  return { pos: ll(st.fix), heading: st.heading || 0 };
+}
+
+function sendState(s) {
+  if (!st) return;
+  st.last = s;
+  var h = here();
+  var msg = {
+    cmd: P.CMD.NAV, navText: s.text || '', navDist: s.dist || '', navRemain: s.remain || '', navEta: s.eta || 0,
+    navMan: s.man, navThen: s.then, navFlags: s.flags || 0, navSpeed: speedText(),
+    navImg: 0, navX: -1, navY: -1, navHead: h ? Math.round(h.heading) : 0
+  };
+  if (h && st.shown && st.shown.id) {
+    var pk = navmap.puckIn(st.shown, h.pos, h.heading);
+    msg.navImg = st.shown.id; msg.navX = pk.x; msg.navY = pk.y; msg.navHead = pk.head;
+  } else if (h && st.vecPos) {
+    msg.navHead = Math.round(((h.heading - st.vecHead) % 360 + 360) % 360);   // the vector map is turned to vecHead
+  }
+  sender.send(msg, 'nav', { front: true });
+}
+
+function zoomFor() {
+  var v = st.fix && st.fix.speed || 0;
+  var near = st.last && st.last.distM != null && st.last.distM < 350;
+  return near || v < 13 ? 16 : v < 25 ? 15 : 14;
+}
+
+function angle(a, b) { return Math.abs(((a - b + 540) % 360) - 180); }
+
+function maybeMap() {
+  var h = here();
+  if (!h) return;
+  if (!st.o.mapsKey) return vectorMap(h);
+  if (st.rendering && Date.now() - st.rendering < 20000) return;
+  var z = zoomFor(), L = st.lay, sh = st.shown;
+  if (sh) {
+    var pk = navmap.puckIn(sh, h.pos, h.heading);
+    var ok = sh.zoom === z && angle(sh.heading, h.heading) < 25 && pk.y > L.h * 0.62 && pk.y < L.h + 10 &&
+             Math.abs(pk.x - L.w / 2) < L.w * 0.2;
+    if (ok) return;
+  }
+  st.rendering = Date.now();
+  var mine = st, dest = st.o.dest;
+  navmap.view({
+    pos: h.pos, heading: h.heading, zoom: z, w: L.w, h: L.h, puckX: L.puckX, puckY: L.puckY,
+    style: st.o.style, mapsKey: st.o.mapsKey,
+    key: st.o.style + '|' + (st.nav ? st.routeAt : 'free'),
+    route: st.nav ? st.nav.route.points : null, slow: st.nav ? st.slow : [],
+    dest: dest ? [dest.lat, dest.lon] : null
+  }).then(function (v) {
+    if (st !== mine) return;
+    v.id = (st.imgId % 30000) + 1;
+    st.imgId++;
+    sendPicture(v.img, v.id, function () {
+      if (st !== mine) return;
+      st.rendering = false;
+      st.shown = v;
+      st.error = null;
+      if (st.last) sendState(st.last);
+    }, function () { if (st === mine) st.rendering = false; });
+  }, function (e) {
+    if (st !== mine) return;
+    st.error = 'map: ' + e.message;
+    log('map: ' + e.message);
+    setTimeout(function () { if (st === mine) st.rendering = false; }, 15000);   // try again later
+  });
+}
+
+function sendPicture(pic, id, done, fail) {
+  var CH = 1000, n = Math.ceil(pic.data.length / CH), msgs = [];
+  for (var i = 0; i < n; i++) {
+    var m = { cmd: P.CMD.IMG, imgSeq: i, imgTotal: n, imgData: Array.prototype.slice.call(pic.data.subarray(i * CH, (i + 1) * CH)) };
+    if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; m.imgId = id; }
+    msgs.push(m);
+  }
+  sender.sendAll(msgs, 'img', done, fail);
+}
+
+// Without a Maps key: OpenStreetMap roads and the route, turned heading-up and centred on you.
+var VEC_RADIUS = 450;
+function vectorMap(h) {
+  var moved = st.vecPos ? mgeo.haversine(st.vecPos, h.pos) : Infinity;
+  if (Date.now() - st.vecAt < 3000 || (moved < 40 && angle(st.vecHead, h.heading) < 15)) return;
+  st.vecAt = Date.now();
+  st.vecPos = h.pos;
+  st.vecHead = h.heading;
+  var center = { lat: h.pos[0], lon: h.pos[1] };
+  var layers = [];
+  if (st.nav) layers.push({ style: P.MS.ROUTE, pts: st.nav.route.points.map(function (p) { return { lat: p[0], lon: p[1] }; }) });
+  layers = layers.concat(maps.roadLayers(st.o.roads ? st.o.roads() : null));
+  var bytes = maps.encode(center, VEC_RADIUS, layers, { heading: h.heading });
+  var parts = maps.chunks(bytes, 900);
+  sender.sendAll(parts.map(function (p, i) { return { cmd: P.CMD.MAP, mapSeq: i, mapTotal: parts.length, mapData: p }; }), 'map');
+}
+
+function status() {
+  if (!st) return null;
+  return {
+    to: st.o.dest ? st.o.dest.name : null, routed: !!st.nav, source: st.nav ? st.nav.route.source : null,
+    next: st.last ? (st.last.dist ? st.last.dist + ' · ' : '') + st.last.text : null,
+    remain: st.last ? st.last.remain : null, gps: st.fix ? Math.round((Date.now() - st.fix.t) / 1000) + 's ago' : 'none',
+    map: st.o.mapsKey ? (st.shown ? 'Google picture ' + st.shown.id : 'loading') : 'OpenStreetMap roads', error: st.error
+  };
+}
+
+function dest() { return st && st.o.dest; }
+
+module.exports = { start: start, stop: stop, active: active, setDest: setDest, feed: feed, status: status, dest: dest,
+                   layout: layout, _st: function () { return st; } };

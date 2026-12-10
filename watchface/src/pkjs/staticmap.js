@@ -166,4 +166,4 @@ function picture(o) {
   });
 }
 
-module.exports = { url: url, picture: picture, fitBounds: fitBounds, encodePolyline: encodePolyline };
+module.exports = { url: url, picture: picture, fitBounds: fitBounds, encodePolyline: encodePolyline, STYLES: STYLES };

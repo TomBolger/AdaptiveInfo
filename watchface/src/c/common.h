@@ -10,8 +10,18 @@ enum {
   CMD_CFG = 5,     // theme, anim, showDate, dbl, vibe
   CMD_RAIL = 6,    // wxIcon, wxText: idle complications
   CMD_ALTS = 7,    // alts: "a\tb\tc" choices for "Different cards?"
-  CMD_IMG = 8,     // imgSeq/imgTotal/imgData (+ imgW/imgH/imgPal first): 4-bit map picture for the trip card
+  CMD_IMG = 8,     // imgSeq/imgTotal/imgData (+ imgW/imgH/imgPal/imgId first): 4-bit map picture
+  CMD_NAV = 9,     // nav*: the driving view's next turn, time left, where you are on the picture
 };
+
+// Turn-by-turn (as in the author's PebbleMaps; keep in sync with src/pkjs/protocol.js)
+enum {
+  MAN_STRAIGHT = 0, MAN_SLIGHT_LEFT, MAN_LEFT, MAN_SHARP_LEFT, MAN_UTURN_LEFT,
+  MAN_SLIGHT_RIGHT, MAN_RIGHT, MAN_SHARP_RIGHT, MAN_UTURN_RIGHT,
+  MAN_RAMP_LEFT, MAN_RAMP_RIGHT, MAN_MERGE, MAN_FORK_LEFT, MAN_FORK_RIGHT,
+  MAN_FERRY, MAN_ROUNDABOUT_LEFT, MAN_ROUNDABOUT_RIGHT, MAN_DEPART, MAN_ARRIVE, MAN_NONE = 255
+};
+enum { NAV_ALERT_SOON = 1, NAV_ALERT_NOW = 2, NAV_ARRIVED = 4, NAV_REROUTING = 8, NAV_FREE = 16, NAV_NO_GPS = 32, NAV_NEAR = 128 };
 
 enum {
   EVT_HELLO = 9,
@@ -25,7 +35,7 @@ enum {
 // Contexts (rail colour/behaviour hints; keep in sync with src/pkjs/protocol.js)
 enum { CTX_IDLE = 0, CTX_HOME, CTX_DESK, CTX_RUN, CTX_WALK, CTX_DRIVE, CTX_SKI, CTX_VENUE, CTX_SLEEP, CTX_TRAVEL };
 
-enum { KIND_TEXT = 0, KIND_METRICS = 1, KIND_LIST = 2, KIND_MAP = 3 };
+enum { KIND_TEXT = 0, KIND_METRICS = 1, KIND_LIST = 2, KIND_MAP = 3, KIND_NAV = 4 };
 enum { SZ_T = 0, SZ_Q = 1, SZ_S = 2, SZ_M = 3, SZ_L = 4, SZ_V3 = 5, SZ_V4 = 6, SZ_FULL = 7 };
 
 enum {
@@ -52,7 +62,7 @@ enum {
 #define MAX_CARDS 8
 #define MAX_SLOTS 14       // live + exiting cards
 #define TITLE_LEN 32
-#define BODY_LEN 128
+#define BODY_LEN 256
 #define ITEMS_LEN 200
 #define MAP_MAX 4096
 #define ALTS_LEN 160
@@ -115,7 +125,18 @@ typedef struct {
   uint16_t map_len;
   uint8_t map_stage[MAP_MAX];
   uint16_t map_stage_len;
-  GBitmap *img;                   // the trip card's map picture (Google Static Maps), or NULL
+  GBitmap *img;                   // a map picture (Google Static Maps): the trip card's or the driving view's
+  uint16_t img_id;                // which picture it is (the driving view's puck positions name one)
+  // the driving view
+  struct {
+    bool have;
+    char text[84], dist[16], remain[32], speed[12];
+    int32_t eta;                  // arrival, epoch seconds (0 unknown)
+    uint8_t man, then;
+    uint16_t flags;
+    int16_t x, y, head;           // you on picture `img` (x < 0: on the vector map's centre)
+    uint16_t img;
+  } nav;
   // rail widgets' data from the phone
   uint8_t wx_icon;
   char wx_text[12];
@@ -208,7 +229,16 @@ void status_draw(GContext *ctx);
 // main.c
 void settings_save(void);
 
-// menu.c
+// nav.c
+void nav_message(DictionaryIterator *it);
+void nav_draw(GContext *ctx, GRect rc, const Card *c);
+bool nav_showing(void);
+void maneuver_draw(GContext *ctx, int code, GPoint c, int size, GColor fg, GColor ghost);
+
+// ui.c (map)
+void ui_map_lines(GContext *ctx, GRect clip, int cx, int cy, int S);
+
+// img.c
 void img_chunk(DictionaryIterator *it);
 void img_deinit(void);
 void menu_init(void);
