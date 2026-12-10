@@ -122,47 +122,7 @@ static const Face F18 = { FONT_KEY_GOTHIC_18_BOLD, 5, 13 };
 static const Face F24 = { FONT_KEY_GOTHIC_24_BOLD, 7, 17 };
 static const Face L26 = { FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM, 4, 19 };
 
-// A line of text whose caps start on row `top`, centred in the rail's room at those rows. Too wide,
-// it tries `small`; still too wide, it starts at the rail's edge and runs off the display's side
-// rather than into the face.
-static void fit(GContext *ctx, const char *s, int top, Face face, Face small, GColor col) {
-  for (int pass = 0; pass < 2; pass++) {
-    Face f = pass ? small : face;
-    int l, r;
-    lens(top, top + f.h, &l, &r);
-    GFont font = fonts_get_system_font(f.key);
-    int w = graphics_text_layout_get_content_size(s, font, GRect(0, 0, 120, 40), GTextOverflowModeFill,
-                                                  GTextAlignmentLeft).w;
-    if (w > r - l && pass == 0 && small.key != face.key) continue;
-    int x = w <= r - l ? l + (r - l - w) / 2 : l;
-    graphics_context_set_text_color(ctx, col);
-    graphics_draw_text(ctx, s, font, GRect(x, top - f.dy, w + 4, f.h + f.dy + 8), GTextOverflowModeFill,
-                       GTextAlignmentLeft, NULL);
-    return;
-  }
-}
-
-// Top-left for a full-size icon centred in the rail's room at rows cy +- 12.
-static GPoint icon_spot(int cy) {
-  int l, r;
-  lens(cy - ICON_SIZE / 2, cy + ICON_SIZE / 2, &l, &r);
-  int cx = r - l >= ICON_SIZE ? (l + r) / 2 : l + ICON_SIZE / 2;
-  return GPoint(cx - ICON_SIZE / 2, cy - ICON_SIZE / 2);
-}
-
 static Ink rail_ink(GColor col) { return ink_for(col, ui_rail()); }
-
-// A TimeStyle icon over a value; c.y is the middle of the pair.
-static void icon_value(GContext *ctx, GPoint c, int ts, const char *value, GColor col) {
-  ts_draw(ctx, ts, icon_spot(c.y - 9), false, rail_ink(col));
-  fit(ctx, value, c.y + 7, F18, F14, col);
-}
-
-// A word over a big number.
-static void word_number(GContext *ctx, GPoint c, const char *word, const char *num, GColor col) {
-  fit(ctx, word, c.y - 18, F14, F14, col);
-  fit(ctx, num, c.y - 3, L26, F24, col);
-}
 
 static void fmt_clock(char *buf, int n, int minutes_of_day) {
   int h = minutes_of_day / 60 % 24, m = minutes_of_day % 60;
@@ -274,23 +234,108 @@ static void date_page(GContext *ctx, GPoint p, const char *num, bool small, Ink 
                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-static bool draw_widget(GContext *ctx, int type, GPoint c, GColor col) {
-  Parts w;
-  if (!parts(type, &w)) return false;
-  Ink ink = rail_ink(col);
-  if (type == W_DATE) {   // TimeStyle's: the weekday over a calendar page with the day's number
-    fit(ctx, w.word, c.y - 20, F14, F14, col);
-    date_page(ctx, icon_spot(c.y + 8), w.text, false, ink);
-  } else if (type == W_WORLD) {
-    fit(ctx, w.word, c.y - 16, F14, F14, col);
-    fit(ctx, w.text, c.y - 1, F18, F14, col);
-  } else if (!w.ts) {
-    word_number(ctx, c, w.word, w.text, col);
-  } else {
-    if (w.ts == TS_BATTERY) ts_battery(ctx, icon_spot(c.y - 9), false, ink);
-    else ts_draw(ctx, w.ts, icon_spot(c.y - 9), false, ink);
-    fit(ctx, w.text, c.y + 7, F18, F14, col);
+// Rows a TimeStyle icon actually inks, as offsets from its top-left: its points' extent, with
+// half the stroke. The 25px boxes have air in them (the battery is a short bar), which would
+// otherwise push its label away from it.
+static void icon_ink(int id, int *y0, int *y1) {
+  *y0 = 0;
+  *y1 = ICON_SIZE;
+  GDrawCommandImage *img = ts_image(id, false);
+  if (!img) return;
+  GDrawCommandList *list = gdraw_command_image_get_command_list(img);
+  int lo = 1000, hi = -1000;
+  for (uint32_t i = 0; i < gdraw_command_list_get_num_commands(list); i++) {
+    GDrawCommand *c = gdraw_command_list_get_command(list, i);
+    int sw = (gdraw_command_get_stroke_width(c) + 1) / 2;
+    GDrawCommandType type = gdraw_command_get_type(c);
+    int rad = type == GDrawCommandTypeCircle ? gdraw_command_get_radius(c) : 0;
+    int q = type == GDrawCommandTypePrecisePath ? 8 : 1;   // precise paths count in 1/8 px
+    for (uint16_t k = 0; k < gdraw_command_get_num_points(c); k++) {
+      GPoint pt = gdraw_command_get_point(c, k);
+      pt.y /= q;
+      if (pt.y - sw - rad < lo) lo = pt.y - sw - rad;
+      if (pt.y + sw + rad > hi) hi = pt.y + sw + rad;
+    }
   }
+  if (hi < lo) return;
+  *y0 = lo < 0 ? 0 : lo;
+  *y1 = hi + 1 > ICON_SIZE ? ICON_SIZE : hi + 1;
+}
+
+// A widget on the rail is one piece of type: up to two parts (an icon or the calendar page, and
+// text), glued together, centred as a unit on the rail's room at the rows the whole widget takes.
+#define GLUE 3   // between a widget's parts
+typedef struct { int kind; const char *s; Face f, small; int ts, y0, y1; } Part;   // kind: 0 text, 1 icon, 2 page
+
+static int part_h(const Part *p) { return p->kind ? p->y1 - p->y0 : p->f.h; }
+
+static int text_px(const char *s, Face f) {
+  return graphics_text_layout_get_content_size(s, fonts_get_system_font(f.key), GRect(0, 0, 120, 40), GTextOverflowModeFill,
+                                               GTextAlignmentLeft).w;
+}
+
+// Lays out (and, with draw, draws) widget `type` with its top ink on row `top`. Returns its height,
+// 0 when it has nothing to show.
+static int widget_at(GContext *ctx, int type, int top, GColor col, bool draw) {
+  Parts w;
+  if (!parts(type, &w)) return 0;
+  Part ps[2];
+  int n = 0;
+  if (type == W_DATE) {   // TimeStyle's: the weekday over a calendar page with the day's number
+    ps[n++] = (Part){ 0, w.word, F14, F14, 0, 0, 0 };
+    ps[n++] = (Part){ 2, w.text, F14, F14, TS_DATE, 0, 0 };
+  } else if (type == W_WORLD) {
+    ps[n++] = (Part){ 0, w.word, F14, F14, 0, 0, 0 };
+    ps[n++] = (Part){ 0, w.text, F18, F14, 0, 0, 0 };
+  } else if (!w.ts) {   // a word over a big number
+    ps[n++] = (Part){ 0, w.word, F14, F14, 0, 0, 0 };
+    ps[n++] = (Part){ 0, w.text, L26, F24, 0, 0, 0 };
+  } else {              // a TimeStyle icon over its value
+    ps[n++] = (Part){ 1, NULL, F14, F14, w.ts, 0, 0 };
+    ps[n++] = (Part){ 0, w.text, F18, F14, 0, 0, 0 };
+  }
+  int h = 0;
+  for (int i = 0; i < n; i++) {
+    if (ps[i].kind) icon_ink(ps[i].ts, &ps[i].y0, &ps[i].y1);
+    h += part_h(&ps[i]) + (i ? GLUE : 0);
+  }
+  if (!draw) return h;
+  int l, r;
+  lens(top, top + h, &l, &r);
+  int cx = (l + r) / 2, room = r - l;
+  Ink ink = rail_ink(col);
+  int y = top;
+  for (int i = 0; i < n; i++) {
+    Part *p = &ps[i];
+    int ph = part_h(p), pl, pr;
+    lens(y, y + ph, &pl, &pr);
+    if (p->kind == 0) {
+      Face f = p->f;
+      int tw = text_px(p->s, f);
+      if (tw > room && p->small.key != f.key) { f = p->small; tw = text_px(p->s, f); }
+      int x = cx - tw / 2;
+      if (x < pl) x = pl;   // never past the rail's edge into the face; off the glass instead
+      graphics_context_set_text_color(ctx, col);
+      graphics_draw_text(ctx, p->s, fonts_get_system_font(f.key), GRect(x, y - f.dy, tw + 4, f.h + f.dy + 8),
+                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+    } else {
+      int x = cx - ICON_SIZE / 2;
+      if (x < pl - 2) x = pl - 2;
+      GPoint at = GPoint(x, y - p->y0);
+      if (p->kind == 2) date_page(ctx, at, p->s, false, ink);
+      else if (p->ts == TS_BATTERY) ts_battery(ctx, at, false, ink);
+      else ts_draw(ctx, p->ts, at, false, ink);
+    }
+    y += ph + GLUE;
+  }
+  return h;
+}
+
+// Centred on c.y.
+static bool draw_widget(GContext *ctx, int type, GPoint c, GColor col) {
+  int h = widget_at(ctx, type, 0, col, false);
+  if (!h) return false;
+  widget_at(ctx, type, c.y - h / 2, col, true);
   return true;
 }
 
@@ -401,11 +446,13 @@ void widgets_draw(GContext *ctx) {
 // first two widgets you chose above and below it, drawn as they are on the idle rail.
 void widgets_nav(GContext *ctx) {
   GColor col = ui_rail_text();
-  int step = geo.round ? 46 : 54, k = 0;
+  int cy = geo.center.y + 2, half = 22, sep = geo.round ? 9 : 12, k = 0;   // the time: cy +- half (clock.c)
   for (int i = 0; i < 3 && k < 2; i++) {
     if (!g.cfg.widgets[i]) continue;
-    int y = geo.center.y + 2 + (k == 0 ? -step : step);
-    if (draw_widget(ctx, g.cfg.widgets[i], GPoint(geo.rail_c.x, y), col)) k++;
+    int h = widget_at(ctx, g.cfg.widgets[i], 0, col, false);
+    if (!h) continue;
+    widget_at(ctx, g.cfg.widgets[i], k == 0 ? cy - half - sep - h : cy + half + sep, col, true);
+    k++;
   }
 }
 
