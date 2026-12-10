@@ -200,10 +200,22 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
   bool picture = c->value == -3 && g.img && !full;
   if (picture) {
     // Google's map picture, centred on the card's open area; the card's shape is masked after.
+    // Only the part inside the card: a picture taller than a squeezed card must not spill into
+    // its neighbours.
     GSize is = gbitmap_get_bounds(g.img).size;
     GRect at = GRect(cx - is.w / 2, cy - is.h / 2, is.w, is.h);
-    graphics_context_set_compositing_mode(ctx, GCompOpAssign);
-    graphics_draw_bitmap_in_rect(ctx, g.img, at);
+    int x0 = at.origin.x > clip.origin.x ? at.origin.x : clip.origin.x;
+    int y0 = at.origin.y > clip.origin.y ? at.origin.y : clip.origin.y;
+    int x1 = at.origin.x + is.w < clip.origin.x + clip.size.w ? at.origin.x + is.w : clip.origin.x + clip.size.w;
+    int y1 = at.origin.y + is.h < clip.origin.y + clip.size.h ? at.origin.y + is.h : clip.origin.y + clip.size.h;
+    if (x1 > x0 && y1 > y0) {
+      GBitmap *part = gbitmap_create_as_sub_bitmap(g.img, GRect(x0 - at.origin.x, y0 - at.origin.y, x1 - x0, y1 - y0));
+      if (part) {
+        graphics_context_set_compositing_mode(ctx, GCompOpAssign);
+        graphics_draw_bitmap_in_rect(ctx, part, GRect(x0, y0, x1 - x0, y1 - y0));
+        gbitmap_destroy(part);
+      }
+    }
   }
   if (!picture) ui_map_lines(ctx, clip, cx, cy, S);
   GColor accent = color8(c->color);

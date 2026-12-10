@@ -221,8 +221,14 @@ function tripCard(trip, map, now, twelve) {
   if (trip.arrive) leave = Math.min(leave, trip.arrive - r.durationS * 1000 - 5 * 60000);
   var when = leave - now < 2 * 60000 ? 'leave now' : 'leave ' + clock(leave, twelve);
   var body = min + ' min' + (!r.traffic ? '' : delay >= 2 ? ' · +' + delay + ' traffic' : ' · clear');
-  return rated('trip', mapCard({ title: trim(trip.label || (trip.dest && trip.dest.name) || 'Trip', 14) + ' · ' + when, body: body, overview: true, picture: !!map.picture },
-                 SIZE.M, COLOR.folly, 8));
+  // Time to go is the most useful thing on the watch: the sooner, the more so. It's a picture, so
+  // it never goes below two rows and takes a third whenever one is free.
+  var toGo = leave - now;
+  var prio = toGo < 45 * 60000 ? 10 : toGo < 90 * 60000 ? 9.5 : 8.5;
+  var c = rated('trip', mapCard({ title: trim(trip.label || (trip.dest && trip.dest.name) || 'Trip', 14) + ' · ' + when, body: body, overview: true, picture: !!map.picture },
+                 SIZE.M, COLOR.folly, prio));
+  c.minSize = SIZE.M;
+  return c;
 }
 
 function rated(key, c) { if (c) c.rate = key; return c; }
@@ -455,6 +461,7 @@ function pack(cards) {
   var placed = [];
   sorted.forEach(function (c) {
     var sizes = [c.size].concat(SHRINK[c.size] || []);
+    if (c.minSize != null) sizes = sizes.slice(0, sizes.indexOf(c.minSize) + 1 || sizes.length);
     for (var i = 0; i < sizes.length; i++) {
       var u = UNITS[sizes[i]];
       for (var r = 0; r < 4; r++) for (var col = 0; col < 2; col++) {
@@ -478,7 +485,8 @@ var ROOM = {};
 ROOM[SIZE.T] = 10; ROOM[SIZE.Q] = 30; ROOM[SIZE.S] = 24; ROOM[SIZE.M] = 75; ROOM[SIZE.L] = 150; ROOM[SIZE.V3] = 50; ROOM[SIZE.V4] = 70;
 
 function demand(c) {
-  if (c.kind === KIND.MAP || c.kind === KIND.METRICS) return 0;
+  if (c.kind === KIND.MAP) return c.value === -2 || c.value === -3 ? (c.size === SIZE.M ? 1.5 : 0) : 0;   // a route picture likes room
+  if (c.kind === KIND.METRICS) return 0;
   if (c.kind === KIND.HOURLY) return c.size === SIZE.S ? 2 : c.size === SIZE.M ? 1.2 : 0;   // more room, more hours
   var n = String(c.body || '').length + String(c.items || '').length;
   return n / (ROOM[c.size] || 24);

@@ -11,11 +11,14 @@ test('starts idle', () => {
   assert.strictEqual(context.step(s, base()).ctx, P.CTX.IDLE);
 });
 
-test('driving needs two beats and leaving needs three', () => {
+test('driving needs two beats (one above ~50 km/h) and leaving needs three', () => {
   const s = context.newState();
   s.ctx = P.CTX.WALK;
-  assert.strictEqual(context.step(s, base({ speed: 15 })).ctx, P.CTX.WALK);
-  assert.strictEqual(context.step(s, base({ speed: 15 })).ctx, P.CTX.DRIVE);
+  assert.strictEqual(context.step(s, base({ speed: 10 })).ctx, P.CTX.WALK);
+  assert.strictEqual(context.step(s, base({ speed: 10 })).ctx, P.CTX.DRIVE);
+  const fast = context.newState();
+  fast.ctx = P.CTX.WALK;
+  assert.strictEqual(context.step(fast, base({ speed: 15 })).ctx, P.CTX.DRIVE);
   // a red light
   assert.strictEqual(context.step(s, base({ speed: 0 })).ctx, P.CTX.DRIVE);
   assert.strictEqual(context.step(s, base({ speed: 0 })).ctx, P.CTX.DRIVE);

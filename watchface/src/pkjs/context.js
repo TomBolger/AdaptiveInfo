@@ -36,8 +36,9 @@ function candidates(sig) {
 }
 
 // How many consecutive beats a new context must win before we switch.
-function needed(from, to) {
+function needed(from, to, sig) {
   if (to === CTX.SLEEP || from === CTX.IDLE) return 1;
+  if (to === CTX.DRIVE && sig && sig.speed > 13) return 1;   // nearly 50 km/h: you're not walking
   if (from === CTX.DRIVE) return 3;          // red lights, traffic
   if (to === CTX.RUN || to === CTX.DRIVE) return 2;
   return 2;
@@ -65,7 +66,7 @@ function step(state, sig) {
   }
   if (state.candidate === best[0]) state.streak++;
   else { state.candidate = best[0]; state.streak = 1; }
-  if (state.streak >= needed(state.ctx, best[0])) {
+  if (state.streak >= needed(state.ctx, best[0], sig)) {
     state.ctx = best[0];
     state.since = sig.now;
     state.candidate = null; state.streak = 0;

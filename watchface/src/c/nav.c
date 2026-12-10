@@ -188,9 +188,16 @@ void nav_message(DictionaryIterator *it) {
   g.nav.head = num(it, MESSAGE_KEY_navHead, 0);
   g.nav.img = num(it, MESSAGE_KEY_navImg, 0);
   static const uint32_t soon[] = { 120, 120, 120 }, now[] = { 400, 150, 400 }, there[] = { 600, 200, 200, 200, 600 };
+  // Never the same alert for the same turn twice within a minute, whatever the phone sends.
+  static char s_last[24];
+  static int s_last_kind;
+  static time_t s_last_at;
+  int kind = (g.nav.flags & NAV_ALERT_NOW) ? 2 : (g.nav.flags & NAV_ALERT_SOON) ? 1 : 0;
+  bool repeat = kind && kind == s_last_kind && !strncmp(s_last, g.nav.text, sizeof s_last - 1) && time(NULL) - s_last_at < 60;
+  if (kind && !repeat) { s_last_kind = kind; strncpy(s_last, g.nav.text, sizeof s_last - 1); s_last_at = time(NULL); }
   if ((g.nav.flags & NAV_ARRIVED) && !was_arrived) buzz(there, ARRAY_LENGTH(there));
-  else if (g.nav.flags & NAV_ALERT_NOW) buzz(now, ARRAY_LENGTH(now));
-  else if (g.nav.flags & NAV_ALERT_SOON) buzz(soon, ARRAY_LENGTH(soon));
+  else if (kind == 2 && !repeat) buzz(now, ARRAY_LENGTH(now));
+  else if (kind == 1 && !repeat) buzz(soon, ARRAY_LENGTH(soon));
   ui_dirty();
 }
 
@@ -214,10 +221,11 @@ static void clock_text(time_t t, char *buf, int n) {
   if (!h24 && buf[0] == '0') memmove(buf, buf + 1, strlen(buf));
 }
 
-// Where you sit on the screen: low and centred, so most of the map is ahead of you.
+// Where you sit on the screen: low, and centred on the map left of the rail, so most of it is
+// ahead of you. The phone draws its map picture for this spot (drive.js layout()).
 static GPoint puck_at(void) {
   GSize s = geo.screen.size;
-  return geo.round ? GPoint(s.w / 2, 186) : GPoint(s.w / 2, s.h - 60);
+  return geo.round ? GPoint(113, 186) : GPoint(geo.rail_x / 2, s.h - 60);
 }
 
 static bool routed(void) { return g.nav.have && !(g.nav.flags & NAV_FREE); }
@@ -248,9 +256,12 @@ static void draw_map(GContext *ctx, GColor bg) {
   graphics_fill_rect(ctx, scr, 0, GCornerNone);
   GPoint pk = puck_at();
   if (g.img && g.nav.img && g.img_id == g.nav.img && g.nav.x >= 0) {
+    // The picture stays put, covering the screen from its top-left corner, and you move on it
+    // until the phone sends the next one (moving the picture instead left gaps at the sides).
     GSize is = gbitmap_get_bounds(g.img).size;
     graphics_context_set_compositing_mode(ctx, GCompOpAssign);
-    graphics_draw_bitmap_in_rect(ctx, g.img, GRect(pk.x - g.nav.x, pk.y - g.nav.y, is.w, is.h));
+    graphics_draw_bitmap_in_rect(ctx, g.img, GRect(0, 0, is.w, is.h));
+    pk = GPoint(g.nav.x, g.nav.y);
   } else if (g.map_len) {
     // OpenStreetMap roads, turned heading-up around you (no Maps key)
     graphics_context_set_antialiased(ctx, true);
@@ -309,16 +320,15 @@ static void draw_bottom(GContext *ctx) {
   graphics_context_set_stroke_color(ctx, fg);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_line(ctx, GPoint(0, y), GPoint(s.w, y));
-  char now[8], eta[8], line2[40];
-  clock_text(time(NULL), now, sizeof now);
+  // The time is in the rail; here, the trip.
+  char eta[8], line2[40];
   int inset = geo.round ? 34 : 4;
+  line2[0] = 0;
   if (routed() && g.nav.remain[0]) {
     say(ctx, g.nav.remain, FONT_KEY_GOTHIC_18_BOLD, GRect(inset - 10, y, s.w - 2 * inset + 20, 22), GTextAlignmentCenter, green);
-    if (g.nav.eta) { clock_text((time_t)g.nav.eta, eta, sizeof eta); snprintf(line2, sizeof line2, "%s · arrive %s", now, eta); }
-    else snprintf(line2, sizeof line2, "%s", now);
+    if (g.nav.eta) { clock_text((time_t)g.nav.eta, eta, sizeof eta); snprintf(line2, sizeof line2, "arrive %s", eta); }
   } else {
-    say(ctx, g.nav.speed[0] ? g.nav.speed : now, FONT_KEY_GOTHIC_18_BOLD, GRect(inset - 10, y, s.w - 2 * inset + 20, 22), GTextAlignmentCenter, fg);
-    snprintf(line2, sizeof line2, "%s", g.nav.speed[0] ? now : "");
+    say(ctx, g.nav.speed[0] ? g.nav.speed : "", FONT_KEY_GOTHIC_18_BOLD, GRect(inset - 10, y, s.w - 2 * inset + 20, 22), GTextAlignmentCenter, fg);
   }
   say(ctx, line2, FONT_KEY_GOTHIC_14, GRect(inset, y + 19, s.w - 2 * inset, 18), GTextAlignmentCenter, fg);
 }
@@ -352,6 +362,7 @@ void nav_draw(GContext *ctx, GRect rc, const Card *c) {
   bool dk = gcolor_equal(ui_fg(), GColorWhite);
   draw_map(ctx, dk ? GColorOxfordBlue : GColorLightGray);
   int bh = banner_h();
+  widgets_drive(ctx, bh, geo.screen.size.h - bottom_h());
   draw_banner(ctx, c, bh);
   draw_speed(ctx, bh);
   draw_bottom(ctx);

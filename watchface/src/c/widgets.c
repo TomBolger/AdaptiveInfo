@@ -397,6 +397,44 @@ void widgets_draw(GContext *ctx) {
   }
 }
 
+// The driving view keeps the face's rail: the time in the middle of it, where it's widest, and the
+// first two widgets you chose above and below, so it's still your watch. top..bottom: the rows of
+// the rail left uncovered by the turn banner and the trip bar.
+void widgets_drive(GContext *ctx, int top, int bottom) {
+  graphics_context_set_fill_color(ctx, ui_rail());
+  if (geo.round) graphics_fill_circle(ctx, geo.rail_c, geo.rail_r);
+  else graphics_fill_rect(ctx, GRect(geo.rail_x, 0, geo.screen.size.w - geo.rail_x, geo.screen.size.h), 0, GCornerNone);
+  GColor col = ui_rail_text();
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+  bool h24 = g.cfg.hours24 == 2 || (g.cfg.hours24 == 0 && clock_is_24h_style());
+  int h = t->tm_hour;
+  if (!h24) { h %= 12; if (!h) h = 12; }
+  // Three rows (widget, time, widget) when there's room for them; else the time and one widget.
+  int step = (bottom - top - 56) / 2, max = geo.round ? 46 : 62;
+  if (step > max) step = max;
+  bool three = step >= 40;
+  int cy = (top + bottom) / 2 - 3;
+  int ty = three ? cy : cy - 22;            // the time's middle
+  if (geo.round) {
+    char buf[8];
+    snprintf(buf, sizeof buf, "%d:%02d", h, t->tm_min);
+    fit(ctx, buf, ty - F24.h / 2, F24, F18, col);
+  } else {   // the bar is narrow: hours over minutes
+    char hh[4], mm[4];
+    snprintf(hh, sizeof hh, h24 ? "%02d" : "%d", h);
+    snprintf(mm, sizeof mm, "%02d", t->tm_min);
+    fit(ctx, hh, ty - F24.h - 3, F24, F18, col);
+    fit(ctx, mm, ty + 3, F24, F18, col);
+  }
+  int k = 0;
+  for (int i = 0; i < 3 && k < (three ? 2 : 1); i++) {
+    if (!g.cfg.widgets[i]) continue;
+    int y = !three ? cy + 30 : k == 0 ? cy - step : cy + step;
+    if (draw_widget(ctx, g.cfg.widgets[i], GPoint(geo.rail_c.x, y), col)) k++;
+  }
+}
+
 // The phone is away, or quiet time is on: an icon over the time, as TimeStyle's status icons.
 void status_draw(GContext *ctx) {
   if (!g.cfg.status || g.time_mode != 0) return;

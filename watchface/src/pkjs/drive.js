@@ -19,11 +19,16 @@ var watchId = null, gpsTimer = null;
 
 function log(s) { console.log('[ai] drive: ' + s); }
 
-// Picture size and where you sit on it, per watch.
+// Picture size and where you sit on it, per watch. The watch draws the picture from the screen's
+// top-left corner, so it always covers the screen, and moves you on it (nav.c puck_at()): you start
+// centred on the map left of the rail, low down, with the road ahead above you.
 function layout(platform) {
-  if (platform === 'emery') return { w: 200, h: 228, puckX: 100, puckY: 196 };
-  return { w: 240, h: 240, puckX: 120, puckY: 206 };
+  if (platform === 'emery') return { w: 200, h: 228, puckX: 82, puckY: 168, maxDx: 26, bottom: 186 };
+  return { w: 260, h: 240, puckX: 113, puckY: 186, maxDx: 32, bottom: 204 };
 }
+
+// Turn alerts buzz once: a state sent again (a new map picture, GPS lost) never carries them.
+var ALERTS = P.NAV_FLAG.ALERT_NOW | P.NAV_FLAG.ALERT_SOON;
 
 function ll(p) { return [p.lat, p.lon]; }
 
@@ -172,7 +177,7 @@ function here() {
 
 function sendState(s) {
   if (!st) return;
-  st.last = s;
+  st.last = Object.assign({}, s, { flags: (s.flags || 0) & ~ALERTS });
   var h = here();
   var msg = {
     cmd: P.CMD.NAV, navText: s.text || '', navDist: s.dist || '', navRemain: s.remain || '', navEta: s.eta || 0,
@@ -204,8 +209,9 @@ function maybeMap() {
   var z = zoomFor(), L = st.lay, sh = st.shown;
   if (sh) {
     var pk = navmap.puckIn(sh, h.pos, h.heading);
-    var ok = sh.zoom === z && angle(sh.heading, h.heading) < 25 && pk.y > L.h * 0.62 && pk.y < L.h + 10 &&
-             Math.abs(pk.x - L.w / 2) < L.w * 0.2;
+    // You move on the picture until you're halfway up it, off to the side, or turned.
+    var ok = sh.zoom === z && angle(sh.heading, h.heading) < 25 && pk.y > L.h * 0.45 && pk.y < L.bottom &&
+             Math.abs(pk.x - L.puckX) < L.maxDx;
     if (ok) return;
   }
   st.rendering = Date.now();

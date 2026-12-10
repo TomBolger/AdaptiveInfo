@@ -69,6 +69,26 @@ test('driving the route: next turn, buzz before it, time left, then arrival', ()
   assert.ok(sent[sent.length - 1].flags & P.NAV_FLAG.ARRIVED);
 });
 
+test('each turn buzzes once, even when a new route replaces the old one', () => {
+  const r = route();
+  const sent = [];
+  const n = new nav.Navigator({ route: r, imperial: true, send: x => sent.push(x), reroute: () => {} });
+  let t = Date.now() - 600000;
+  const realNow = Date.now;
+  try {
+    along(r, 10).forEach((p, i) => {
+      t += 1000;
+      Date.now = () => t;
+      if (i === 40) n.setRoute(route());   // a fresh route mid-drive (same turns)
+      n.update(p, 8, t);
+    });
+  } finally { Date.now = realNow; }
+  const buzzes = sent.filter(x => x.flags & (P.NAV_FLAG.ALERT_NOW | P.NAV_FLAG.ALERT_SOON));
+  const keys = buzzes.map(x => x.text + '|' + (x.flags & 3));
+  assert.equal(new Set(keys).size, keys.length, 'no turn alert repeats: ' + keys.join(', '));
+  assert.ok(buzzes.length >= 2 && buzzes.length <= 2 * r.steps.length + 1, String(buzzes.length));
+});
+
 test('three fixes off the route ask for a new one', () => {
   const r = route();
   let asked = null;

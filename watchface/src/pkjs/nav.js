@@ -85,7 +85,7 @@ function Navigator(opts) {
   this.onArrive = opts.onArrive;
   this.lastIdx = 0;
   this.offCount = 0;
-  this.alerts = {};
+  this.alerts = [];   // turns already buzzed for: {at, man, soon, now}; kept across new routes
   this.lastSent = 0;
   this.lastKey = '';
   this.rerouting = false;
@@ -100,8 +100,8 @@ Navigator.prototype.setRoute = function (route) {
   this.route = route;
   this.lastIdx = 0;
   this.offCount = 0;
-  this.alerts = {};
   this.rerouting = false;
+  this.replaced = true;   // the start of a new route is where you already are: no "depart" buzz
 };
 
 // Snap position (lat,lng) to the route. Returns {idx, t, s, off}
@@ -243,9 +243,12 @@ Navigator.prototype.update = function (pos, accuracy, timestamp) {
     if (next.endDist - next.startDist < 200) thenMan = after ? after.man : P.MAN.ARRIVE;
   }
 
-  // buzzes: once when the turn is coming up, once when it's here
-  if (!this.alerts[alertKey]) this.alerts[alertKey] = {};
-  var al = this.alerts[alertKey];
+  // buzzes: once when the turn is coming up, once when it's here. A turn is known by where it is,
+  // so a new route (a reroute, or the planned route swapped for a fresh one) doesn't buzz again.
+  var pts = r.points;
+  var turnAt = alertKey === 'arrive' ? pts[pts.length - 1] : alertKey === 'start' ? pts[0] : pts[step.endIdx];
+  var al = this.alertFor(turnAt, man);
+  if (alertKey === 'start' && this.replaced) al.soon = al.now = true;
   if (distM <= TH.now && !al.now) {
     al.now = al.soon = true;
     flags |= P.NAV_FLAG.ALERT_NOW;
@@ -277,6 +280,17 @@ Navigator.prototype.update = function (pos, accuracy, timestamp) {
     this.lastKey = key;
     this.send(state);
   }
+};
+
+Navigator.prototype.alertFor = function (at, man) {
+  for (var i = 0; i < this.alerts.length; i++) {
+    var a = this.alerts[i];
+    if (a.man === man && geo.haversine(a.at, at) < 60) return a;
+  }
+  var fresh = { at: at, man: man, soon: false, now: false };
+  this.alerts.push(fresh);
+  if (this.alerts.length > 40) this.alerts.shift();
+  return fresh;
 };
 
 Navigator.prototype.noGps = function (text) {

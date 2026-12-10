@@ -169,6 +169,9 @@ function updatePosition(fix) {
   S.pos = fix;
 }
 
+// A planned trip is due: keep the position fresh so the driving view comes up as you set off.
+function leavingSoon() { return !!(S.trip && S.trip.leave && S.trip.leave - now() < 20 * 60000 && now() - S.trip.leave < 30 * 60000); }
+
 function dwellMin() { return S.dwell ? (now() - S.dwell.since) / 60000 : 0; }
 
 function stale(at, minutes) { return !at || now() - at > minutes * 60000; }
@@ -407,7 +410,8 @@ function planTrip() {
 // With your Maps key, the trip card shows Google's map with the route on it (as PebbleMaps does).
 function picSize() {
   var info = typeof Pebble !== 'undefined' && Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
-  return info && info.platform === 'emery' ? { w: 156, h: 84 } : { w: 208, h: 88 };
+  // Tall enough for the three-row trip card; a smaller card shows the middle of it.
+  return info && info.platform === 'emery' ? { w: 156, h: 120 } : { w: 208, h: 132 };
 }
 
 function darkFace() {
@@ -663,10 +667,13 @@ function beat(force) {
   S.working = true;
   S.beat++;
   mygemini.keepAlive();   // keeps the Gemini sign-in fresh between questions
-  var wantFix = force || !S.pos || moving() || S.beat % 5 === 0 || dwellMin() >= 2 && dwellMin() < 6;
+  var wantFix = force || !S.pos || moving() || leavingSoon() || S.beat % 5 === 0 || dwellMin() >= 2 && dwellMin() < 6;
   var fixP = wantFix ? geo.getPosition(moving()).catch(function (e) { log(e.message); return null; }) : Promise.resolve(null);
   fixP.then(function (fix) {
     updatePosition(fix);
+    // Picking up speed: look again in 20 seconds rather than a minute, so driving starts sooner.
+    if (fix && S.speed > 5 && S.decision.ctx !== CTX.DRIVE && !S.quickBeat)
+      S.quickBeat = setTimeout(function () { S.quickBeat = null; beat(true); }, 20000);
     var ds = drive._st();
     if (fix && ds && (!ds.fix || fix.t - ds.fix.t > 30000)) drive.feed(fix);
     return refreshCommon();
