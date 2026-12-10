@@ -2,6 +2,7 @@
 // layouts and animations without going skiing. Turn it on in settings.
 var P = require('./protocol');
 var maps = require('./maps');
+var weather = require('./weather');
 var CTX = P.CTX;
 
 var C = { lat: 40.7484, lon: -73.9857 };
@@ -50,7 +51,21 @@ var EVENTS = function (now) {
   ];
 };
 
-var WEATHER = { temp: 41, text: 'Partly cloudy', icon: P.ICON.PARTLY, high: 46, low: 33, wind: 9, snow24: 6, hours: [{}, { pop: 30 }] };
+var WEATHER = { temp: 41, feels: 37, text: 'Partly cloudy', icon: P.ICON.PARTLY, wx: P.WX.PARTLY, high: 46, low: 33, wind: 9, snow24: 6, imperial: true };
+
+// Twelve hours from now: clearing, then showers coming in; the moon in its phase after dark.
+var SKY = [P.WX.PARTLY, P.WX.SUN, P.WX.SUN, P.WX.PARTLY, P.WX.SUN, P.WX.CLOUDY, P.WX.CLOUDY, P.WX.LIGHT_RAIN,
+           P.WX.HEAVY_RAIN, P.WX.LIGHT_RAIN, P.WX.CLOUDY, P.WX.PARTLY];
+var TEMPS = [41, 42, 43, 43, 42, 40, 39, 38, 37, 36, 35, 34];
+function weatherAt(now) {
+  var night = function (t) { var h = new Date(t).getHours(); return h < 7 || h >= 17; };
+  var hours = SKY.map(function (wx, i) {
+    var t = Math.floor(now / 3600000) * 3600000 + (i + 1) * 3600000;
+    return { t: t, temp: TEMPS[i], wx: wx, night: night(t), moon: night(t) ? Math.round(weather.moonElongation(t)) : -1,
+             pop: wx >= P.WX.LIGHT_RAIN ? 70 : 10 };
+  });
+  return Object.assign({}, WEATHER, { night: night(now), moon: night(now) ? Math.round(weather.moonElongation(now)) : -1, hours: hours });
+}
 
 // The school run: leave work, cross town, pick up at school. Traffic coloured along the way.
 var SCHOOL_PTS = [off(-1500, -900), off(-1100, -880), off(-700, -700), off(-650, -200), off(-200, -150), off(300, -120),
@@ -68,8 +83,8 @@ var SCENES = [
   { name: 'Idle', ctx: CTX.IDLE, data: { idleCards: 'none' } },
   { name: 'Idle + cards', ctx: CTX.HOME, data: { idleCards: 'both' } },
   { name: 'Picked for you', ctx: CTX.HOME, data: { idleCards: 'none', feed: [
-    { title: 'Dinner idea', icon: 'fork', body: 'Sheet-pan miso salmon with broccoli: 25 minutes, and you bought salmon on Tuesday. Rice is in the pantry.' },
-    { title: 'Tree lighting tonight', icon: 'pin', body: 'Bryant Park, 6pm, a 12 min walk from you. Free, no tickets.' }] } },
+    { title: 'Dinner idea', icon: 'fork', type: 'recipe', useful: 7, body: 'Sheet-pan miso salmon with broccoli: 25 minutes, and you bought salmon on Tuesday. Rice is in the pantry.' },
+    { title: 'Tree lighting tonight', icon: 'pin', type: 'outing', useful: 6, body: 'Bryant Park, 6pm, a 12 min walk from you. Free, no tickets.' }] } },
   { name: 'Desk', ctx: CTX.DESK, data: {} },
   { name: 'School run', ctx: CTX.DESK, data: { events: [], trip: 'school',
     tripWeather: { temp: 38, feels: 31, icon: P.ICON.RAIN, text: 'Light rain', pop: 70, wind: 14 } },
@@ -80,7 +95,13 @@ var SCENES = [
   { name: 'Ski (stopped)', ctx: CTX.SKI, data: { speed: 0, weather: { temp: 24, text: 'Snow', snow24: 8 }, ski: { name: 'Snowbird', lifts: [{ name: 'Peruvian Express', distM: 140 }] },
     agent: [{ title: 'Mineral Basin is open', body: 'Tunnel reopened 10am after control work. 8" overnight; Baldy chutes still closed.', icon: 'mountain', size: 'M' }] } },
   { name: 'Venue', ctx: CTX.VENUE, data: { venue: { name: "Joe's Pizza", hoursText: 'Open until 4am', cuisine: 'pizza' },
-    agent: [{ title: 'What to order', body: 'Plain cheese slice, it is the classic. Add a fresh garlic knot; skip the sodas, cash is fastest.', icon: 'fork', size: 'L' }] } }
+    agent: [{ title: 'What to order', body: 'Plain cheese slice, it is the classic. Add a fresh garlic knot; skip the sodas, cash is fastest.', icon: 'fork', size: 'L' }] } },
+  // Nothing much going on: one card under a bigger clock, the rail keeps its widgets.
+  { name: 'Quiet (an idea)', ctx: CTX.HOME, data: { idleCards: 'none', events: [], feed: [
+    { title: 'Bookshelf project', icon: 'home', type: 'project', useful: 5, body: 'Sand the walnut shelf before staining: 120 then 220 grit.' },
+    { title: 'Markets', icon: 'spark', type: 'news', useful: 2, body: 'Stocks were flat today.' }] } },
+  { name: 'Quiet (weather)', ctx: CTX.HOME, data: { idleCards: 'none', events: [], feed: [
+    { title: 'Markets', icon: 'spark', type: 'news', useful: 2, body: 'Stocks were flat today.' }] } }
 ];
 
 var ALTS = {};
@@ -88,9 +109,9 @@ ALTS[CTX.VENUE] = ["Joe's Pizza", 'Culture Espresso', 'Keens Steakhouse'];
 
 function scene(i, now) {
   var s = SCENES[i % SCENES.length];
-  var d = Object.assign({ ctx: s.ctx, now: now, imperial: true, twelveHour: true, events: EVENTS(now), weather: WEATHER, steps: 6840, cadence: 0,
+  var d = Object.assign({ ctx: s.ctx, now: now, imperial: true, twelveHour: true, events: EVENTS(now), weather: weatherAt(now), steps: 6840, cadence: 0,
                           run: { startedAt: now - 1140000, distM: 3120 } }, s.data);
-  if (s.data.weather) d.weather = Object.assign({}, WEATHER, s.data.weather);
+  if (s.data.weather) d.weather = Object.assign({}, weatherAt(now), s.data.weather);
   if (s.data.run) d.run.startedAt = now - 1140000;
   if (s.map) d.map = { title: s.map.title, heading: s.map.heading, overview: !!s.map.overview };
   if (s.data.trip === 'school') { d.trip = schoolTrip(now); d.sunsetMs = now + 80 * 60000; }

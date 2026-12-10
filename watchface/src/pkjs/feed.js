@@ -17,7 +17,14 @@ var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 
 var REFRESH_MIN = 50;      // a new set this often
 var RETRY_MIN = 15;        // after a failure
 
-var JSON_SHAPE = '{"cards":[{"title":"<=24 characters","body":"<=120 characters","icon":"' + ICONS.join('|') + '","until":"HH:MM or null"}]}';
+// What a card is about, so the face never shows two of a kind, and how useful it is right now.
+var TYPES = ['recipe', 'drink', 'watch', 'read', 'listen', 'play', 'project', 'outing', 'errand', 'health', 'social',
+             'learn', 'deal', 'news', 'other'];
+var JSON_SHAPE = '{"cards":[{"title":"<=24 characters","body":"<=120 characters","icon":"' + ICONS.join('|') +
+                 '","type":"' + TYPES.join('|') + '","useful":1-10,"until":"HH:MM or null"}]}';
+var SCORING = '"useful" is how much I would want this on my watch right now, honestly: 8-10 only for something ' +
+              'I would act on in the next hour or that is about to stop being possible, 5-7 for a good fit for me ' +
+              'and this moment, 1-4 for filler. News is never above 3. Give each card a different "type".';
 
 // The same guidance for both askers. Examples, not a checklist: the model is to think about this
 // person and this moment, not fill fixed slots.
@@ -31,7 +38,7 @@ var GUIDE = [
   'last resort, if nothing personal fits, and then only on a subject I care about. Name places, never their',
   'street address. Be specific (names, dishes, titles, times) and only say what you know is true. One or two short',
   'sentences per card, no greetings, no emoji, no markdown.'
-].join(' ');
+].join(' ') + ' ' + SCORING;
 
 var SYSTEM = [
   'You pick what a smartwatch face shows its wearer when nothing urgent is going on: 4 different cards they would',
@@ -102,10 +109,18 @@ function clean(obj, now) {
       until = t.getTime();
     }
     var icon = String(c.icon || '').toLowerCase();
+    var type = String(c.type || '').toLowerCase();
+    if (TYPES.indexOf(type) < 0) type = 'other';
+    var useful = Math.round(Number(c.useful));
+    if (!(useful >= 1)) useful = 4;
+    if (useful > 10) useful = 10;
+    if (type === 'news' && useful > 3) useful = 3;
     return {
       title: String(c.title).replace(/\s+/g, ' ').trim().slice(0, 31),
       body: text.noAddress(String(c.body).replace(/\s+/g, ' ').replace(/\*\*/g, '').trim()).slice(0, 255),
       icon: ICONS.indexOf(icon) >= 0 ? icon : 'spark',
+      type: type,
+      useful: useful,
       until: until
     };
   });
@@ -152,13 +167,26 @@ function get(d) {
   return inflight;
 }
 
-// The cards to show now: still-useful ones, `n` at a time, a different pair every 10 minutes.
+// The cards to show now: the most useful still-live ones, never two of a type. Cards about as
+// useful as the best take turns, a different one every 10 minutes.
 function pick(set, now, n) {
   if (!set || !set.cards) return [];
   var live = set.cards.filter(function (c) { return !c.until || c.until > now; });
-  if (live.length <= n) return live;
-  var start = Math.floor(now / 600000) * n % live.length, out = [];
-  for (var i = 0; i < n; i++) out.push(live[(start + i) % live.length]);
+  var score = function (c) { return c.useful || 4; };
+  var ranked = live.map(function (c, i) { return { c: c, i: i }; })
+    .sort(function (a, b) { return score(b.c) - score(a.c) || a.i - b.i; }).map(function (x) { return x.c; });
+  if (!ranked.length) return [];
+  var top = score(ranked[0]);
+  var band = ranked.filter(function (c) { return score(c) >= top - 1; });
+  var turn = Math.floor(now / 600000) % band.length;
+  var order = band.slice(turn).concat(band.slice(0, turn)).concat(ranked.slice(band.length));
+  var out = [], seen = {};
+  order.forEach(function (c) {
+    var t = c.type || 'other';
+    if (out.length >= n || (seen[t] && t !== 'other')) return;
+    seen[t] = true;
+    out.push(c);
+  });
   return out;
 }
 

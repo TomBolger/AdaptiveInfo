@@ -200,8 +200,8 @@ shake sensitivity, units, language. Integration setup lives in the plugins' own 
 | Next event | S, M | calendar/event |
 | Agenda | L, V4 | calendar/event |
 | Countdown | S, T | calendar / travel / boarding |
-| Weather now | T, Q, S | weather/location |
-| Forecast | M, L | weather / Open-Meteo |
+| Weather now | T, Q | weather/location |
+| Hourly weather | S, M, L | Open-Meteo (PebbleOS-NS Weather app icons, moon phase) |
 | Activity | T, Q, S, M | watch Health |
 | Run dashboard | L, FULL | Health + GPS (+HR on Emery) |
 | Route map | FULL | route plugin + maps |
@@ -367,3 +367,5 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 | 2026-12-10 | Gemini link: swap __Secure-1PSIDTS every 9 min from the beat; only a sign-out asks for fresh cookies (slow answers retry); recommend Firefox cookies because Chrome on Windows/Mac binds Google sign-ins to the device (DBSC); feed falls back to the API key while the link is broken. |
 | 2026-12-10 | Text glides (px scrolling with pauses at both ends, clipped via a frame-buffer copy); icons only on the rail, level with their cards; shake menu Refresh → Different cards → Dismiss as a centred pop-up; "None of these" dropped; no street addresses on cards; feed tuned to the person and the moment (news last), today only; bouncing dots while the agent works. |
 | 2026-12-10 | Shake: the first only wakes (backlight); the menu is New cards? → Dismiss cards?, or Show cards? with none. Refresh and the context picker ("Different cards?") are gone. Dismissal is kept on the phone until a new kind of card or a new context. Rail icons sit on the line from the rail circle's centre to the middle of their card's right edge. |
+| 2026-12-10 | Cards carry a usefulness score (0-10) instead of a fixed priority; the agent scores its own picks and gives each a type, and the face never shows two of a type. Weather scores 5 (up to 8 with rain coming, extreme temperatures, or in the morning). Main screen with nothing at 6 or more: the calm layout (one card at the bottom, a bigger one-line clock, rail widgets kept). |
+| 2026-12-10 | Weather card is the PebbleOS-NS Weather app's hourly view: PebbleOS's weather icons on condition-coloured discs, the moon in its phase on clear nights (ported weather_moon.c), a temperature per hour; as many hours as fit. Gliding text gets the width of the narrowest row it actually crosses, drawn from each row's own left edge. |

@@ -2,7 +2,10 @@
 
 var CMD = { BEGIN: 1, CARD: 2, COMMIT: 3, MAP: 4, CFG: 5, RAIL: 6, ALTS: 7, IMG: 8, NAV: 9, BUSY: 10 };
 var EVT = { REFRESH: 1, DISMISS: 2, RESTORE: 3, PICK: 4, NONE: 5, HELLO: 9 };
-var KIND = { TEXT: 0, METRICS: 1, LIST: 2, MAP: 3, NAV: 4 };
+var KIND = { TEXT: 0, METRICS: 1, LIST: 2, MAP: 3, NAV: 4, HOURLY: 5 };
+
+// Conditions with the Weather app's icons (keep in sync with src/c/common.h)
+var WX = { SUN: 0, PARTLY: 1, CLOUDY: 2, LIGHT_RAIN: 3, HEAVY_RAIN: 4, LIGHT_SNOW: 5, HEAVY_SNOW: 6, RAIN_SNOW: 7, GENERIC: 8 };
 var SIZE = { T: 0, Q: 1, S: 2, M: 3, L: 4, V3: 5, V4: 6, FULL: 7 };
 var CTX = { IDLE: 0, HOME: 1, DESK: 2, RUN: 3, WALK: 4, DRIVE: 5, SKI: 6, VENUE: 7, SLEEP: 8, TRAVEL: 9 };
 var CTX_NAMES = ['idle', 'home', 'desk', 'run', 'walk', 'drive', 'ski', 'venue', 'sleep', 'travel'];
@@ -73,5 +76,5 @@ CTX_COLOR[CTX.TRAVEL] = COLOR.folly;
 
 module.exports = {
   CMD: CMD, EVT: EVT, KIND: KIND, SIZE: SIZE, CTX: CTX, CTX_NAMES: CTX_NAMES, ICON: ICON, MS: MS,
-  COLOR: COLOR, CTX_COLOR: CTX_COLOR, MAN: MAN, NAV_FLAG: NAV_FLAG, rgb: rgb, hex: hex, WIDGET: WIDGET
+  COLOR: COLOR, CTX_COLOR: CTX_COLOR, MAN: MAN, NAV_FLAG: NAV_FLAG, rgb: rgb, hex: hex, WIDGET: WIDGET, WX: WX
 };

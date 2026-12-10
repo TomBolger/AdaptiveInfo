@@ -1,0 +1,117 @@
+// Usefulness scores, one card of each type, the calm main screen and the hourly weather card.
+const test = require('node:test');
+const assert = require('node:assert');
+const C = require('../src/pkjs/compose');
+const P = require('../src/pkjs/protocol');
+const feed = require('../src/pkjs/feed');
+const W = require('../src/pkjs/weather');
+
+const at = (h, m) => new Date(2026, 11, 10, h, m || 0).getTime();
+
+function wx(now, sky, extra) {
+  const hours = sky.map((x, i) => ({ t: Math.floor(now / 3600000) * 3600000 + (i + 1) * 3600000, temp: 40 + i, wx: x, moon: -1,
+                                     pop: x >= P.WX.LIGHT_RAIN && x <= P.WX.RAIN_SNOW ? 80 : 5 }));
+  return Object.assign({ temp: 41, feels: 38, text: 'Partly cloudy', icon: P.ICON.PARTLY, wx: P.WX.PARTLY, moon: -1,
+                         high: 46, low: 33, imperial: true, hours }, extra);
+}
+const DRY = [0, 0, 1, 1, 2, 2, 1, 0];
+const WET = [1, 2, 3, 4, 3, 2, 1, 0];
+
+test('the agent scores its picks; news never above 3; types are kept', () => {
+  const cards = feed.clean({ cards: [
+    { title: 'Shelf', body: 'Sand before staining.', icon: 'home', type: 'project', useful: 6 },
+    { title: 'Markets', body: 'Stocks flat.', type: 'news', useful: 9 },
+    { title: 'Odd', body: 'No type or score.' }
+  ] }, at(15));
+  assert.deepEqual(cards.map(c => [c.type, c.useful]), [['project', 6], ['news', 3], ['other', 4]]);
+  assert.match(feed.SYSTEM, /"useful"/);
+});
+
+test('pick: the most useful first, never two of a type', () => {
+  const cards = [
+    { title: 'News A', body: 'a', type: 'news', useful: 3 },
+    { title: 'Recipe', body: 'b', type: 'recipe', useful: 7 },
+    { title: 'News B', body: 'c', type: 'news', useful: 3 },
+    { title: 'Game', body: 'd', type: 'play', useful: 5 }
+  ];
+  const two = feed.pick({ cards }, at(18), 2);
+  assert.deepEqual(two.map(c => c.title), ['Recipe', 'Game']);
+  const three = feed.pick({ cards }, at(18), 3);
+  assert.equal(three.filter(c => c.type === 'news').length, 1, 'one news card at most');
+});
+
+test('at home with only filler: the calm screen, one card near the bottom', () => {
+  const now = at(15);
+  const l = C.compose({ ctx: P.CTX.HOME, now, events: [], idleCards: 'none', weather: wx(now, DRY), twelveHour: true,
+                        feed: [{ title: 'Shelf', body: 'Sand the walnut shelf before staining.', type: 'project', useful: 5 },
+                               { title: 'Markets', body: 'Stocks flat.', type: 'news', useful: 2 }] });
+  assert.equal(l.calm, true);
+  assert.equal(l.cards.length, 1);
+  const c = l.cards[0];
+  assert.equal(c.id, C.ID.FEED, 'the more useful card (a tie with the weather goes to the pick)');
+  assert.equal(c.size, P.SIZE.S, 'a short idea takes one row');
+  assert.equal(c.row, 3, 'at the bottom, under the clock');
+});
+
+test('the calm screen shows the hourly weather when it is the most useful thing', () => {
+  const now = at(15);
+  const l = C.compose({ ctx: P.CTX.IDLE, now, events: [], idleCards: 'none', weather: wx(now, DRY), twelveHour: true,
+                        feed: [{ title: 'Markets', body: 'Stocks flat.', type: 'news', useful: 2 }] });
+  assert.equal(l.calm, true);
+  assert.equal(l.cards[0].id, C.ID.WEATHER);
+  assert.equal(l.cards[0].kind, P.KIND.HOURLY);
+  assert.equal(l.cards[0].size, P.SIZE.M);
+  assert.equal(l.cards[0].row, 2);
+});
+
+test('something useful: the usual grid, weather next to it, never two of a type', () => {
+  const now = at(18);
+  const l = C.compose({ ctx: P.CTX.HOME, now, events: [], idleCards: 'none', weather: wx(now, DRY), twelveHour: true,
+                        feed: [{ title: 'Dinner', body: 'Miso salmon, 25 min.', type: 'recipe', useful: 8 },
+                               { title: 'Soup', body: 'Leek and potato.', type: 'recipe', useful: 6 }] });
+  assert.equal(l.calm, false);
+  const ids = l.cards.map(c => c.id);
+  assert.ok(ids.includes(C.ID.FEED) && !ids.includes(C.ID.FEED + 1), 'one recipe');
+  assert.ok(ids.includes(C.ID.WEATHER), 'the weather joins the picks');
+});
+
+test('weather: rain on its way makes it worth showing on its own, and says when', () => {
+  const now = at(13);
+  const dry = C.weatherCard(wx(now, DRY), P.SIZE.S, now, true);
+  const wet = C.weatherCard(wx(now, WET), P.SIZE.S, now, true);
+  assert.equal(dry.prio, 5);
+  assert.ok(wet.prio >= 7);
+  assert.equal(wet.body, 'Rain from 4pm');
+  const l = C.compose({ ctx: P.CTX.IDLE, now, events: [], idleCards: 'none', weather: wx(now, WET) });
+  assert.equal(l.calm, false);
+  assert.deepEqual(l.cards.map(c => c.id), [C.ID.WEATHER]);
+  assert.ok(C.weatherCard(wx(at(7), DRY), P.SIZE.S, at(7), true).prio > dry.prio, 'more useful while getting dressed');
+});
+
+test('hourly items: now, then each hour with its condition and the moon at night', () => {
+  const now = at(16, 50);
+  const w = wx(now, DRY, { moon: 200 });
+  w.hours[1].moon = 210;   // 5pm is too close to now to get its own column
+  const c = C.weatherCard(w, P.SIZE.M, now, true);
+  const lines = c.items.split('\n');
+  assert.equal(lines[0], 'Now\t41 1 200');
+  assert.equal(lines[1], '6p\t41 0 210');
+  assert.equal(lines.length, 8);
+  assert.equal(C.weatherCard(w, P.SIZE.T, now, true).kind, P.KIND.TEXT, 'one cell: just the temperature');
+});
+
+test('Open-Meteo codes become the Weather app conditions; the moon has its phase', () => {
+  assert.equal(W.wxType(0), P.WX.SUN);
+  assert.equal(W.wxType(2), P.WX.PARTLY);
+  assert.equal(W.wxType(61), P.WX.LIGHT_RAIN);
+  assert.equal(W.wxType(65), P.WX.HEAVY_RAIN);
+  assert.equal(W.wxType(95), P.WX.HEAVY_RAIN);
+  assert.equal(W.wxType(75), P.WX.HEAVY_SNOW);
+  assert.equal(W.wxType(67), P.WX.RAIN_SNOW);
+  assert.equal(W.wxType(45), P.WX.GENERIC);
+  const e = ms => W.moonElongation(ms);
+  const near = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b)) < 4;
+  assert.ok(near(e(Date.UTC(2024, 0, 11, 11, 57)), 0), 'new moon, 11 Jan 2024');
+  assert.ok(near(e(Date.UTC(2024, 0, 25, 17, 54)), 180), 'full moon, 25 Jan 2024');
+  assert.ok(near(e(Date.UTC(2024, 0, 18, 3, 53)), 90), 'first quarter, 18 Jan 2024');
+});

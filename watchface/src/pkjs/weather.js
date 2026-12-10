@@ -14,6 +14,35 @@ function describe(code) {
   return { icon: P.ICON.CLOUD, text: '—' };
 }
 
+// The Weather app's own conditions (the author's PebbleOS-NS), whose icons the hourly card draws.
+function wxType(code) {
+  var W = P.WX;
+  if (code === 0 || code === 1) return W.SUN;
+  if (code === 2) return W.PARTLY;
+  if (code === 3) return W.CLOUDY;
+  if (code === 45 || code === 48) return W.GENERIC;
+  if (code === 56 || code === 57 || code === 66 || code === 67) return W.RAIN_SNOW;
+  if ((code >= 51 && code <= 55) || code === 61 || code === 63 || code === 80 || code === 81) return W.LIGHT_RAIN;
+  if (code === 65 || code === 82 || code >= 95) return W.HEAVY_RAIN;
+  if (code === 75 || code === 86) return W.HEAVY_SNOW;
+  if ((code >= 71 && code <= 77) || code === 85) return W.LIGHT_SNOW;
+  return W.GENERIC;
+}
+
+// The moon's elongation from the sun in degrees [0, 360) at `ms`: 0 new, 90 first quarter, 180
+// full, 270 last quarter. Meeus' main periodic terms, as the author's PebbleOS-NS Weather app
+// (from the Halcylune watchface) has them; good to a few hours.
+function moonElongation(ms) {
+  var days = (ms / 1000 - 946728000) / 86400;
+  function wrap(a) { a = a % 360; return a < 0 ? a + 360 : a; }
+  function sin(a) { return Math.sin(a * Math.PI / 180); }
+  var d = wrap(297.8501921 + 12.19074912 * days);
+  var m = wrap(357.5291092 + 0.98560028 * days);
+  var mp = wrap(134.9633964 + 13.06499295 * days);
+  return wrap(d + 6.289 * sin(mp) - 2.100 * sin(m) + 1.274 * sin(2 * d - mp) + 0.658 * sin(2 * d) +
+              0.214 * sin(2 * mp) - 0.110 * sin(d));
+}
+
 // '2026-12-09T07:12' (local time at the place) to minutes after midnight, or -1.
 function minutesOfDay(s) {
   var m = /T(\d\d):(\d\d)/.exec(s || '');
@@ -22,8 +51,8 @@ function minutesOfDay(s) {
 
 function fetchWeather(pos, imperial) {
   var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat.toFixed(4) + '&longitude=' + pos.lon.toFixed(4) +
-    '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m' +
-    '&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m,snowfall,snow_depth' +
+    '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,is_day' +
+    '&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m,snowfall,snow_depth,is_day' +
     '&daily=temperature_2m_max,temperature_2m_min,weather_code,snowfall_sum,sunrise,sunset,uv_index_max,precipitation_probability_max' +
     '&forecast_days=2&timezone=auto' +
     (imperial ? '&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch' : '');
@@ -34,11 +63,16 @@ function fetchWeather(pos, imperial) {
     var hours = [];
     var times = hourly.time || [];
     var offset = (d.utc_offset_seconds || 0) * 1000;
-    for (var i = 0; i < times.length && hours.length < 6; i++) {
+    // The next 12 hours, for the hourly card: each with the Weather app's condition, and at night
+    // the moon's phase then.
+    for (var i = 0; i < times.length && hours.length < 12; i++) {
       var t = Date.parse(times[i] + ':00Z') - offset;
       if (t < now - 1800000) continue;
       var hd = describe(hourly.weather_code[i]);
-      hours.push({ t: t, temp: Math.round(hourly.temperature_2m[i]), icon: hd.icon, pop: hourly.precipitation_probability ? hourly.precipitation_probability[i] : null });
+      var night = hourly.is_day ? hourly.is_day[i] === 0 : false;
+      hours.push({ t: t, temp: Math.round(hourly.temperature_2m[i]), icon: hd.icon, text: hd.text, code: hourly.weather_code[i],
+                   wx: wxType(hourly.weather_code[i]), night: night, moon: night ? Math.round(moonElongation(t)) : -1,
+                   pop: hourly.precipitation_probability ? hourly.precipitation_probability[i] : null });
     }
     // The next day and a half, hour by hour, for "what will it be like when I'm out".
     var detail = [];
@@ -75,6 +109,9 @@ function fetchWeather(pos, imperial) {
       code: cur.weather_code,
       icon: desc.icon,
       text: desc.text,
+      wx: wxType(cur.weather_code),
+      night: cur.is_day === 0,
+      moon: cur.is_day === 0 ? Math.round(moonElongation(now)) : -1,
       wind: Math.round(cur.wind_speed_10m),
       gust: Math.round(cur.wind_gusts_10m),
       high: daily.temperature_2m_max ? Math.round(daily.temperature_2m_max[0]) : null,
@@ -102,4 +139,4 @@ function at(w, t) {
   return best;
 }
 
-module.exports = { fetchWeather: fetchWeather, describe: describe, at: at };
+module.exports = { fetchWeather: fetchWeather, describe: describe, at: at, wxType: wxType, moonElongation: moonElongation };

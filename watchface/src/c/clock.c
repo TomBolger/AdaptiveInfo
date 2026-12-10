@@ -133,6 +133,36 @@ static Pose pose(int mode) {
     p.r[0] = GRect(xh, top, wh, p.h);
     p.r[1] = GRect(xm, top + p.h + gap, wm, p.h);
     p.r[2] = GRect(xm, top + p.h + gap / 2, 0, 0);
+  } else if (mode == 3) {
+    // Calm: one line, as big as fits between the top of the glass and the card, beside the rail.
+    int wa = s_ampm[0] ? 24 : 0;
+    int top0 = geo.round ? 16 : 4, bottom0 = g.calm_top - (geo.round ? 10 : 8);
+    int box = bottom0 - top0;
+    int h = box * 4 / 5;
+    if (h > 76) h = 76;
+    int l = 4, r = geo.rail_x - 6, y0 = top0;
+    for (;; h -= 2) {
+      if (h < 28) h = 28;
+      y0 = top0 + (box - h) * 2 / 3;   // nearer the card than the bezel, where the glass is wider
+      if (geo.round) {
+        int ra = geo.radius - 8, da = y0 - geo.center.y, db = y0 + h - geo.center.y;
+        int ca = isqrt(ra * ra - da * da), cb = isqrt(ra * ra - db * db);
+        int c = ca < cb ? ca : cb;
+        l = geo.center.x - c;
+        r = geo.center.x + c;
+        int ga = geom_rail_left(y0, 6), gb = geom_rail_left(y0 + h, 6);
+        if (ga < r) r = ga;
+        if (gb < r) r = gb;
+      }
+      int w = text_width(fh, s_hh, h) + text_width(fm, ":", h) + text_width(fm, s_mm, h) + wa;
+      if (w <= r - l || h <= 28) break;
+    }
+    p.h = h;
+    int wh = text_width(fh, s_hh, h), wm = text_width(fm, s_mm, h), wc = text_width(fm, ":", h);
+    int x = (l + r - wa) / 2 - (wh + wc + wm) / 2;
+    p.r[0] = GRect(x, y0, wh, h);
+    p.r[2] = GRect(x + wh, y0, wc, h);
+    p.r[1] = GRect(x + wh + wc, y0, wm, h);
   } else {
     p.h = 28;
     int wh = text_width(fh, s_hh, p.h), wm = text_width(fm, s_mm, p.h), wc = text_width(fm, ":", p.h);
@@ -146,13 +176,16 @@ static Pose pose(int mode) {
   return p;
 }
 
+static bool one_line(int mode) { return mode == 1 || mode == 3; }
+
 static void draw_ampm(GContext *ctx, const Pose *p, bool header) {
   if (!s_ampm[0]) return;
-  GFont f = fonts_get_system_font(header ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
+  GFont f = fonts_get_system_font(header && p->h < 40 ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
   graphics_context_set_text_color(ctx, clock_color(1));
   if (header) {   // after the minutes, on their baseline
     GRect m = p->r[1];
-    graphics_draw_text(ctx, s_ampm, f, GRect(m.origin.x + m.size.w + 3, m.origin.y + m.size.h - 14, 30, 18),
+    int fh = p->h < 40 ? 14 : 18;
+    graphics_draw_text(ctx, s_ampm, f, GRect(m.origin.x + m.size.w + 3, m.origin.y + m.size.h - fh, 30, fh + 4),
                        GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     return;
   }
@@ -191,8 +224,8 @@ void clock_draw(GContext *ctx) {
   if (!moving) {
     if (to == 2) { draw_in_rail(ctx, rail_spot(), on_rail); return; }
     Pose p = pose(to);
-    draw_pose(ctx, &p, to == 1);
-    draw_ampm(ctx, &p, to == 1);
+    draw_pose(ctx, &p, one_line(to));
+    draw_ampm(ctx, &p, one_line(to));
     if (to == 1) {   // the first two widgets ride beside the one-line clock
       int right = p.r[1].origin.x + p.r[1].size.w;
       if (s_ampm[0]) right += 3 + graphics_text_layout_get_content_size(s_ampm, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
@@ -212,7 +245,7 @@ void clock_draw(GContext *ctx) {
     GPoint at = anim_point(from == 2 ? rail : home, to == 2 ? rail : home, e);
     if ((to == 2) ? late : !late) { draw_in_rail(ctx, at, on_rail); return; }
     for (int i = 0; i < 3; i++) p.r[i] = shift(p.r[i], at.x - home.x, at.y - home.y);
-    draw_pose(ctx, &p, other == 1);
+    draw_pose(ctx, &p, one_line(other));
     return;
   }
   // Between two lines and the header: hours and minutes each fly to their new place, and the
@@ -223,5 +256,5 @@ void clock_draw(GContext *ctx) {
     GPoint o = anim_point(a.r[i].origin, b.r[i].origin, e);
     m.r[i] = GRect(o.x, o.y, 0, m.h);
   }
-  draw_pose(ctx, &m, late ? to == 1 : from == 1);
+  draw_pose(ctx, &m, late ? one_line(to) : one_line(from));
 }

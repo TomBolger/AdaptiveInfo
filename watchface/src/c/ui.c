@@ -454,6 +454,7 @@ static const char *next_line(const char *p, GFont f, int w) {
 
 // Line breaks are worked out once and kept: gliding redraws the same text 20 times a second.
 #define MAX_LINES 24
+#define WROWS 64     // rows sampled across a gliding text's window
 #define LAYOUTS 8
 typedef struct { uint32_t key; uint8_t n; uint16_t at[MAX_LINES]; } Layout;
 static Layout s_layouts[LAYOUTS];
@@ -508,21 +509,52 @@ static void para(GContext *ctx, GRect rc, int y, int bottom, const char *s, cons
     }
     return;
   }
-  GRect band = geom_content(rc, y, bottom - y, PAD);
-  int16_t bw = band.size.w;
+  // Gliding: each line gets the room of the narrowest row it passes through on its way (the first
+  // lines never reach the bottom, the last never reach the top), and is drawn from the left edge
+  // of the row it is on at the moment, so it follows the curve. Widths come from a first layout at
+  // the narrowest row: that one glides furthest, so the rows it says a line crosses are enough.
+  int last = bottom - h;
+  int16_t rw[WROWS];
+  int nr = 0, step = (last - y) / (WROWS - 1) + 1;
+  int16_t bw = 999, minx = 999, maxx = 0;
+  for (int yy = y; nr < WROWS; yy += step) {
+    if (yy > last) yy = last;
+    GRect c = geom_content(rc, yy, h, PAD);
+    rw[nr++] = c.size.w;
+    if (c.size.w < bw) bw = c.size.w;
+    if (c.origin.x < minx) minx = c.origin.x;
+    if (c.origin.x + c.size.w > maxx) maxx = c.origin.x + c.size.w;
+    if (yy >= last) break;
+  }
+  if (bw < 10) return;
   L = layout(s, f, &bw, 1);
+  int far = L->n * lh - (bottom - y) + 2;
+  int16_t lw[MAX_LINES];
+  for (int i = 0; i < MAX_LINES; i++) {
+    int start = y + i * lh, from = start - far, to = start;
+    if (from < y) from = y;
+    if (to > last) to = last;
+    lw[i] = bw;
+    if (from > to) continue;
+    int16_t m = 999;
+    for (int k = (from - y) / step; k < nr && y + k * step <= to + step - 1; k++) if (rw[k] < m) m = rw[k];
+    if (m < 999 && m > bw) lw[i] = m;
+  }
+  L = layout(s, f, lw, MAX_LINES);
   int over = L->n * lh - (bottom - y) + 2;
   int off = scroll_off(over, SCROLL_V);
   // Keep what's just above and below the window, draw, put it back.
   Saved above, below;
   int pad = lh + dy + 8;
-  bool clip = fb_save(ctx, GRect(band.origin.x - 2, y - pad, band.size.w + 4, pad), &above);
-  clip = fb_save(ctx, GRect(band.origin.x - 2, bottom, band.size.w + 4, pad), &below) && clip;
+  bool clip = fb_save(ctx, GRect(minx - 2, y - pad, maxx - minx + 4, pad), &above);
+  clip = fb_save(ctx, GRect(minx - 2, bottom, maxx - minx + 4, pad), &below) && clip;
   for (int i = 0; i < L->n; i++) {
     int yi = y + i * lh - off;
     bool whole = yi >= y && yi + h <= bottom;
     if (clip ? (yi <= y - lh || yi >= bottom) : !whole) continue;
-    draw_span(ctx, s, L, i, font, GRect(band.origin.x, yi - dy, band.size.w, lh + 4), col, false);
+    int at = yi < y ? y : yi > last ? last : yi;
+    int x = geom_content(rc, at, h, PAD).origin.x;
+    draw_span(ctx, s, L, i, font, GRect(x, yi - dy, lw[i < MAX_LINES ? i : MAX_LINES - 1] + 2, lh + 4), col, false);
   }
   fb_restore(ctx, &below);
   fb_restore(ctx, &above);
@@ -567,6 +599,77 @@ static void metric(GContext *ctx, GRect box, const char *label, const char *valu
   text(ctx, label, FONT_KEY_GOTHIC_14, GRect(box.origin.x, box.origin.y + vh + 4 - font_dy(FONT_KEY_GOTHIC_14), box.size.w, 18), al, tc);
 }
 
+// ---- Hourly weather -----------------------------------------------------------------------
+// Hour by hour, as the Weather app shows the day: each hour its time, its condition on a disc
+// (the moon in its phase on clear nights) and its temperature. As many hours as fit, in columns
+// that follow the card's curve like its text. Items: "label\ttemp condition moon".
+static const char *num(const char *p, int *v) {
+  while (*p == ' ') p++;
+  bool neg = *p == '-';
+  if (neg) p++;
+  int n = 0;
+  while (*p >= '0' && *p <= '9') n = n * 10 + (*p++ - '0');
+  *v = neg ? -n : n;
+  return p;
+}
+
+#define WX_R 15   // the condition discs' radius
+
+static void draw_hourly(GContext *ctx, GRect rc, const Card *c, int top, int bottom, GColor fg, GColor tc) {
+  char label[12], spec[24];
+  int n = 0;
+  while (n < 8 && item_at(c->items, n, label, sizeof label, spec, sizeof spec)) n++;
+  if (!n) return;
+  bool one_row = c->size == SZ_S || c->size == SZ_T;
+  int y = top;
+  if (!one_row && c->title[0]) { line_scroll(ctx, rc, y + 1, c->title, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, tc, 0); y += HEADER_H; }
+  // An hour: its time (14), the disc, its temperature (18 bold); in one row, the disc beside the
+  // temperature.
+  int lab_h = font_h(FONT_KEY_GOTHIC_14_BOLD), tmp_h = font_h(FONT_KEY_GOTHIC_18_BOLD);
+  int block = one_row ? WX_R * 2 : lab_h + 2 + WX_R * 2 + 2 + tmp_h;
+  bool note = c->size == SZ_L && c->body[0];
+  int room = bottom - y - (note ? 22 : 0);
+  if (room < block) { if (!one_row) block = room; else return; }
+  int by = y + (room - block) / 2;
+  // Columns stand straight, in the room every row of the block has.
+  int16_t l = 0, r = 999;
+  for (int yy = by; ; yy += 4) {
+    if (yy > by + block - 1) yy = by + block - 1;
+    GRect g_ = geom_content(rc, yy, 1, PAD);
+    if (g_.origin.x > l) l = g_.origin.x;
+    if (g_.origin.x + g_.size.w < r) r = g_.origin.x + g_.size.w;
+    if (yy >= by + block - 1) break;
+  }
+  int w = r - l;
+  int col_w = one_row ? WX_R * 2 + 30 : WX_R * 2 + 6;
+  int cols = w / col_w;
+  if (cols > n) cols = n;
+  if (cols < 1) return;
+  int cw = w / cols;
+  char t[8];
+  for (int k = 0; k < cols; k++) {
+    item_at(c->items, k, label, sizeof label, spec, sizeof spec);
+    int temp = 0, cond = WX_GENERIC, moon = -1;
+    const char *p = num(spec, &temp);
+    p = num(p, &cond);
+    num(p, &moon);
+    snprintf(t, sizeof t, "%d\u00b0", temp);
+    int x = l + k * cw;
+    if (one_row) {
+      int cy = by + WX_R;
+      wx_draw(ctx, cond, moon, GPoint(x + WX_R, cy), WX_R);
+      text(ctx, t, FONT_KEY_GOTHIC_18_BOLD, GRect(x + WX_R * 2 + 2, cy - 7 - font_dy(FONT_KEY_GOTHIC_18_BOLD), cw - WX_R * 2 - 2, 24),
+           GTextAlignmentLeft, fg);
+      continue;
+    }
+    int ly = by, cy = by + lab_h + 2 + WX_R, ty = cy + WX_R + 2;
+    text(ctx, label, FONT_KEY_GOTHIC_14_BOLD, GRect(x - 4, ly - font_dy(FONT_KEY_GOTHIC_14_BOLD), cw + 8, 18), GTextAlignmentCenter, tc);
+    wx_draw(ctx, cond, moon, GPoint(x + cw / 2, cy), WX_R);
+    text(ctx, t, FONT_KEY_GOTHIC_18_BOLD, GRect(x - 4, ty - font_dy(FONT_KEY_GOTHIC_18_BOLD), cw + 8, 24), GTextAlignmentCenter, fg);
+  }
+  if (note) line_scroll(ctx, rc, bottom - 16, c->body, FONT_KEY_GOTHIC_18, GTextAlignmentLeft, fg, 0);
+}
+
 static void draw_card(GContext *ctx, Card *c) {
   GRect rc = anim_rect(c, g.t);
   bool full = c->size == SZ_FULL;
@@ -598,6 +701,8 @@ static void draw_card(GContext *ctx, Card *c) {
   int sz = c->size;
   bool narrow = sz == SZ_T || sz == SZ_Q || sz == SZ_V3 || sz == SZ_V4;
   int mid = (top + bottom) / 2;
+
+  if (c->kind == KIND_HOURLY) { draw_hourly(ctx, rc, c, top, bottom, fg, tc); return; }
 
   // One-row cards: disc, then the line or two beside it.
   if (sz == SZ_T || sz == SZ_S) {
@@ -707,10 +812,11 @@ static void draw_rail(GContext *ctx) {
       if (g.animating && g.t < 300) icon_draw(ctx, c->icon, c->rail_from);
       continue;
     }
+    if (g.time_mode == 3) continue;   // calm: the rail keeps its widgets
     any = true;
     icon_draw(ctx, c->icon, anim_point(c->rail_from, c->rail_to, e));
   }
-  if (!any && g.time_mode == 0) widgets_draw(ctx);
+  if (!any && (g.time_mode == 0 || g.time_mode == 3)) widgets_draw(ctx);
 }
 
 // ---- Thinking dots ---------------------------------------------------------------------------
@@ -874,8 +980,14 @@ void ui_apply_layout(void) {
   exit_all_but(keep);
   g.ctx = g.pending_ctx;
   g.rail_color = g.pending_rail_color;
+  g.calm = g.pending_calm && !full && g.pending_count > 0;
+  g.calm_top = geo.screen.size.h;
+  for (int k = 0; k < g.pending_count; k++) {
+    GRect r = geom_card_rect(g.pending[k].size, g.pending[k].col, g.pending[k].row);
+    if (r.origin.y < g.calm_top) g.calm_top = r.origin.y;
+  }
   g.time_mode_from = g.time_mode;
-  g.time_mode = full ? 2 : (g.pending_count > 0 ? 1 : 0);
+  g.time_mode = full ? 2 : g.pending_count == 0 ? 0 : g.calm ? 3 : 1;
   anim_start();
   scroll_pass(4000, true);   // after the cards have settled
 }
@@ -930,6 +1042,7 @@ void ui_deinit(void) {
   if (s_scroll_timer) { app_timer_cancel(s_scroll_timer); s_scroll_timer = NULL; }
   if (s_busy_timer) { app_timer_cancel(s_busy_timer); s_busy_timer = NULL; }
   icons_deinit();
+  wx_deinit();
   widgets_deinit();
   clock_deinit();
   layer_destroy(s_canvas);

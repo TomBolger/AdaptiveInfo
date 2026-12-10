@@ -174,7 +174,7 @@ test('a cut-off card grows into the blank space below it; one that fits stays pu
   const now = Date.now();
   const long = 'Knicks beat the Celtics 112-104; Brunson scored 38 and the Garden sold out for the first home playoff game since May.';
   const l = C.compose({ ctx: P.CTX.IDLE, now, events: [], idleCards: 'weather', weather: { temp: 4, text: 'Cloudy', icon: 3, high: 6, low: 1 },
-                        feed: [{ title: 'Knicks win', body: long, icon: 'spark' }] });
+                        feed: [{ title: 'Knicks win', body: long, icon: 'spark', useful: 7 }] });
   const f = l.cards.find(c => c.id === C.ID.FEED);
   const w = l.cards.find(c => c.id === C.ID.WEATHER);
   assert.equal(f.size, P.SIZE.L, 'the long story takes three rows');

@@ -65,21 +65,93 @@ function card(o) {
   return {
     id: o.id, kind: o.kind || KIND.TEXT, size: o.size, icon: o.icon || 0, color: o.color || COLOR.cerulean,
     title: trim(text.noAddress(o.title), 31), body: trim(text.noAddress(o.body), 255), items: trim(o.items || '', 199),
-    value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null
+    value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null, type: o.type || ''
   };
 }
 
-function weatherCard(w, size) {
+// ---- usefulness ----------------------------------------------------------------------
+// Every card carries a usefulness score, 0-10, in `prio`: the packer places the most useful first
+// and gives it the most room, and on the main screen a set where nothing scores CALM_BELOW or more
+// is shown as one card under a bigger clock. Fixed kinds score here; the agent scores its own
+// picks (feed.js).
+//   10  the thing you are doing (a run, a drive, the place you're in)
+//    9  a meeting within the hour
+//  7-8  a trip to leave for; rain on its way; an event within 3 hours
+//  5-7  the weather (higher when it changes your plans), the agent's good picks
+//  1-4  filler: ideas that would be nice, news
+var CALM_BELOW = 6;
+
+function weatherScore(w, now) {
+  if (!w) return 0;
+  var s = 5;
+  var soon = (w.hours || []).slice(1, 7);
+  var wetNow = w.wx >= P.WX.LIGHT_RAIN && w.wx <= P.WX.RAIN_SNOW;
+  var wetSoon = soon.some(function (h) { return (h.pop || 0) >= 50 || (h.wx >= P.WX.LIGHT_RAIN && h.wx <= P.WX.RAIN_SNOW); });
+  if (wetSoon && !wetNow) s += 2;          // rain on its way: take a coat
+  else if (wetNow) s += 1;
+  var c = w.imperial ? (w.feels - 32) * 5 / 9 : w.feels;
+  if (c >= 32 || c <= -8) s += 1;          // dangerous heat or cold
+  var hr = new Date(now).getHours();
+  if (hr >= 6 && hr < 10) s += 1;          // getting dressed
+  return Math.min(s, 8);
+}
+
+function eventScore(e, now) {
+  if (!e) return 0;
+  if (e.start <= now || e.start - now < 3600000) return 9;
+  return e.start - now < 3 * 3600000 ? 7 : 5;
+}
+
+function hourText(ms, twelve) {
+  var h = new Date(ms).getHours();
+  if (!twelve) return String(h);
+  return (h % 12 || 12) + (h < 12 ? 'a' : 'p');
+}
+
+// The next hours for the hourly card: one line each, "label\ttemp condition moon" (moon: the
+// moon's elongation at night, else -1).
+function hourItems(w, now, twelve) {
+  var hrs = (w.hours || []).filter(function (h) { return h.t > now - 1800000; });
+  var out = [['Now', [w.temp, w.wx != null ? w.wx : P.WX.GENERIC, w.moon != null ? w.moon : -1].join(' ')]];
+  hrs.forEach(function (h) {
+    if (h.t <= now + 1200000 || out.length >= 8) return;
+    out.push([hourText(h.t, twelve), [h.temp, h.wx != null ? h.wx : P.WX.GENERIC, h.moon != null ? h.moon : -1].join(' ')]);
+  });
+  return out;
+}
+
+// What the next hours hold worth a word: rain starting or stopping, else the high and low.
+function weatherNote(w, now, twelve) {
+  var wet = function (h) { return (h.pop || 0) >= 50 || (h.wx >= P.WX.LIGHT_RAIN && h.wx <= P.WX.RAIN_SNOW); };
+  var hrs = (w.hours || []).filter(function (h) { return h.t > now; }).slice(0, 8);
+  var nowWet = w.wx >= P.WX.LIGHT_RAIN && w.wx <= P.WX.RAIN_SNOW;
+  for (var i = 0; i < hrs.length; i++) {
+    if (!nowWet && wet(hrs[i])) return (hrs[i].wx >= P.WX.LIGHT_SNOW && hrs[i].wx <= P.WX.HEAVY_SNOW ? 'Snow' : 'Rain') + ' from ' + clock(hrs[i].t, twelve);
+    if (nowWet && !wet(hrs[i])) return 'Dry from ' + clock(hrs[i].t, twelve);
+  }
+  return w.high != null ? 'H ' + w.high + '° L ' + w.low + '°' : '';
+}
+
+// The weather. Two cells wide it is the hour-by-hour forecast with the Weather app's icons (the
+// moon in its phase on clear nights); in one cell, the temperature and the sky.
+function weatherCard(w, size, now, twelve) {
   if (!w) return null;
+  var score = weatherScore(w, now || Date.now());
+  if (size === SIZE.Q || size === SIZE.T)
+    return card({ id: ID.WEATHER, size: size, icon: w.icon, color: COLOR.cerulean, title: w.text, body: deg(w.temp), prio: score });
+  var hrs = w.hours && w.hours.length >= 3 ? hourItems(w, now || Date.now(), twelve) : null;
+  var note = weatherNote(w, now || Date.now(), twelve);
+  if (hrs && hrs.length >= 3)
+    return card({ id: ID.WEATHER, kind: KIND.HOURLY, size: size === SIZE.M || size === SIZE.L ? size : SIZE.S, icon: w.icon,
+                  color: COLOR.cerulean, title: deg(w.temp) + ' ' + w.text, body: note, items: items(hrs), prio: score,
+                  fallback: SIZE.T });
   var extra = [];
   if (w.high != null) extra.push('H ' + w.high + '° L ' + w.low + '°');
   var pop = w.hours && w.hours[1] && w.hours[1].pop;
   if (pop != null && pop >= 20) extra.push(pop + '% rain');
   else if (w.wind) extra.push('wind ' + w.wind);
-  if (size === SIZE.Q || size === SIZE.T)
-    return card({ id: ID.WEATHER, size: size, icon: w.icon, color: COLOR.cerulean, title: w.text, body: deg(w.temp), prio: 3 });
   return card({ id: ID.WEATHER, size: SIZE.S, icon: w.icon, color: COLOR.cerulean,
-                title: deg(w.temp) + ' ' + w.text, body: extra.join(' · '), prio: 3, fallback: SIZE.T });
+                title: deg(w.temp) + ' ' + w.text, body: extra.join(' · '), prio: score, fallback: SIZE.T });
 }
 
 function nextEventCard(events, now, twelve) {
@@ -88,7 +160,7 @@ function nextEventCard(events, now, twelve) {
   var live = e.start <= now;
   var title = live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now);
   return card({ id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
-                body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: 9 });
+                body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: eventScore(e, now) });
 }
 
 function agendaCard(events, now, twelve) {
@@ -113,12 +185,17 @@ function agentCards(list, color) {
 }
 
 // Picked-for-you cards (feed.js): sized to what they say; the packer may grow or shrink them.
-function feedCards(list, color, prio) {
+// Their usefulness is the agent's own score (feed.js), less a little elsewhere than home (`cap`).
+function feedCards(list, color, cap) {
   return (list || []).map(function (f, i) {
     var n = String(f.body || '').length;
     var size = n <= 34 ? SIZE.S : n <= 100 ? SIZE.M : SIZE.L;
-    return card({ id: ID.FEED + i, size: size, icon: ICON[String(f.icon || 'spark').toUpperCase()] || ICON.SPARK,
-                  color: color || COLOR.yellow, title: f.title, body: f.body, prio: (prio || 4) - i * 0.5, fallback: SIZE.S });
+    var score = (f.useful || 4) - i * 0.1;
+    if (cap != null && score > cap) score = cap;
+    var c = card({ id: ID.FEED + i, size: size, icon: ICON[String(f.icon || 'spark').toUpperCase()] || ICON.SPARK,
+                   color: color || COLOR.yellow, title: f.title, body: f.body, prio: score, fallback: SIZE.S });
+    c.type = f.type || 'other';
+    return c;
   });
 }
 
@@ -185,7 +262,7 @@ function build(d) {
       if (d.trip) add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp));
       add(insightCard(d.insight));
       agentCards(d.agent, COLOR.purple).forEach(add);
-      feedCards(d.feed, COLOR.purple, 3).forEach(add);
+      feedCards(d.feed, COLOR.purple, 5).forEach(add);
       break;
     }
 
@@ -203,10 +280,10 @@ function build(d) {
     case CTX.WALK:
       add(card({ id: ID.STEPS, kind: KIND.METRICS, size: SIZE.S, icon: ICON.STEPS, color: COLOR.jaeger,
                  items: items([['steps today', String(d.steps || 0)], ['cadence', (d.cadence || 0) + ' spm']]), prio: 6 }));
-      add(weatherCard(d.weather, SIZE.S));
+      add(weatherCard(d.weather, SIZE.S, now, twelve));
       add(nextEventCard(upcoming, now, twelve));
       agentCards(d.agent, COLOR.jaeger).forEach(add);
-      feedCards(d.feed, COLOR.jaeger, 3).forEach(add);
+      feedCards(d.feed, COLOR.jaeger, 5).forEach(add);
       break;
 
     case CTX.DRIVE: {
@@ -261,18 +338,45 @@ function build(d) {
     case CTX.SLEEP:
       break;
 
-    default: {   // idle / home: the main screen, as configured
+    default: {   // idle / home: the main screen, as configured, ranked by usefulness
       var idle = d.idleCards || 'none';
       var homeTrip = tripCard(d.trip, d.map, now, twelve);
       if (homeTrip) { add(homeTrip); add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp)); }
-      if (d.linkTrouble) add(insightCard(d.linkTrouble));
-      feedCards(d.feed, COLOR.cerulean, 5).forEach(add);
-      if (idle === 'weather' || idle === 'both') add(weatherCard(d.weather, SIZE.S));
-      if (idle === 'next' || idle === 'both') add(nextEventCard(upcoming.filter(function (e) { return e.start - now < 3 * 3600000; }), now, twelve));
+      if (d.linkTrouble) { var lt = insightCard(d.linkTrouble); if (lt) { lt.prio = 6; add(lt); } }
+      var picks = feedCards(d.feed, COLOR.cerulean);
+      picks.forEach(add);
+      // The weather is always worth a look next to the agent's ideas, and on its own when it will
+      // change your plans.
+      var wx = weatherCard(d.weather, SIZE.S, now, twelve);
+      if (wx && (idle === 'weather' || idle === 'both' || picks.length || wx.prio >= 7)) add(wx);
+      var soon = upcoming.filter(function (e) { return e.start - now < 3 * 3600000; });
+      var nx = nextEventCard(soon, now, twelve);
+      if (nx && (idle === 'next' || idle === 'both' || nx.prio >= 9)) add(nx);
       break;
     }
   }
-  return cards;
+  return oneOfEach(cards);
+}
+
+// Never two cards of the same type: the more useful one stays.
+function oneOfEach(cards) {
+  var best = {};
+  cards.forEach(function (c) { if (c.type && (!best[c.type] || c.prio > best[c.type].prio)) best[c.type] = c; });
+  return cards.filter(function (c) { return !c.type || c.type === 'other' || best[c.type] === c; });
+}
+
+// The calm main screen: when nothing on it is very useful, the one most useful card, near the
+// bottom at the size its content needs, under a bigger clock, with the rail's widgets showing.
+function calm(cards) {
+  var best = cards.slice().sort(function (a, b) { return b.prio - a.prio; })[0];
+  if (best.kind === KIND.HOURLY) best.size = SIZE.M;
+  else if (best.kind === KIND.TEXT) {
+    var n = String(best.body || '').length;
+    best.size = n <= 40 ? SIZE.S : n <= 110 ? SIZE.M : SIZE.L;
+  } else if (best.size !== SIZE.S && best.size !== SIZE.M) best.size = SIZE.M;
+  best.col = 0;
+  best.row = 4 - UNITS[best.size][1];
+  return [best];
 }
 
 // ---- packing -------------------------------------------------------------------------
@@ -321,6 +425,7 @@ ROOM[SIZE.T] = 10; ROOM[SIZE.Q] = 30; ROOM[SIZE.S] = 24; ROOM[SIZE.M] = 75; ROOM
 
 function demand(c) {
   if (c.kind === KIND.MAP || c.kind === KIND.METRICS) return 0;
+  if (c.kind === KIND.HOURLY) return c.size === SIZE.S ? 2 : c.size === SIZE.M ? 1.2 : 0;   // more room, more hours
   var n = String(c.body || '').length + String(c.items || '').length;
   return n / (ROOM[c.size] || 24);
 }
@@ -364,9 +469,15 @@ function grow(placed, grid) {
   }
 }
 
+var MAIN = [CTX.IDLE, CTX.HOME];
+
 function compose(d) {
-  var cards = pack(build(d));
-  return { ctx: d.ctx, railColor: P.CTX_COLOR[d.ctx] || COLOR.cerulean, cards: cards };
+  var built = build(d);
+  var top = built.reduce(function (m, c) { return Math.max(m, c.prio); }, 0);
+  var quiet = MAIN.indexOf(d.ctx) >= 0 && built.length > 0 && top < CALM_BELOW;
+  var cards = quiet ? calm(built) : pack(built);
+  return { ctx: d.ctx, railColor: P.CTX_COLOR[d.ctx] || COLOR.cerulean, calm: quiet, cards: cards };
 }
 
-module.exports = { compose: compose, build: build, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };
+module.exports = { compose: compose, build: build, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
+                   CALM_BELOW: CALM_BELOW, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };

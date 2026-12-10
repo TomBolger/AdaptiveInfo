@@ -36,7 +36,9 @@ enum {
 // Contexts (rail colour/behaviour hints; keep in sync with src/pkjs/protocol.js)
 enum { CTX_IDLE = 0, CTX_HOME, CTX_DESK, CTX_RUN, CTX_WALK, CTX_DRIVE, CTX_SKI, CTX_VENUE, CTX_SLEEP, CTX_TRAVEL };
 
-enum { KIND_TEXT = 0, KIND_METRICS = 1, KIND_LIST = 2, KIND_MAP = 3, KIND_NAV = 4 };
+enum { KIND_TEXT = 0, KIND_METRICS = 1, KIND_LIST = 2, KIND_MAP = 3, KIND_NAV = 4, KIND_HOURLY = 5 };
+// Weather conditions with the Weather app's icons (keep in sync with src/pkjs/protocol.js)
+enum { WX_SUN, WX_PARTLY, WX_CLOUDY, WX_LIGHT_RAIN, WX_HEAVY_RAIN, WX_LIGHT_SNOW, WX_HEAVY_SNOW, WX_RAIN_SNOW, WX_GENERIC, WX_COUNT };
 enum { SZ_T = 0, SZ_Q = 1, SZ_S = 2, SZ_M = 3, SZ_L = 4, SZ_V3 = 5, SZ_V4 = 6, SZ_FULL = 7 };
 
 enum {
@@ -119,6 +121,8 @@ typedef struct {
   int pending_count;
   uint8_t ctx, pending_ctx;
   uint8_t rail_color, pending_rail_color;
+  bool calm, pending_calm;        // the calm main screen: one card under a bigger clock
+  int16_t calm_top;               // ... the top of that card
   bool dismissed;
   uint32_t dismissed_at;          // ms; layouts already on their way then are ignored
   // map
@@ -154,7 +158,7 @@ typedef struct {
   int32_t t;            // raw linear 0..1000
   bool animating;
   // time view transition
-  int time_mode, time_mode_from;   // 0 two big lines, 1 header line, 2 in the rail
+  int time_mode, time_mode_from;   // 0 two big lines, 1 header line, 2 in the rail, 3 calm: one big line
 } State;
 
 extern State g;
@@ -204,6 +208,11 @@ void anim_snapshot(void);
 void icon_draw(GContext *ctx, int id, GPoint c);
 void icon_disc(GContext *ctx, int id, GPoint c, int r, GColor fill);
 void icons_deinit(void);
+
+// wx.c
+void wx_draw(GContext *ctx, int wx, int moon, GPoint c, int r);
+void moon_draw(GContext *ctx, GPoint c, int radius, int elong, GColor outline);
+void wx_deinit(void);
 
 // ui.c
 void ui_init(Window *w);

@@ -208,7 +208,8 @@
       "navHead",
       "navImg",
       "navSpeed",
-      "busy"
+      "busy",
+      "calm"
     ],
     "resources": {
       "media": [
@@ -331,6 +332,26 @@
           "type": "raw",
           "name": "PDC_SUNNY_DAY",
           "file": "icons/sunny_day.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_HEAVY_RAIN",
+          "file": "icons/heavy_rain.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_HEAVY_SNOW",
+          "file": "icons/heavy_snow.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_RAINING_AND_SNOWING",
+          "file": "icons/raining_and_snowing.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "PDC_GENERIC_WEATHER",
+          "file": "icons/generic_weather.pdc"
         },
         {
           "type": "raw",

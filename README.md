@@ -67,10 +67,23 @@ server. Bring your own API keys.
   own Gemini account (if linked) picks a few cards for right now, using what it knows about you and
   the web: a headline you'd care about, an idea for dinner, something on nearby, a reminder from your
   email. Without the link, your Gemini key does it with Google Search and your *About you* text. A
-  new set every 50 minutes, two at a time, a different pair every 10 minutes.
+  new set every 50 minutes. The agent gives each pick a type (recipe, project, news...) and a
+  **usefulness score**; the face never shows two of a type, and equally good picks take turns.
+- **Usefulness:** every card has a score from 0 to 10, and the most useful get placed first and
+  given the most room: what you're doing (10), a meeting within the hour (9), a trip to leave for or
+  rain on its way (7-8), the weather (5, more in the morning or when it changes your plans), the
+  agent's picks (its own score; news never above 3).
+- **Calm main screen:** at home or idle, when nothing scores 6 or more, the face shows just the most
+  useful card, near the bottom at the size it needs, under a bigger clock, and the rail keeps its
+  widgets.
+- **Hourly weather:** the weather card shows the next hours as your PebbleOS-NS Weather app does:
+  each hour's time, its condition on a coloured disc with PebbleOS's weather icons, and its
+  temperature. On a clear night it's the moon in its phase (behind the cloud when partly cloudy). It
+  shows as many hours as fit, and says when rain starts or stops when there's room.
 - Cards that have more to say than fits **grow into empty space** next to them, and text that still
   doesn't fit **glides** up (sideways on one-line cards) at reading speed, pausing at the start and
-  end, when the cards change and every minute. No street addresses: a place's name is enough.
+  end, when the cards change and every minute. On the round face each line uses the full width of
+  its own row, set in along the curve. No street addresses: a place's name is enough.
 - Card icons live on the rail, each level with the middle of its card; cards carry just a title.
 - With no cards, the rail shows up to three widgets with TimeStyle's own icons (its calendar page,
   battery, weather). With cards up, the first two ride beside the clock in the top bar.

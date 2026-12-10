@@ -110,7 +110,7 @@ function sendLayout(layout, force) {
   var key = JSON.stringify(layout);
   if (!force && key === S.lastLayout) return;
   S.lastLayout = key;
-  var msgs = [{ cmd: P.CMD.BEGIN, ctx: layout.ctx, count: layout.cards.length, railColor: layout.railColor }];
+  var msgs = [{ cmd: P.CMD.BEGIN, ctx: layout.ctx, count: layout.cards.length, railColor: layout.railColor, calm: layout.calm ? 1 : 0 }];
   layout.cards.forEach(function (c) {
     msgs.push({ cmd: P.CMD.CARD, cid: c.id, kind: c.kind, size: c.size, col: c.col, row: c.row, icon: c.icon,
                 color: c.color, value: c.value, title: c.title, body: c.body, items: c.items });
@@ -582,7 +582,7 @@ function dismissedFilter(layout, ctx) {
   if (!d) return layout;
   var fresh = layout.cards.some(function (c) { return !isFeed(c.id) && !d.ids[c.id]; });
   if (d.ctx !== ctx || fresh) { S.dismissed = null; return layout; }
-  return Object.assign({}, layout, { cards: [] });
+  return Object.assign({}, layout, { cards: [], calm: false });
 }
 
 function alternatives() {
