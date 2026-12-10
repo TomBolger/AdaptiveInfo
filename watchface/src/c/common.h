@@ -228,6 +228,7 @@ void ui_dismiss_all(void);
 void ui_restore(void);
 bool ui_has_cards(void);
 void ui_card_shape(GContext *ctx, GRect rc, GColor fill, GColor stroke);
+void ui_card_frame(GContext *ctx, GRect rc);
 
 // clock.c
 void clock_update(struct tm *t);
@@ -237,7 +238,7 @@ GColor clock_color(int line);
 
 // widgets.c
 void widgets_draw(GContext *ctx);
-void widgets_drive(GContext *ctx, int top, int bottom);
+void widgets_nav(GContext *ctx);
 void widgets_header(GContext *ctx, int clock_left, int clock_right, int cy);
 void widgets_deinit(void);
 void status_draw(GContext *ctx);
@@ -249,6 +250,7 @@ void settings_save(void);
 void nav_message(DictionaryIterator *it);
 void nav_draw(GContext *ctx, GRect rc, const Card *c);
 bool nav_showing(void);
+bool nav_present(void);
 void maneuver_draw(GContext *ctx, int code, GPoint c, int size, GColor fg, GColor ghost);
 
 // ui.c (map)

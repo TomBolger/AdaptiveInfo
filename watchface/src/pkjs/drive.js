@@ -23,7 +23,7 @@ function log(s) { console.log('[ai] drive: ' + s); }
 // top-left corner, so it always covers the screen, and moves you on it (nav.c puck_at()): you start
 // centred on the map left of the rail, low down, with the road ahead above you.
 function layout(platform) {
-  if (platform === 'emery') return { w: 200, h: 228, puckX: 82, puckY: 168, maxDx: 26, bottom: 186 };
+  if (platform === 'emery') return { w: 200, h: 228, puckX: 82, puckY: 168, maxDx: 26, bottom: 182 };
   return { w: 260, h: 240, puckX: 113, puckY: 186, maxDx: 32, bottom: 204 };
 }
 

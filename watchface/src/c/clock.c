@@ -63,6 +63,7 @@ static int text_width(const uint8_t *f, const char *s, int h) {
 }
 
 static GPoint s_pts[128];
+static GColor s_hole;   // what the digits' holes are filled with: what's behind them
 
 // Fill a string's outlines with its digits' tops on row `top`. Outer contours are filled in `col`
 // first, then the holes in the background.
@@ -89,7 +90,7 @@ static void draw_text(GContext *ctx, const uint8_t *f, const char *s, int x, int
           for (int i = 0; i < n; i++)
             s_pts[i] = GPoint(x + i16(p + 4 * i) * k / 4096, base - i16(p + 4 * i + 2) * k / 4096);
           GPath path = { .num_points = n, .points = s_pts, .rotation = 0, .offset = GPointZero };
-          graphics_context_set_fill_color(ctx, hole ? ui_bg() : col);
+          graphics_context_set_fill_color(ctx, hole ? s_hole : col);
           gpath_draw_filled(ctx, &path);
         }
         p += 4 * n;
@@ -197,21 +198,30 @@ static void draw_ampm(GContext *ctx, const Pose *p, bool header) {
 }
 
 static void draw_pose(GContext *ctx, const Pose *p, bool colon) {
+  s_hole = ui_bg();
   draw_text(ctx, vfont(0), s_hh, p->r[0].origin.x, p->r[0].origin.y, p->h, clock_color(0));
   draw_text(ctx, vfont(1), s_mm, p->r[1].origin.x, p->r[1].origin.y, p->h, clock_color(1));
   if (colon) draw_text(ctx, vfont(1), ":", p->r[2].origin.x, p->r[2].origin.y, p->h, clock_color(1));
 }
 
-// The time inside the rail, two small lines, when a card fills the screen.
+// The time inside the rail when a card fills the screen: hours over minutes, centred on c, in
+// your typeface and weights, as big as the rail allows.
 static void draw_in_rail(GContext *ctx, GPoint c, GColor col) {
-  GFont f = fonts_get_system_font(FONT_KEY_LECO_20_BOLD_NUMBERS);
-  graphics_context_set_text_color(ctx, col);
-  graphics_draw_text(ctx, s_hh, f, GRect(c.x - 40, c.y - 26, 80, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, s_mm, f, GRect(c.x - 40, c.y - 1, 80, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  const uint8_t *fh = vfont(0), *fm = vfont(1);
+  int room = geo.round ? 50 : geo.screen.size.w - geo.rail_x - 6;
+  int h = 20, gap = 4;
+  while (h > 12 && (text_width(fh, s_hh, h) > room || text_width(fm, s_mm, h) > room)) h -= 2;
+  int wh = text_width(fh, s_hh, h), wm = text_width(fm, s_mm, h);
+  s_hole = ui_rail();
+  draw_text(ctx, fh, s_hh, c.x - wh / 2, c.y - gap / 2 - h, h, col);
+  draw_text(ctx, fm, s_mm, c.x - wm / 2, c.y + gap / 2, h, col);
 }
 
+// Driving: the middle of the rail, between your widgets. Other full cards: the middle (round) or
+// the top (rect), with the card's icons below.
 static GPoint rail_spot(void) {
   int x = geo.rail_x + (geo.screen.size.w - geo.rail_x) / 2;
+  if (nav_present()) return GPoint(x, geo.center.y + 2);
   return GPoint(x, geo.round ? geo.center.y : 28);
 }
 

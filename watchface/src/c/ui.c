@@ -78,6 +78,46 @@ void ui_card_shape(GContext *ctx, GRect rc, GColor fill, GColor stroke) {
   }
 }
 
+// Span of a card's shape at row y, k px in from its outline: geom_span, with the rect cards'
+// rounded corners.
+static bool shape_span(GRect rc, int y, int k, int16_t *l, int16_t *r) {
+  if (geo.round) return geom_span(rc, y, k, l, r);
+  int top = rc.origin.y + k, bot = rc.origin.y + rc.size.h - 1 - k;
+  if (y < top || y > bot) return false;
+  int rad = 8 - k, dy = 0;
+  if (rad < 0) rad = 0;
+  if (y < top + rad) dy = top + rad - y; else if (y > bot - rad) dy = y - (bot - rad);
+  int in = dy ? rad - isqrt(rad * rad - dy * dy) : 0;
+  *l = rc.origin.x + k + in;
+  *r = rc.origin.x + rc.size.w - 1 - k - in;
+  return *r >= *l;
+}
+
+// For a card whose content was drawn edge to edge (the driving view): the background over
+// everything outside its shape, then its outline on top, so it reads as a card like the others.
+void ui_card_frame(GContext *ctx, GRect rc) {
+  GColor bg = ui_bg(), fg = ui_fg();
+  int w = geo.screen.size.w;
+  for (int y = 0; y < geo.screen.size.h; y++) {
+    int16_t l0, r0, l2, r2;
+    if (!shape_span(rc, y, 0, &l0, &r0)) {
+      graphics_context_set_fill_color(ctx, bg);
+      graphics_fill_rect(ctx, GRect(0, y, w, 1), 0, GCornerNone);
+      continue;
+    }
+    graphics_context_set_fill_color(ctx, bg);
+    if (l0 > 0) graphics_fill_rect(ctx, GRect(0, y, l0, 1), 0, GCornerNone);
+    if (r0 + 1 < w) graphics_fill_rect(ctx, GRect(r0 + 1, y, w - r0 - 1, 1), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, fg);
+    if (!shape_span(rc, y, STROKE, &l2, &r2)) {
+      graphics_fill_rect(ctx, GRect(l0, y, r0 - l0 + 1, 1), 0, GCornerNone);
+      continue;
+    }
+    graphics_fill_rect(ctx, GRect(l0, y, l2 - l0, 1), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(r2 + 1, y, r0 - r2, 1), 0, GCornerNone);
+  }
+}
+
 // Paint the background over whatever was drawn in a card's box outside its shape.
 static void mask_shape(GContext *ctx, GRect rc) {
   if (!geo.round) return;
@@ -815,7 +855,7 @@ static void draw_rail(GContext *ctx) {
   graphics_context_set_fill_color(ctx, ui_rail());
   if (geo.round) graphics_fill_circle(ctx, geo.rail_c, geo.rail_r);
   else graphics_fill_rect(ctx, GRect(geo.rail_x, 0, geo.screen.size.w - geo.rail_x, geo.screen.size.h), 0, GCornerNone);
-  bool any = false;
+  bool any = false, drive = nav_present();
   int32_t e = g.animating ? spring(g.t) : 1000;
   for (int i = 0; i < MAX_SLOTS; i++) {
     Card *c = &g.cards[i];
@@ -824,11 +864,12 @@ static void draw_rail(GContext *ctx) {
       if (g.animating && g.t < 300) icon_draw(ctx, c->icon, c->rail_from);
       continue;
     }
-    if (g.time_mode == 3) continue;   // calm: the rail keeps its widgets
+    if (g.time_mode == 3 || drive) continue;   // calm, driving: the rail keeps its widgets
     any = true;
     icon_draw(ctx, c->icon, anim_point(c->rail_from, c->rail_to, e));
   }
-  if (!any && (g.time_mode == 0 || g.time_mode == 3)) widgets_draw(ctx);
+  if (drive) widgets_nav(ctx);   // around the time, in the middle of the rail
+  else if (!any && (g.time_mode == 0 || g.time_mode == 3)) widgets_draw(ctx);
 }
 
 // ---- Thinking dots ---------------------------------------------------------------------------
@@ -881,12 +922,11 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       if (!c->used || ((c->phase == PH_EXIT) != (pass == 0))) continue;
       draw_card(ctx, c);
     }
-  if (!nav_showing()) {   // the driving view has its own clock
-    draw_rail(ctx);
-    status_draw(ctx);
-    clock_draw(ctx);
-    busy_draw(ctx);
-  }
+  // The rail is always on top: the driving view is a card under it like any other.
+  draw_rail(ctx);
+  status_draw(ctx);
+  clock_draw(ctx);
+  busy_draw(ctx);
   menu_hint_draw(ctx);
   s_pass_len = s_frame_need;
   menu_draw(ctx);   // a pop-up over the face, which still shows around it

@@ -65,9 +65,12 @@ server. Bring your own API keys.
   terms. The cookies are your sign-in: they stay on the phone and go only to Google.
   Each question starts a chat in your Gemini history; by default the face deletes it once the answer
   is in (or, in settings, uses temporary chats, which leave out your saved info, or keeps them).
-- **Driving** turns the face into turn-by-turn navigation, ported from PebbleMaps: the next turn
+- **Driving** is a full-screen card (the cards' outline and margins, top to bottom, under the rail,
+  which keeps the time in your typeface with your first two widgets above and below it; for
+  edge-to-edge navigation, open PebbleMaps). It turns the face into turn-by-turn navigation, ported
+  from PebbleMaps: the next turn
   with its arrow and distance, a "then" chip when two turns come close together, time and distance
-  left, your arrival time and the clock, a buzz before each turn and at it, rerouting when you leave
+  left, your arrival time, a buzz before each turn and at it, rerouting when you leave
   the route, and *You've arrived*. The map is heading-up with you on it: Google's (your Maps key; one
   640×640 picture is fetched, then cut and turned on the phone for each view, as PebbleMaps does)
   or, without a key, OpenStreetMap roads. Where to: your planned trip, else the next event with a

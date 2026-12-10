@@ -75,7 +75,8 @@ static void size_units(uint8_t size, int *cols, int *rows) {
 // A card's box. On round, a side on the outside of the grid reaches past the screen, so that the
 // bezel arc and the rail arc shape it instead.
 GRect geom_card_rect(uint8_t size, uint8_t col, uint8_t row) {
-  if (size == SZ_FULL) return geo.screen;
+  if (size == SZ_FULL)   // round: the bezel and the rail shape it; rect: the cards' margins, top to bottom
+    return geo.round ? geo.screen : GRect(CARD_X, CARD_X, geo.rail_x - CARD_GAP - CARD_X, geo.screen.size.h - 2 * CARD_X);
   int cols, rows;
   size_units(size, &cols, &rows);
   if (col + cols > 2) col = 2 - cols;

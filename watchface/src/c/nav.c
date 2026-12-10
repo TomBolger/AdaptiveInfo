@@ -209,11 +209,31 @@ bool nav_showing(void) {
   return false;
 }
 
+// The driving card is on screen or on its way in.
+bool nav_present(void) {
+  for (int i = 0; i < MAX_SLOTS; i++) {
+    Card *c = &g.cards[i];
+    if (c->used && c->kind == KIND_NAV && c->phase != PH_EXIT) return true;
+  }
+  return false;
+}
+
 // ---- Drawing ------------------------------------------------------------------------------------
+// The driving view is a full-screen card like the others: its outline and margins, under the rail.
+// Everything is drawn edge to edge, then ui_card_frame() trims it to the card's shape.
+
+static GRect s_rc;   // the card's box this frame
+#define STROKE 2
+
 static void say(GContext *ctx, const char *s, const char *font, GRect r, GTextAlignment al, GColor c) {
   graphics_context_set_text_color(ctx, c);
   graphics_draw_text(ctx, s, fonts_get_system_font(font), r, GTextOverflowModeTrailingEllipsis, al, NULL);
 }
+
+// Inside the card at rows y..y+h-1, `pad` in from its outline.
+static GRect inner(int y, int h, int pad) { return geom_content(s_rc, y, h, pad); }
+static int card_top(void) { return s_rc.origin.y + (geo.round ? 0 : STROKE); }
+static int card_bottom(void) { return s_rc.origin.y + s_rc.size.h - (geo.round ? 0 : STROKE); }
 
 static void clock_text(time_t t, char *buf, int n) {
   bool h24 = g.cfg.hours24 == 2 || (g.cfg.hours24 == 0 && clock_is_24h_style());
@@ -230,19 +250,23 @@ static GPoint puck_at(void) {
 
 static bool routed(void) { return g.nav.have && !(g.nav.flags & NAV_FREE); }
 
+#define ICON_COL 54   // rect: the turn arrow's column
+
+// The banner's height below the card's top.
 static int banner_h(void) {
   GSize s = geo.screen.size;
   if (!routed()) return geo.round ? 58 : 30;
   const char *text = (g.nav.flags & NAV_REROUTING) ? "Finding a new route…" : g.nav.text;
   if (geo.round) {
+    GRect r = inner(38, 40, 4);
     GSize ts = graphics_text_layout_get_content_size(text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                                                     GRect(0, 0, s.w - 50, 100), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+                                                     GRect(0, 0, r.size.w, 100), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
     int h = 40 + ts.h + 8;
     return h < 70 ? 70 : h > s.h * 45 / 100 ? s.h * 45 / 100 : h;
   }
-  int col = 54;
+  int w = s_rc.size.w - 2 * STROKE - ICON_COL - 3;
   GSize ts = graphics_text_layout_get_content_size(text, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                                                   GRect(0, 0, s.w - col - 3, 200), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+                                                   GRect(0, 0, w, 200), GTextOverflowModeWordWrap, GTextAlignmentLeft);
   int h = ts.h + 6, left = 38 + 18 + 8;
   if (h < left) h = left;
   return h > s.h * 42 / 100 ? s.h * 42 / 100 : h;
@@ -272,73 +296,84 @@ static void draw_map(GContext *ctx, GColor bg) {
 
 static void draw_banner(GContext *ctx, const Card *c, int bh) {
   GSize s = geo.screen.size;
+  int top = card_top(), x0 = s_rc.origin.x + STROKE;
   if (!routed()) {   // no destination: the road you're on
     graphics_context_set_fill_color(ctx, color8(c->color));
-    graphics_fill_rect(ctx, GRect(0, 0, s.w, bh), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(0, 0, s.w, top + bh), 0, GCornerNone);
     const char *t = g.nav.have && g.nav.text[0] ? g.nav.text : "Driving";
-    GRect r = geo.round ? GRect(40, 24, s.w - 80, 26) : GRect(6, 2, s.w - 12, 26);
+    GRect r = geo.round ? inner(24, 26, 4) : GRect(x0 + 4, top + 2, s_rc.size.w - 2 * STROKE - 8, 26);
     say(ctx, t, FONT_KEY_GOTHIC_18_BOLD, r, GTextAlignmentCenter, contrast(color8(c->color)));
     return;
   }
   bool grey = g.nav.flags & (NAV_NO_GPS | NAV_REROUTING);
   graphics_context_set_fill_color(ctx, grey ? GColorDarkGray : C_NAVGREEN);
-  graphics_fill_rect(ctx, GRect(0, 0, s.w, bh), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, 0, s.w, top + bh), 0, GCornerNone);
   GColor ghost = GColorMintGreen;
   const char *text = (g.nav.flags & NAV_REROUTING) ? "Finding a new route…" : g.nav.text;
+  int thenx;
   if (geo.round) {
-    if (!(g.nav.flags & NAV_NO_GPS)) maneuver_draw(ctx, g.nav.man, GPoint(s.w / 2 - 24, 24), 28, GColorWhite, ghost);
-    say(ctx, g.nav.dist, FONT_KEY_GOTHIC_28_BOLD, GRect(s.w / 2 - 6, 4, 84, 32), GTextAlignmentLeft, GColorWhite);
-    say(ctx, text, FONT_KEY_GOTHIC_18_BOLD, GRect(25, 38, s.w - 50, bh - 40), GTextAlignmentCenter, GColorWhite);
+    GRect head = inner(6, 30, 0);
+    int cx = head.origin.x + head.size.w / 2;
+    if (!(g.nav.flags & NAV_NO_GPS)) maneuver_draw(ctx, g.nav.man, GPoint(cx - 24, 24), 28, GColorWhite, ghost);
+    say(ctx, g.nav.dist, FONT_KEY_GOTHIC_28_BOLD, GRect(cx - 6, 4, 84, 32), GTextAlignmentLeft, GColorWhite);
+    say(ctx, text, FONT_KEY_GOTHIC_18_BOLD, inner(38, bh - 40, 4), GTextAlignmentCenter, GColorWhite);
+    thenx = inner(bh, 18, 0).origin.x + inner(bh, 18, 0).size.w / 2 - 34;
   } else {
-    int isz = 38, col = isz + 16;
-    if (!(g.nav.flags & NAV_NO_GPS)) maneuver_draw(ctx, g.nav.man, GPoint(col / 2, 4 + isz / 2), isz, GColorWhite, ghost);
-    say(ctx, g.nav.dist, FONT_KEY_GOTHIC_18_BOLD, GRect(0, isz + 2, col, 22), GTextAlignmentCenter, GColorWhite);
-    GRect tr = GRect(col, -3, s.w - col - 3, bh + 3);
+    int isz = 38;
+    if (!(g.nav.flags & NAV_NO_GPS)) maneuver_draw(ctx, g.nav.man, GPoint(x0 + ICON_COL / 2, top + 4 + isz / 2), isz, GColorWhite, ghost);
+    say(ctx, g.nav.dist, FONT_KEY_GOTHIC_18_BOLD, GRect(x0, top + isz + 2, ICON_COL, 22), GTextAlignmentCenter, GColorWhite);
+    GRect tr = GRect(x0 + ICON_COL, top - 3, s_rc.size.w - 2 * STROKE - ICON_COL - 3, bh + 3);
     GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
     int two = graphics_text_layout_get_content_size("A\nA", big, tr, GTextOverflowModeWordWrap, GTextAlignmentLeft).h;
     int h = graphics_text_layout_get_content_size(text, big, tr, GTextOverflowModeWordWrap, GTextAlignmentLeft).h;
     say(ctx, text, h <= two ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD, tr, GTextAlignmentLeft, GColorWhite);
+    thenx = x0;
   }
   if (g.nav.then != MAN_NONE) {   // the turn right after this one
-    int th = 18;
-    GRect r = GRect(geo.round ? s.w / 2 - 34 : 0, bh, 68, th);
+    int th = 18, y = top + bh;
+    GRect r = GRect(thenx, y, 68, th);
     graphics_context_set_fill_color(ctx, C_NAVGREEN_DK);
     graphics_fill_rect(ctx, r, 4, GCornersBottom);
-    say(ctx, "Then", FONT_KEY_GOTHIC_14_BOLD, GRect(r.origin.x + 6, bh - 1, 34, 16), GTextAlignmentLeft, GColorWhite);
-    maneuver_draw(ctx, g.nav.then, GPoint(r.origin.x + 52, bh + th / 2), 15, GColorWhite, GColorWhite);
+    say(ctx, "Then", FONT_KEY_GOTHIC_14_BOLD, GRect(r.origin.x + 6, y - 1, 34, 16), GTextAlignmentLeft, GColorWhite);
+    maneuver_draw(ctx, g.nav.then, GPoint(r.origin.x + 52, y + th / 2), 15, GColorWhite, GColorWhite);
   }
 }
 
 static void draw_bottom(GContext *ctx) {
   GSize s = geo.screen.size;
-  int h = bottom_h(), y = s.h - h;
+  int h = bottom_h(), y = card_bottom() - h;
   GColor bg = ui_bg(), fg = ui_fg();
   bool dk = gcolor_equal(fg, GColorWhite);
   GColor green = dk ? GColorGreen : GColorIslamicGreen;
   graphics_context_set_fill_color(ctx, bg);
-  graphics_fill_rect(ctx, GRect(0, y, s.w, h), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, y, s.w, s.h - y), 0, GCornerNone);
   graphics_context_set_stroke_color(ctx, fg);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_line(ctx, GPoint(0, y), GPoint(s.w, y));
   // The time is in the rail; here, the trip.
   char eta[8], line2[40];
-  int inset = geo.round ? 34 : 4;
   line2[0] = 0;
+  GRect r1 = inner(y + 3, 18, 0), r2 = inner(y + 22, 14, 2);
+  r1.origin.y = y;
+  r1.size.h = 22;
+  r2.origin.y = y + 19;
+  r2.size.h = 18;
   if (routed() && g.nav.remain[0]) {
-    say(ctx, g.nav.remain, FONT_KEY_GOTHIC_18_BOLD, GRect(inset - 10, y, s.w - 2 * inset + 20, 22), GTextAlignmentCenter, green);
+    say(ctx, g.nav.remain, FONT_KEY_GOTHIC_18_BOLD, r1, GTextAlignmentCenter, green);
     if (g.nav.eta) { clock_text((time_t)g.nav.eta, eta, sizeof eta); snprintf(line2, sizeof line2, "arrive %s", eta); }
   } else {
-    say(ctx, g.nav.speed[0] ? g.nav.speed : "", FONT_KEY_GOTHIC_18_BOLD, GRect(inset - 10, y, s.w - 2 * inset + 20, 22), GTextAlignmentCenter, fg);
+    say(ctx, g.nav.speed[0] ? g.nav.speed : "", FONT_KEY_GOTHIC_18_BOLD, r1, GTextAlignmentCenter, fg);
   }
-  say(ctx, line2, FONT_KEY_GOTHIC_14, GRect(inset, y + 19, s.w - 2 * inset, 18), GTextAlignmentCenter, fg);
+  say(ctx, line2, FONT_KEY_GOTHIC_14, r2, GTextAlignmentCenter, fg);
 }
 
 // Your speed on a small pill over the map, when the bottom bar is busy with the trip.
-static void draw_speed(GContext *ctx, int top) {
+static void draw_speed(GContext *ctx) {
   if (!routed() || !g.nav.speed[0]) return;
   GFont f = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   GSize sz = graphics_text_layout_get_content_size(g.nav.speed, f, GRect(0, 0, 80, 18), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-  int w = sz.w + 10, x = geo.round ? 24 : 4, y = geo.screen.size.h - bottom_h() - (geo.round ? 26 : 24);
+  int y = card_bottom() - bottom_h() - (geo.round ? 26 : 24);
+  int w = sz.w + 10, x = inner(y, 18, 4).origin.x;
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, GRect(x, y, w, 18), 8, GCornersAll);
   say(ctx, g.nav.speed, FONT_KEY_GOTHIC_14_BOLD, GRect(x + 5, y, sz.w + 2, 18), GTextAlignmentLeft, GColorWhite);
@@ -348,22 +383,26 @@ static void draw_arrived(GContext *ctx, const Card *c) {
   GSize s = geo.screen.size;
   graphics_context_set_fill_color(ctx, C_NAVGREEN);
   graphics_fill_rect(ctx, geo.screen, 0, GCornerNone);
-  maneuver_draw(ctx, MAN_ARRIVE, GPoint(s.w / 2, s.h / 2 - 40), 44, GColorWhite, GColorWhite);
-  say(ctx, "You've arrived", FONT_KEY_GOTHIC_28_BOLD, GRect(4, s.h / 2 - 8, s.w - 8, 34), GTextAlignmentCenter, GColorWhite);
+  int my = s.h / 2;
+  GRect mid = inner(my - 8, 34, 4);
+  int cx = mid.origin.x + mid.size.w / 2;
+  maneuver_draw(ctx, MAN_ARRIVE, GPoint(cx, my - 40), 44, GColorWhite, GColorWhite);
+  say(ctx, "You've arrived", FONT_KEY_GOTHIC_24_BOLD, mid, GTextAlignmentCenter, GColorWhite);
   const char *where = g.nav.text[0] ? g.nav.text : c->title;
-  say(ctx, where, FONT_KEY_GOTHIC_18, GRect(geo.round ? 30 : 6, s.h / 2 + 26, s.w - (geo.round ? 60 : 12), 44), GTextAlignmentCenter, GColorWhite);
-  char now[8];
-  clock_text(time(NULL), now, sizeof now);
-  say(ctx, now, FONT_KEY_GOTHIC_24_BOLD, GRect(0, s.h - (geo.round ? 48 : 34), s.w, 30), GTextAlignmentCenter, GColorWhite);
+  say(ctx, where, FONT_KEY_GOTHIC_18, inner(my + 26, 44, 8), GTextAlignmentCenter, GColorWhite);
 }
 
 void nav_draw(GContext *ctx, GRect rc, const Card *c) {
-  if (g.nav.have && (g.nav.flags & NAV_ARRIVED)) { draw_arrived(ctx, c); return; }
-  bool dk = gcolor_equal(ui_fg(), GColorWhite);
-  draw_map(ctx, dk ? GColorOxfordBlue : GColorLightGray);
-  int bh = banner_h();
-  widgets_drive(ctx, bh, geo.screen.size.h - bottom_h());
-  draw_banner(ctx, c, bh);
-  draw_speed(ctx, bh);
-  draw_bottom(ctx);
+  s_rc = rc;
+  if (g.nav.have && (g.nav.flags & NAV_ARRIVED)) {
+    draw_arrived(ctx, c);
+  } else {
+    bool dk = gcolor_equal(ui_fg(), GColorWhite);
+    draw_map(ctx, dk ? GColorOxfordBlue : GColorLightGray);
+    int bh = banner_h();
+    draw_banner(ctx, c, bh);
+    draw_speed(ctx);
+    draw_bottom(ctx);
+  }
+  ui_card_frame(ctx, rc);
 }
