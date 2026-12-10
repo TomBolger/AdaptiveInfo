@@ -363,3 +363,4 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 | 2026-12-09 | Shake menu (shake = yes, wait = no) is the only interaction. |
 | 2026-12-09 | Gabbro has no heart-rate sensor: HR cards are Emery-only. |
 | 2026-12-09 | TimeStyle: copy the look, write our own code. PebbleOS code may be ported (Apache-2.0, keep headers). |
+| 2026-12-10 | Gemini link: swap __Secure-1PSIDTS every 9 min from the beat; only a sign-out asks for fresh cookies (slow answers retry); recommend Firefox cookies because Chrome on Windows/Mac binds Google sign-ins to the device (DBSC); feed falls back to the API key while the link is broken. |

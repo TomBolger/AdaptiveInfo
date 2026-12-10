@@ -589,6 +589,7 @@ function beat(force) {
   if (S.working && !force) return;
   S.working = true;
   S.beat++;
+  mygemini.keepAlive();   // keeps the Gemini sign-in fresh between questions
   var wantFix = force || !S.pos || moving() || S.beat % 5 === 0 || dwellMin() >= 2 && dwellMin() < 6;
   var fixP = wantFix ? geo.getPosition(moving()).catch(function (e) { log(e.message); return null; }) : Promise.resolve(null);
   fixP.then(function (fix) {

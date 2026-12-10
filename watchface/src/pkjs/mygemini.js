@@ -10,19 +10,26 @@
 // The cookies are your Google sign-in: they stay in this app's storage on the phone and are only
 // ever sent to gemini.google.com and accounts.google.com.
 //
-// No silent fallbacks (as in Billy): once you turn it on, a failure is an error that is shown,
-// and three failures in a row (or a sign-out) mark the link "needs attention" until you paste
-// fresh cookies.
+// No silent fallbacks (as in Billy): once you turn it on, a failure is an error that is shown.
+// Only a sign-out marks the link "needs attention" (fresh cookies wanted); a slow or failed answer
+// is shown as the last problem and the next ask tries again.
+//
+// Staying signed in: Google's pages swap __Secure-1PSIDTS every few minutes (RotateCookies) and
+// an unswapped one goes stale within the hour, so keepAlive() swaps it every 9 minutes from the
+// beat, not just when there's a question. Chrome on Windows and Mac now ties a Google sign-in to
+// the computer's security chip (Device Bound Session Credentials); cookies copied out of it stop
+// working within the hour and can't be swapped anywhere else, hence the Firefox advice.
 var net = require('./net');
 var store = require('./store');
 
 var STATE = 'ai.mygemini';
 var LAST = 'ai.mygemini.last';
 var HOME = 'https://gemini.google.com/app';
-var MAX_FAILURES = 3;
 var SESSION_MAX_AGE = 2 * 3600000;
-var ROTATE_EVERY = 10 * 60000;
+var ROTATE_EVERY = 9 * 60000;          // what github.com/HanaokaYuzu/Gemini-API does
 var TIMEOUT = 25000;
+var ASK_TIMEOUT = 75000;               // an answer that reads your Gmail or searches can take a minute
+var BOUND_HINT = 3 * 3600000;          // signed out this soon after pasting: probably a device-bound sign-in
 var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 var NEEDS_SIGN_IN = 'Your Gemini account link needs fresh cookies in AdaptiveInfo settings';
 
@@ -79,14 +86,16 @@ function mergeSetCookie(jar, headers) {
   return changed;
 }
 
-function baseHeaders(jar) {
-  return { 'Cookie': cookieHeader(jar), 'User-Agent': UA, 'Origin': 'https://gemini.google.com', 'Referer': 'https://gemini.google.com/' };
+function baseHeaders(jar, url) {
+  var h = { 'Cookie': cookieHeader(jar), 'User-Agent': UA };
+  if (/^https:\/\/gemini\.google\.com\//.test(url)) { h.Origin = 'https://gemini.google.com'; h.Referer = 'https://gemini.google.com/'; }
+  return h;
 }
 
-function req(method, url, jar, headers, body) {
-  var h = baseHeaders(jar);
+function req(method, url, jar, headers, body, timeoutMs) {
+  var h = baseHeaders(jar, url);
   Object.keys(headers || {}).forEach(function (k) { h[k] = headers[k]; });
-  return net.request(method, url, { full: true, headers: h, body: body, timeoutMs: TIMEOUT }).then(function (r) {
+  return net.request(method, url, { full: true, headers: h, body: body, timeoutMs: timeoutMs || TIMEOUT }).then(function (r) {
     if (mergeSetCookie(jar, r.headers)) { var st = state(); st.jar = jar; save(st); }
     return r;
   });
@@ -100,8 +109,23 @@ function rotate(jar) {
   return req('POST', 'https://accounts.google.com/RotateCookies', jar, { 'Content-Type': 'application/json' }, '[000,"-0000000000000000000"]')
     .then(function (r) {
       if (r.status === 401) throw new Error('signed_out');
+      if (r.status === 200) { var s2 = state(); s2.rotateOk = Date.now(); save(s2); }
       return r.status === 200;
     });
+}
+
+// Called every beat (once a minute): swap the cookie every 9 minutes so it never goes stale.
+var rotating = false;
+function keepAlive() {
+  if (rotating || !enabled()) return Promise.resolve(false);
+  var j = jar(), st = state();
+  if (!j['__Secure-1PSID'] || st.needsAttention) return Promise.resolve(false);
+  if (st.rotatedAt && Date.now() - st.rotatedAt < ROTATE_EVERY) return Promise.resolve(false);
+  rotating = true;
+  return rotate(j).catch(function (e) {
+    if (e && e.message === 'signed_out') record(false, 'signed_out');
+    return false;   // offline or slow: try again next time
+  }).then(function (ok) { rotating = false; return ok; });
 }
 
 // ---- the page's tokens ---------------------------------------------------------------------
@@ -326,7 +350,7 @@ function jar() {
   if (!s.myGeminiCookies) { if (st.jar) save({}); return {}; }   // forgotten
   // New cookies pasted in settings replace the working copy and clear any trouble.
   if (s.myGeminiCookies && st.pasted !== s.myGeminiCookies) {
-    st = { jar: parseCookies(s.myGeminiCookies), pasted: s.myGeminiCookies, failures: 0, needsAttention: false, lastError: '' };
+    st = { jar: parseCookies(s.myGeminiCookies), pasted: s.myGeminiCookies, pastedAt: Date.now(), failures: 0, needsAttention: false, lastError: '' };
     save(st);
   }
   return st.jar || {};
@@ -339,17 +363,31 @@ function status() {
   var j = jar(), st = state();
   if (!j['__Secure-1PSID']) return { state: 'not_signed_in', lastError: 'Paste your gemini.google.com cookies (needs __Secure-1PSID).' };
   return { state: st.needsAttention ? 'needs_attention' : 'working', lastError: st.lastError || '', lastOk: st.lastOk || 0,
+           failures: st.failures || 0, keptAlive: st.rotateOk || 0,
            model: st.session && st.session.model ? st.session.model.label : 'default' };
 }
 
+function signedOutText(st) {
+  var soon = st.pastedAt && Date.now() - st.pastedAt < BOUND_HINT;
+  return soon
+    ? 'Signed out of Gemini soon after pasting. Chrome on Windows and Mac ties your Google sign-in to that computer, so copied ' +
+      'cookies die within the hour: copy them from Firefox instead (a private window you then close).'
+    : 'Signed out of Gemini (cookies expired or revoked).';
+}
+
+function friendly(reason) {
+  if (/^timeout /.test(reason)) return 'Gemini took too long to answer (it will try again).';
+  if (/^network error .*StreamGenerate/.test(reason)) return 'The connection dropped while Gemini was answering (it will try again).';
+  if (/^network error /.test(reason)) return 'No connection to Gemini (it will try again).';
+  return reason;
+}
+
+// Only a sign-out needs you; anything else is shown and tried again next time.
 function record(ok, reason) {
   var st = state();
   if (ok) { st.failures = 0; st.lastOk = Date.now(); st.lastError = ''; }
-  else {
-    st.failures = (st.failures || 0) + 1;
-    st.lastError = reason === 'signed_out' ? 'Signed out of Gemini (cookies expired or revoked).' : reason;
-    st.needsAttention = reason === 'signed_out' || st.failures >= MAX_FAILURES;
-  }
+  else if (reason === 'signed_out') { st.failures = (st.failures || 0) + 1; st.lastError = signedOutText(st); st.needsAttention = true; }
+  else { st.failures = (st.failures || 0) + 1; st.lastError = friendly(reason); }
   save(st);
 }
 
@@ -361,7 +399,7 @@ function once(question, lang, j) {
     .then(function (x) { s = x; return model(j, s, lang); })
     .then(function (m) {
       var r = buildRequest(question, lang, s, m);
-      return req('POST', r.url, j, r.headers, r.body).then(function (res) {
+      return req('POST', r.url, j, r.headers, r.body, ASK_TIMEOUT).then(function (res) {
         store.setJson(LAST, { at: Date.now(), question: question, status: res.status, body: res.text.slice(0, 60000) });
         if (res.status === 401 || res.status === 403) throw new Error('signed_out');
         if (res.status !== 200) throw new Error('Gemini returned HTTP ' + res.status + '.');
@@ -383,20 +421,20 @@ function ask(question) {
   return once(prompt, lang, j).catch(function (e) {
     // Old tokens: fetch the page again (and refresh the cookie) once, if there's time.
     var pageProblem = e.message === 'signed_out' || /^Gemini returned HTTP/.test(e.message);
-    if (!pageProblem || Date.now() - started > TIMEOUT - 8000) throw e;
+    if (!pageProblem || Date.now() - started > 30000) throw e;
     var st = state(); delete st.session; st.rotatedAt = 0; save(st);
     return once(prompt, lang, j);
   }).then(function (r) { record(true); return r; }, function (e) {
     var reason = String(e && e.message || e).slice(0, 200);
     record(false, reason);
-    throw new Error(reason === 'signed_out' ? 'Your Gemini account is signed out (paste fresh cookies in settings).' : reason);
+    throw new Error(reason === 'signed_out' ? 'Your Gemini account is signed out (paste fresh cookies in settings).' : friendly(reason));
   });
 }
 
 function lastReply() { return store.getJson(LAST, null); }
 
 module.exports = {
-  ask: ask, status: status, enabled: enabled, lastReply: lastReply, NEEDS_SIGN_IN: NEEDS_SIGN_IN,
+  ask: ask, status: status, enabled: enabled, keepAlive: keepAlive, lastReply: lastReply, NEEDS_SIGN_IN: NEEDS_SIGN_IN,
   // for tests
   parseCookies: parseCookies, mergeSetCookie: mergeSetCookie, parse: parse, plain: plain, buildRequest: buildRequest, chooseModel: chooseModel
 };

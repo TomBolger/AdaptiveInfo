@@ -70,9 +70,12 @@ function clean(obj, now) {
   });
 }
 
+// While the account link needs fresh cookies, the API key (if any) keeps the cards coming; the
+// "Gemini link needs you" card still says the link is broken, so it isn't a silent fallback.
 function source() {
-  if (mygemini.enabled()) return 'my-gemini';
-  if (store.get().geminiKey) return 'api';
+  var key = !!store.get().geminiKey;
+  if (mygemini.enabled() && (mygemini.status().state === 'working' || !key)) return 'my-gemini';
+  if (key) return 'api';
   return null;
 }
 

@@ -95,3 +95,53 @@ test('ask: rotates, reads the page tokens, picks the model, asks; failures need 
   store.set({ myGeminiCookies: '' });
   assert.equal(G.status().state, 'not_signed_in');
 });
+
+test('a slow answer is shown but does not ask for fresh cookies', async () => {
+  const real = net.request;
+  store.set({ myGemini: true, myGeminiCookies: '__Secure-1PSID=s; __Secure-1PSIDTS=t' });
+  let askTimeout = 0;
+  net.request = (m, url, opts) => {
+    if (/RotateCookies/.test(url)) return Promise.resolve({ status: 200, text: '', headers: '' });
+    if (/\/app$/.test(url)) return Promise.resolve({ status: 200, text: '"SNlM0e":"TOK"', headers: '' });
+    if (/batchexecute/.test(url)) return Promise.resolve({ status: 200, text: '', headers: '' });
+    askTimeout = opts.timeoutMs;
+    return Promise.reject(new Error('timeout https://gemini.google.com/_/BardChatUi/data/x/StreamGenerate'));
+  };
+  try {
+    for (let i = 0; i < 4; i++) await assert.rejects(G.ask('slow?'), /took too long/);
+    assert.ok(askTimeout >= 60000, 'the answer gets a minute or more');
+    const st = G.status();
+    assert.equal(st.state, 'working');
+    assert.match(st.lastError, /took too long/);
+  } finally { net.request = real; store.set({ myGemini: false, myGeminiCookies: '' }); }
+});
+
+test('keepAlive swaps the sign-in cookie every 9 minutes and keeps the new one', async () => {
+  const real = net.request, realNow = Date.now;
+  let t = realNow(), calls = [];
+  Date.now = () => t;
+  store.set({ myGemini: true, myGeminiCookies: '__Secure-1PSID=k; __Secure-1PSIDTS=old' });
+  net.request = (m, url, opts) => {
+    calls.push([url, opts.headers.Cookie, opts.headers.Origin]);
+    return Promise.resolve({ status: 200, text: '', headers: 'set-cookie: __Secure-1PSIDTS=new' + calls.length + '; Domain=.google.com; Expires=Fri, 10 Dec 2027 10:00:00 GMT; Secure, __Secure-3PSIDTS=x; Path=/' });
+  };
+  try {
+    assert.equal(await G.keepAlive(), true);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0][0], /accounts\.google\.com\/RotateCookies/);
+    assert.equal(calls[0][2], undefined, 'no gemini Origin sent to accounts.google.com');
+    t += 5 * 60000;
+    assert.equal(await G.keepAlive(), false);   // not yet
+    t += 5 * 60000;
+    assert.equal(await G.keepAlive(), true);
+    assert.match(calls[1][1], /__Secure-1PSIDTS=new1/);   // used the swapped value
+    assert.ok(G.status().keptAlive > 0);
+    // Google says signed out: the link asks for fresh cookies, and soon after pasting it says why.
+    net.request = () => Promise.resolve({ status: 401, text: '', headers: '' });
+    t += 10 * 60000;
+    await G.keepAlive();
+    const st = G.status();
+    assert.equal(st.state, 'needs_attention');
+    assert.match(st.lastError, /Firefox/);
+  } finally { net.request = real; Date.now = realNow; store.set({ myGemini: false, myGeminiCookies: '' }); }
+});

@@ -137,16 +137,17 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     Work places saved in Google Maps. The planner asks it at most once per plan. Without a companion app the face can't show
     Google's sign-in, so it uses your gemini.google.com session cookies instead:</p>
   <ol class="hint">
-    <li>On a computer, open gemini.google.com in Chrome, signed in. A normal tab works. A private window you then close keeps the face's
-      copy from going stale (see below), but a normal tab avoids a sign-in challenge.</li>
-    <li>Easiest: DevTools (F12), <i>Application</i>, <i>Cookies</i>, <i>https://gemini.google.com</i>, type <i>PSID</i> in the filter, and copy
+    <li>On a computer, open a <b>Firefox</b> private window, sign in to gemini.google.com, and copy the cookies (below). Then close
+      the window without signing out. Not Chrome: on Windows and Mac, Chrome now ties a Google sign-in to that computer's security
+      chip, so cookies copied out of it stop working within the hour (the likely reason yours died after an hour).</li>
+    <li>Easiest: Firefox's developer tools (F12), <i>Storage</i>, <i>Cookies</i>, <i>https://gemini.google.com</i>, type <i>PSID</i> in the filter, and copy
       the values of <i>__Secure-1PSID</i> and <i>__Secure-1PSIDTS</i> as <i>__Secure-1PSID=…; __Secure-1PSIDTS=…</i>.</li>
-    <li>Or: the <i>Network</i> tab with the filter on <b>All</b>, reload, right-click any gemini.google.com request (the page is named
-      after the address, e.g. <i>app</i> or a chat id), then <i>Copy → Copy as cURL</i> (bash or cmd).</li>
+    <li>Or: the <i>Network</i> tab, reload, right-click any gemini.google.com request (e.g. <i>app</i>), then
+      <i>Copy Value → Copy as cURL</i>.</li>
   </ol>
-  <p class="hint">Google refreshes <i>__Secure-1PSIDTS</i> every few minutes in every place that uses the session. If your browser
-    keeps using it too, the face's copy can fall behind and stop working sooner; it will then say it needs fresh cookies. Signing out
-    of Google in that browser ends the face's session too.</p>
+  <p class="hint">Google swaps <i>__Secure-1PSIDTS</i> every few minutes; the face does the same every 9 minutes while it runs, so
+    the sign-in stays fresh. If the browser you copied from stays open, it competes with the face, so close it. Signing out
+    of Google in that browser ends the face's session too. A slow answer is not a sign-out: the face just tries again.</p>
   <p class="hint"><b>These cookies are your Google sign-in.</b> They're stored only in this app on your phone and sent only to
     gemini.google.com and accounts.google.com. This is unofficial: it can break whenever Google changes the site, and it may be
     against Google's terms. To revoke it, sign out of that session from your Google account's devices page.</p>
@@ -266,6 +267,7 @@ function renderGem(st) {
   var g = st.myGemini || { state: 'off' };
   var t = GEM_STATES[g.state] || g.state;
   if (g.state === 'working' && g.lastOk) t += ' · last answer ' + new Date(g.lastOk).toLocaleTimeString().slice(0, 5) + ' · model ' + (g.model || 'default');
+  if (g.state === 'working' && g.keptAlive) t += ' · sign-in refreshed ' + new Date(g.keptAlive).toLocaleTimeString().slice(0, 5);
   if (g.lastError) t += ' · ' + g.lastError;
   el('gemState').textContent = t;
   el('myGeminiCookies').placeholder = st.myGeminiCookieSet ? 'Cookies saved. Paste again to replace them.' :
