@@ -42,6 +42,8 @@ var S = {
   trip: null, plan: null, planError: null, feed: null,
   lastLayout: '', lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
   altActions: [],
+  dismissed: null,          // { ctx, ids }: cards you dismissed stay away until there's a new reason
+  showAll: null,            // the context in which you asked "Show cards?"
   working: false,
   demoTimer: null, demoIndex: 0,
   trace: []
@@ -286,7 +288,7 @@ function placeNow() {
 // Doesn't hold up the beat: My Gemini can take half a minute. The cards show when they arrive.
 function maybeFeed() {
   var ctx = S.decision.ctx;
-  if (!FEED_CTX[ctx]) return;
+  if (!FEED_CTX[ctx] && S.showAll !== ctx) return;
   feed.get({ now: now(), ctx: P.CTX_NAMES[ctx], pos: S.pos, place: placeNow(), weather: S.weather,
              events: calendar.upcoming(now(), 12 * 3600000) }).then(function (set) {
     var before = JSON.stringify(S.feed && S.feed.cards);
@@ -554,19 +556,33 @@ function render(force) {
     weather: S.weather, events: calendar.upcoming(now(), 12 * 3600000), steps: S.steps, cadence: S.cadence,
     speed: S.speed, run: S.run, venue: venue,
     ski: { name: S.ski && S.ski.name, lifts: nearestLifts() },
-    map: m ? m.card : null, agent: S.agent.cards, idleCards: s.idleCards,
+    map: m ? m.card : null, agent: S.agent.cards, idleCards: S.showAll === ctx ? 'both' : s.idleCards,
     drive: drive.active() ? { to: drive.dest() ? drive.dest().name : '' } : null,
-    feed: FEED_CTX[ctx] ? feed.pick(S.feed, now(), FEED_CTX[ctx]) : [], linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
+    feed: FEED_CTX[ctx] || S.showAll === ctx ? feed.pick(S.feed, now(), FEED_CTX[ctx] || 2) : [], linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
     trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd
   };
-  var layout = composer.compose(data);
+  var layout = dismissedFilter(composer.compose(data), ctx);
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
   if (hasMap) sendMap(m.bytes, force);
   // the picture goes before the layout that shows it (while driving, drive.js sends its own)
   if (!drive.active()) sendImg(hasMap && m.pic ? m.pic : null, force);
   sendLayout(layout, force);
   sendAlts(alternatives(), force);
+}
+
+// After "Dismiss cards?" the face stays clear until there's a new reason for cards: a different
+// context, or a kind of card that wasn't up when you dismissed (an event coming up, a trip, the
+// driving view). New picks from the agent alone don't count.
+function isFeed(id) { return id >= composer.ID.FEED && id < composer.ID.FEED + 10; }
+
+function dismissedFilter(layout, ctx) {
+  if (S.showAll !== null && S.showAll !== ctx) S.showAll = null;
+  var d = S.dismissed;
+  if (!d) return layout;
+  var fresh = layout.cards.some(function (c) { return !isFeed(c.id) && !d.ids[c.id]; });
+  if (d.ctx !== ctx || fresh) { S.dismissed = null; return layout; }
+  return Object.assign({}, layout, { cards: [] });
 }
 
 function alternatives() {
@@ -625,22 +641,32 @@ function onEvent(evt, arg) {
       if (settings().demo) showDemo(true);
       else { render(true); beat(true); }
       break;
-    case P.EVT.REFRESH:
+    case P.EVT.REFRESH:   // "New cards?": fresh data, and the agent picks other things
+      S.dismissed = null;
       attempts = {};
       if (S.weather) S.weather.at = 0;
       if (S.ski) S.ski.at = 0;
       S.venueCheckPos = null;
       S.agent = { key: null, cards: [], error: null };
       store.setJson('ai.plan', null);
-      feed.forget();
+      feed.forget(true);
       if (S.trip) S.trip.at = 0;
-      if (settings().demo) { S.demoIndex++; showDemo(true); } else beat(true);
+      if (settings().demo) { S.demoIndex++; showDemo(true); } else { beat(true); maybeFeed(); }
       break;
-    case P.EVT.DISMISS:
-      log('cards dismissed on the watch');
+    case P.EVT.DISMISS: {
+      var ids = {};
+      try { (JSON.parse(S.lastLayout || '{}').cards || []).forEach(function (c) { ids[c.id] = true; }); } catch (e) {}
+      S.dismissed = { ctx: S.decision.ctx, ids: ids };
+      log('cards dismissed until there is a new reason');
+      if (!settings().demo) render(true);
       break;
-    case P.EVT.RESTORE:
+    }
+    case P.EVT.RESTORE:   // "Show cards?": whatever there is, the agent's picks included
+      S.dismissed = null;
+      S.showAll = S.decision.ctx;
+      if (settings().demo) { showDemo(true); break; }
       render(true);
+      maybeFeed();
       break;
     case P.EVT.PICK: {
       if (settings().demo) { S.demoIndex++; showDemo(true); break; }

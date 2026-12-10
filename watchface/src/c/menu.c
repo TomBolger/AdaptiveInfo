@@ -1,27 +1,29 @@
 #include "common.h"
 
-// The only input a watchface has is a shake. A shake opens a one-at-a-time list of questions:
-// shake again (after a short arming delay) for "yes", wait for "no". Doing nothing is always safe.
-// The questions: Refresh? Different cards? (then each choice in turn) Dismiss cards?
+// The only input a watchface has is a shake, and a shake also turns the backlight on, so the
+// first one only wakes the face: "Shake for menu" shows in small type at the bottom for a few
+// seconds. A second shake then opens a one-at-a-time list of questions: shake again (after a
+// short arming delay) for "yes", wait for "no". Doing nothing is always safe.
+// With cards up: New cards? then Dismiss cards?. With none: Show cards?
 // The pop-up sits in the middle with its timer ring round it; the face shows around the edge.
 
 #define BURST_MS 400      // taps closer than this are one shake (brushing snow off a sleeve)
-#define DOUBLE_MS 1500    // two shakes within this open the menu in high-motion contexts
+#define WAKE_MS 4000      // after the first shake, a second within this opens the menu
 #define ARM_MS 700        // a prompt ignores shakes until it has been up this long
 #define PROMPT_MS 3000    // then waits this long for a yes
 #define FRAME_MS 33       // ~30 fps so the timer ring moves a few pixels per frame
 #define POP_MS 220
 
-typedef enum { M_IDLE, M_PROMPT, M_PICKER } MenuState;
-typedef enum { A_REFRESH, A_DISMISS, A_RESTORE, A_DIFFERENT } Action;
+typedef enum { M_IDLE, M_PROMPT } MenuState;
+typedef enum { A_NEW, A_DISMISS, A_SHOW } Action;
 
 typedef struct { Action action; uint8_t icon; const char *text; } Prompt;
 
 static MenuState s_state;
-static Prompt s_prompts[3];
+static Prompt s_prompts[2];
 static int s_count, s_index;
-static uint32_t s_shown_at, s_last_tap, s_first_tap;
-static AppTimer *s_timer;
+static uint32_t s_shown_at, s_last_tap, s_woke_at;
+static AppTimer *s_timer, *s_wake_timer;
 
 static uint32_t now_ms(void) {
   time_t s; uint16_t ms;
@@ -46,11 +48,8 @@ static void show(int index) {
   ui_dirty();
 }
 
-static int picker_count(void) { return g.alt_count; }
-
 static void advance(void) {
-  int total = s_state == M_PICKER ? picker_count() : s_count;
-  if (s_index + 1 >= total) { close_menu(); return; }
+  if (s_index + 1 >= s_count) { close_menu(); return; }
   show(s_index + 1);
 }
 
@@ -64,46 +63,62 @@ static void frame(void *ctx) {
 
 static void open_menu(void) {
   s_count = 0;
-  s_prompts[s_count++] = (Prompt){ A_REFRESH, ICON_REFRESH, "Refresh?" };
-  if (g.alt_count > 0 && !g.dismissed) s_prompts[s_count++] = (Prompt){ A_DIFFERENT, ICON_SHUFFLE, "Different cards?" };
-  if (g.dismissed) s_prompts[s_count++] = (Prompt){ A_RESTORE, ICON_REFRESH, "Bring cards back?" };
-  else if (ui_has_cards()) s_prompts[s_count++] = (Prompt){ A_DISMISS, ICON_DISMISS, "Dismiss cards?" };
+  if (ui_has_cards()) {
+    s_prompts[s_count++] = (Prompt){ A_NEW, ICON_REFRESH, "New cards?" };
+    s_prompts[s_count++] = (Prompt){ A_DISMISS, ICON_DISMISS, "Dismiss cards?" };
+  } else {
+    s_prompts[s_count++] = (Prompt){ A_SHOW, ICON_SPARK, "Show cards?" };
+  }
   s_state = M_PROMPT;
   show(0);
 }
 
 static void confirm(void) {
   if (g.cfg.vibe) vibes_short_pulse();
-  if (s_state == M_PICKER) {
-    if (s_index < g.alt_count) comm_send_event(EVT_PICK, s_index);
-    close_menu();
-    return;
-  }
-  switch (s_prompts[s_index].action) {
-    case A_REFRESH: comm_send_event(EVT_REFRESH, 0); close_menu(); break;
-    case A_DISMISS: close_menu(); ui_dismiss_all(); comm_send_event(EVT_DISMISS, 0); break;
-    case A_RESTORE: close_menu(); ui_restore(); comm_send_event(EVT_RESTORE, 0); break;
-    case A_DIFFERENT: s_state = M_PICKER; show(0); break;
+  Action a = s_prompts[s_index].action;
+  close_menu();
+  switch (a) {
+    case A_NEW: comm_send_event(EVT_REFRESH, 0); break;           // the phone fetches and re-picks
+    case A_DISMISS: ui_dismiss_all(); comm_send_event(EVT_DISMISS, 0); break;
+    case A_SHOW: ui_restore(); comm_send_event(EVT_RESTORE, 0); break;
   }
 }
 
-static bool needs_double(void) {
-  if (g.cfg.dbl == 1) return true;
-  if (g.cfg.dbl == 2) return false;
-  return g.ctx == CTX_RUN || g.ctx == CTX_SKI;
-}
+static void wake_over(void *ctx) { s_wake_timer = NULL; ui_dirty(); }
+
+static bool awake(uint32_t now) { return s_woke_at && now - s_woke_at < WAKE_MS; }
 
 static void tap(AccelAxisType axis, int32_t direction) {
   uint32_t now = now_ms();
   if (now - s_last_tap < BURST_MS) { s_last_tap = now; return; }
   s_last_tap = now;
   if (s_state == M_IDLE) {
-    if (needs_double() && !(s_first_tap && now - s_first_tap <= DOUBLE_MS)) { s_first_tap = now; return; }
-    s_first_tap = 0;
+    if (!awake(now)) {   // the first shake: just the backlight, and the hint
+      s_woke_at = now;
+      if (s_wake_timer) app_timer_cancel(s_wake_timer);
+      s_wake_timer = app_timer_register(WAKE_MS, wake_over, NULL);
+      ui_dirty();
+      return;
+    }
+    s_woke_at = 0;
+    if (s_wake_timer) { app_timer_cancel(s_wake_timer); s_wake_timer = NULL; }
     open_menu();
     return;
   }
   if (now - s_shown_at >= ARM_MS) confirm();
+}
+
+// "Shake for menu", small, in the flat strip at the bottom, while a second shake would open it.
+void menu_hint_draw(GContext *ctx) {
+  if (s_state != M_IDLE || !awake(now_ms())) return;
+  const char *t = "Shake for menu";
+  GFont f = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  int w = graphics_text_layout_get_content_size(t, f, GRect(0, 0, 200, 20), GTextOverflowModeFill, GTextAlignmentCenter).w + 12;
+  int cx = geo.round ? geo.center.x : geo.rail_x / 2, by = geo.screen.size.h - (geo.round ? 13 : 9);
+  graphics_context_set_fill_color(ctx, ui_fg());
+  graphics_fill_rect(ctx, GRect(cx - w / 2, by - 11, w, 17), 8, GCornersAll);
+  graphics_context_set_text_color(ctx, ui_bg());
+  graphics_draw_text(ctx, t, f, GRect(cx - w / 2, by - 13, w, 18), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
 // Timer colour: a warm yellow unless the face itself is yellow-ish, then a blue.
@@ -184,18 +199,8 @@ static void ring_rect(GContext *ctx, GRect pop, int32_t gone_k /*0..1000*/, bool
 void menu_draw(GContext *ctx) {
   if (s_state == M_IDLE) return;
   uint32_t el = now_ms() - s_shown_at;
-  const char *label, *kicker = NULL;
-  char buf[TITLE_LEN + 8];
-  uint8_t icon;
-  if (s_state == M_PICKER) {
-    snprintf(buf, sizeof buf, "%s?", s_index < g.alt_count ? g.alts[s_index] : "");
-    icon = ICON_SHUFFLE;
-    kicker = "Switch to";
-    label = buf;
-  } else {
-    label = s_prompts[s_index].text;
-    icon = s_prompts[s_index].icon;
-  }
+  const char *label = s_prompts[s_index].text;
+  uint8_t icon = s_prompts[s_index].icon;
   // Drawn in the face's opposite colour so it can never blend in.
   GColor face = ui_bg(), pop_bg = ui_fg(), pop_fg = contrast(pop_bg), accent = ui_rail();
   if (gcolor_equal(accent, pop_bg) || gcolor_equal(accent, face)) accent = wheel_color();
@@ -233,11 +238,6 @@ void menu_draw(GContext *ctx) {
   icon_disc(ctx, icon, GPoint(cx, cy - 58), 18, accent);
   graphics_context_set_text_color(ctx, pop_fg);
   int ty = cy - 34;
-  if (kicker) {
-    graphics_draw_text(ctx, kicker, fonts_get_system_font(FONT_KEY_GOTHIC_18), GRect(cx - tw / 2, ty - 4, tw, 22),
-                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-    ty += 16;
-  }
   GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
   GRect tr = GRect(cx - tw / 2, ty, tw, cy + 38 - ty);
   GSize sz = graphics_text_layout_get_content_size(label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
@@ -246,9 +246,7 @@ void menu_draw(GContext *ctx) {
   tr.origin.y += (tr.size.h - sz.h) / 2 - 4;   // centred in its space
   graphics_draw_text(ctx, label, big, tr, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   // What each answer is: shake for yes, wait for no (and which choice of how many).
-  char no[24];
-  if (s_state == M_PICKER && g.alt_count > 1) snprintf(no, sizeof no, "Wait: no  %d/%d", s_index + 1, picker_count());
-  else snprintf(no, sizeof no, "Wait: no");
+  const char *no = "Wait: no";
   GFont hf = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   graphics_draw_text(ctx, armed ? "Shake: yes" : "...", hf, GRect(cx - tw / 2, cy + 40, tw, 24), GTextOverflowModeFill,
                      GTextAlignmentCenter, NULL);
@@ -257,4 +255,8 @@ void menu_draw(GContext *ctx) {
 }
 
 void menu_init(void) { accel_tap_service_subscribe(tap); }
-void menu_deinit(void) { accel_tap_service_unsubscribe(); close_menu(); }
+void menu_deinit(void) {
+  accel_tap_service_unsubscribe();
+  if (s_wake_timer) { app_timer_cancel(s_wake_timer); s_wake_timer = NULL; }
+  close_menu();
+}

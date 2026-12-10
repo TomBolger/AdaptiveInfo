@@ -1,0 +1,11 @@
+flowchart LR
+    signals["Phone signals<br/>GPS, speed, steps,<br/>calendar, time,<br/>saved Home / Work"] --> rules{"Rules guess<br/>what you're doing"}
+    rules --> idle["Idle<br/>clock + picked for you"]
+    rules --> home["Home<br/>weather, agenda,<br/>picked for you"]
+    rules --> desk["Desk<br/>agenda, trip planner,<br/>insight"]
+    rules --> walk["Walking<br/>steps, map"]
+    rules --> run["Running<br/>pace, distance, map"]
+    rules --> drive["Driving<br/>turn-by-turn"]
+    rules --> venue["Restaurant / place<br/>hours, what to order"]
+    rules --> ski["Skiing<br/>lifts, snow, map"]
+    rules --> sleep["Sleeping<br/>nothing"]

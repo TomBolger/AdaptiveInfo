@@ -75,10 +75,10 @@ server. Bring your own API keys.
 - With no cards, the rail shows up to three widgets with TimeStyle's own icons (its calendar page,
   battery, weather). With cards up, the first two ride beside the clock in the top bar.
 - Bouncing dots at the bottom while the agent is working on cards.
-- **Shake** opens a pop-up over the middle of the face: *Refresh?* → *Different cards?* →
-  *Dismiss cards?* (or *Bring cards back?*). It says so on screen: *Shake: yes*, *Wait: no*. "Different
-  cards" asks "Switch to …?" for each other place or context in turn, and the face remembers the
-  correction.
+- **Shake**: the first only turns the backlight on and shows *Shake for menu*. A second opens a
+  pop-up over the middle of the face: *New cards?* → *Dismiss cards?* with cards up, *Show cards?*
+  with none. *Shake: yes*, *Wait: no*. Dismissed cards stay away until there's a new reason for
+  cards. See [the diagram](docs/shake-menu.md).
 
 See [plan.md](plan.md) for the architecture, limits and roadmap.
 

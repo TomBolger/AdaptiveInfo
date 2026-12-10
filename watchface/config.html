@@ -97,9 +97,9 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <h2>Shake menu</h2>
 <div class="card">
-  <p class="hint">Shake to open: Refresh → Dismiss/Bring back → Different cards. Shake again for yes, wait for no.</p>
-  <div class="row"><label for="dbl">Two shakes to open</label>
-    <select id="dbl"><option value="auto">While running or skiing</option><option value="always">Always</option><option value="never">Never</option></select></div>
+  <p class="hint">A shake turns the backlight on and shows "Shake for menu". Shake again to open it: with cards up,
+    <i>New cards?</i> then <i>Dismiss cards?</i>; with none, <i>Show cards?</i>. Shake for yes, wait for no. Dismissed cards stay
+    away until there's a new reason for cards (somewhere new, an event coming up, a trip).</p>
   <div class="row"><label for="vibe">Buzz when you choose</label><input type="checkbox" id="vibe"></div>
 </div>
 
@@ -201,7 +201,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'dbl', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiCookies', 'feed'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'geminiModel', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiCookies', 'feed'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }

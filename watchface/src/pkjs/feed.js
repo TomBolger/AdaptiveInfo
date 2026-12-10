@@ -167,7 +167,12 @@ function status() {
   return { source: source(), at: hit ? hit.at : null, cards: hit ? hit.cards.length : 0, error: hit ? hit.error : null };
 }
 
-function forget() { store.setJson(CACHE, null); }
+// Drops the current set so the next get() asks again. keepShown: still tell the agent what was
+// shown, so "New cards?" gets different picks.
+function forget(keepShown) {
+  var hit = store.getJson(CACHE, null);
+  store.setJson(CACHE, keepShown && hit ? { at: 0, source: hit.source, place: hit.place, cards: hit.cards, error: null } : null);
+}
 
 module.exports = { get: get, pick: pick, clean: clean, situation: situation, personalQuestion: personalQuestion,
                    status: status, forget: forget, SYSTEM: SYSTEM };

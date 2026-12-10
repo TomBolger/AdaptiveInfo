@@ -769,6 +769,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     clock_draw(ctx);
     busy_draw(ctx);
   }
+  menu_hint_draw(ctx);
   s_pass_len = s_frame_need;
   menu_draw(ctx);   // a pop-up over the face, which still shows around it
 }
@@ -804,7 +805,9 @@ static void exit_all_but(bool keep[MAX_SLOTS]) {
 }
 
 void ui_apply_layout(void) {
-  if (g.dismissed && g.pending_ctx == g.dismissed_ctx) return;   // stay quiet until restored
+  // After "Dismiss cards?" the phone keeps the face clear until there's a new reason; a layout
+  // with cards that was already on its way when you dismissed them is ignored.
+  if (g.dismissed && g.pending_count > 0 && ms_now() - g.dismissed_at < 3000) return;
   g.dismissed = false;
   anim_snapshot();
   bool keep[MAX_SLOTS] = { false };
@@ -814,18 +817,23 @@ void ui_apply_layout(void) {
     if (g.pending[k].size == SZ_FULL) full = true;
     if (g.pending[k].icon) icons++;
   }
-  // Icons sit level with the middle of their cards (the full-screen view keeps its fixed slots).
-  int16_t ys[MAX_SLOTS];
+  // Icons point at their cards: on the line from the rail's centre to the middle of the card's
+  // right edge (the full-screen view keeps its fixed slots).
+  GPoint at[MAX_SLOTS];
   int order[MAX_SLOTS], n = 0;
   GPoint beside[MAX_SLOTS];
   for (int k = 0; k < g.pending_count && n < MAX_SLOTS; k++) {
     if (!g.pending[k].icon) continue;
     GRect r = geom_card_rect(g.pending[k].size, g.pending[k].col, g.pending[k].row);
-    int y = r.origin.y + r.size.h / 2, j = n++;
-    while (j > 0 && ys[j - 1] > y) { ys[j] = ys[j - 1]; order[j] = order[j - 1]; j--; }   // top to bottom
-    ys[j] = y; order[j] = k;
+    int y = r.origin.y + r.size.h / 2;
+    int16_t l, rr;
+    if (!geom_span(r, y, 0, &l, &rr)) rr = r.origin.x + r.size.w - 1;
+    GPoint p = GPoint(rr, y);
+    int j = n++;
+    while (j > 0 && at[j - 1].y > y) { at[j] = at[j - 1]; order[j] = order[j - 1]; j--; }   // top to bottom
+    at[j] = p; order[j] = k;
   }
-  geom_rail_beside(ys, n, beside);
+  geom_rail_beside(at, n, beside);
   int icon_i = 0;
   for (int k = 0; k < g.pending_count; k++) {
     Card *p = &g.pending[k];
@@ -877,7 +885,7 @@ void ui_dismiss_all(void) {
   bool keep[MAX_SLOTS] = { false };
   exit_all_but(keep);
   g.dismissed = true;
-  g.dismissed_ctx = g.ctx;
+  g.dismissed_at = ms_now();
   g.time_mode_from = g.time_mode;
   g.time_mode = 0;
   anim_start();

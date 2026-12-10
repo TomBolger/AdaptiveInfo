@@ -120,7 +120,7 @@ typedef struct {
   uint8_t ctx, pending_ctx;
   uint8_t rail_color, pending_rail_color;
   bool dismissed;
-  uint8_t dismissed_ctx;
+  uint32_t dismissed_at;          // ms; layouts already on their way then are ignored
   // map
   uint8_t map[MAP_MAX];
   uint16_t map_len;
@@ -187,7 +187,7 @@ GRect geom_card_rect(uint8_t size, uint8_t col, uint8_t row);
 int16_t geom_rail_left(int y, int grow);
 bool geom_span(GRect rc, int y, int k, int16_t *l, int16_t *r);
 GRect geom_content(GRect rc, int y, int h, int pad);
-void geom_rail_beside(const int16_t *ys, int n, GPoint *out);
+void geom_rail_beside(const GPoint *at, int n, GPoint *out);
 GPoint geom_rail_point(int index, int count, bool full);
 int isqrt(int v);
 
@@ -250,6 +250,7 @@ void img_deinit(void);
 void menu_init(void);
 void menu_deinit(void);
 void menu_draw(GContext *ctx);
+void menu_hint_draw(GContext *ctx);
 bool menu_active(void);
 
 // comm.c

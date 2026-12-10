@@ -256,25 +256,22 @@ Only input = accelerometer tap/shake (to verify on gabbro: S5).
 Doing nothing is always safe.
 
 ```
-IDLE --shake--> ARMING (700 ms: ignore all taps; prompt slides in)
-ARMING --> PROMPT 1 "Refresh?"              (≈3 s, the ring round the pop-up drains as countdown)
-           shake → refresh, close           wait → PROMPT 2
-PROMPT 2   "Different cards?"  (only when there are alternatives)
-           shake → PICKER                   wait → PROMPT 3
-PROMPT 3   "Dismiss cards?"  (or "Bring cards back?" if dismissed)
-           shake → dismiss/restore, close   wait → close
-PICKER     "Switch to Joe's Pizza?", "Switch to Walking?" … one at a time
-           shake → choose, close            wait → next; after last → close (nothing changes)
+IDLE --shake--> WAKE (backlight; "Shake for menu" small at the bottom, 4 s)  wait → IDLE
+WAKE --shake--> cards up?  PROMPT "New cards?"    shake → refresh + new agent picks, close
+                                                  wait  → PROMPT "Dismiss cards?"
+                           PROMPT "Dismiss cards?" shake → clear until a new reason, close
+                                                  wait  → close
+                no cards?  PROMPT "Show cards?"    shake → show everything for now, close
+                                                  wait  → close
+(each prompt: 700 ms arming, then 3 s with the ring round the pop-up draining)
 ```
 The pop-up is a big circle (round) or rounded rectangle (rect) over the middle of the face, its
 timer ring round it; a band of the face stays visible round the edge.
-```
-```
 
 **Accidental-shake protection**
 - Taps within ~400 ms merge into one shake (brushing snow off = one event).
 - Every prompt has an arming delay before a shake counts.
-- First prompt is harmless (refresh).
+- The first shake only wakes the face (it's also the backlight gesture); the first prompt is harmless (new cards).
 - Dismiss is reversible and auto-restores on the next context change.
 - High-motion contexts (ski, run): opening the menu needs two shakes within ~1.5 s (setting).
 - Short vibe on selection (OS now filters self-vibration from tap events).
@@ -369,3 +366,4 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 | 2026-12-09 | TimeStyle: copy the look, write our own code. PebbleOS code may be ported (Apache-2.0, keep headers). |
 | 2026-12-10 | Gemini link: swap __Secure-1PSIDTS every 9 min from the beat; only a sign-out asks for fresh cookies (slow answers retry); recommend Firefox cookies because Chrome on Windows/Mac binds Google sign-ins to the device (DBSC); feed falls back to the API key while the link is broken. |
 | 2026-12-10 | Text glides (px scrolling with pauses at both ends, clipped via a frame-buffer copy); icons only on the rail, level with their cards; shake menu Refresh → Different cards → Dismiss as a centred pop-up; "None of these" dropped; no street addresses on cards; feed tuned to the person and the moment (news last), today only; bouncing dots while the agent works. |
+| 2026-12-10 | Shake: the first only wakes (backlight); the menu is New cards? → Dismiss cards?, or Show cards? with none. Refresh and the context picker ("Different cards?") are gone. Dismissal is kept on the phone until a new kind of card or a new context. Rail icons sit on the line from the rail circle's centre to the middle of their card's right edge. |
