@@ -10,6 +10,7 @@ enum {
   CMD_CFG = 5,     // theme, anim, showDate, dbl, vibe
   CMD_RAIL = 6,    // wxIcon, wxText: idle complications
   CMD_ALTS = 7,    // alts: "a\tb\tc" choices for "Different cards?"
+  CMD_IMG = 8,     // imgSeq/imgTotal/imgData (+ imgW/imgH/imgPal first): 4-bit map picture for the trip card
 };
 
 enum {
@@ -114,6 +115,7 @@ typedef struct {
   uint16_t map_len;
   uint8_t map_stage[MAP_MAX];
   uint16_t map_stage_len;
+  GBitmap *img;                   // the trip card's map picture (Google Static Maps), or NULL
   // rail widgets' data from the phone
   uint8_t wx_icon;
   char wx_text[12];
@@ -207,6 +209,8 @@ void status_draw(GContext *ctx);
 void settings_save(void);
 
 // menu.c
+void img_chunk(DictionaryIterator *it);
+void img_deinit(void);
 void menu_init(void);
 void menu_deinit(void);
 void menu_draw(GContext *ctx);

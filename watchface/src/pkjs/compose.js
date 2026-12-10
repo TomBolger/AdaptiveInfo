@@ -113,7 +113,7 @@ function agentCards(list, color) {
 function mapCard(m, size, color, prio) {
   if (!m) return null;
   return card({ id: ID.MAP, kind: KIND.MAP, size: size, icon: ICON.PIN, color: color, title: m.title || '', body: m.body || '',
-                value: m.overview ? -2 : m.heading == null ? -1 : Math.round(m.heading), prio: prio || 6, fallback: size === SIZE.FULL ? null : SIZE.M });
+                value: m.picture ? -3 : m.overview ? -2 : m.heading == null ? -1 : Math.round(m.heading), prio: prio || 6, fallback: size === SIZE.FULL ? null : SIZE.M });
 }
 
 // Where you're going next: the whole route on a little map, with when to leave and how long it takes.
@@ -125,7 +125,7 @@ function tripCard(trip, map, now, twelve) {
   if (trip.arrive) leave = Math.min(leave, trip.arrive - r.durationS * 1000 - 5 * 60000);
   var when = leave - now < 2 * 60000 ? 'leave now' : 'leave ' + clock(leave, twelve);
   var body = min + ' min' + (!r.traffic ? '' : delay >= 2 ? ' · +' + delay + ' traffic' : ' · clear');
-  return mapCard({ title: trim(trip.label || (trip.dest && trip.dest.name) || 'Trip', 14) + ' · ' + when, body: body, overview: true },
+  return mapCard({ title: trim(trip.label || (trip.dest && trip.dest.name) || 'Trip', 14) + ' · ' + when, body: body, overview: true, picture: !!map.picture },
                  SIZE.M, COLOR.folly, 8);
 }
 

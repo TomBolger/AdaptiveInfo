@@ -12,6 +12,7 @@ function request(method, url, opts) {
       reject(new Error('timeout ' + url.split('?')[0]));
     }, opts.timeoutMs || 20000);
     xhr.open(method, url, true);
+    if (opts.binary) xhr.responseType = 'arraybuffer';
     var headers = opts.headers || {};
     Object.keys(headers).forEach(function (k) { xhr.setRequestHeader(k, headers[k]); });
     xhr.onload = function () {
@@ -25,11 +26,12 @@ function request(method, url, opts) {
       if (xhr.status < 200 || xhr.status >= 300) {
         var err = new Error('HTTP ' + xhr.status + ' ' + url.split('?')[0]);
         err.status = xhr.status;
-        err.body = xhr.responseText;
+        err.body = opts.binary ? "" : xhr.responseText;
         reject(err);
         return;
       }
       if (opts.raw) { resolve(xhr.responseText); return; }
+      if (opts.binary) { resolve(new Uint8Array(xhr.response)); return; }
       try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
     };
     xhr.onerror = function () {

@@ -19,3 +19,9 @@ is ported yet. If any is, keep its `SPDX` Apache-2.0 header and add it here.
 `watchface/src/pkjs/mygemini.js` is ported from the author's own Billy (`GeminiAccountBridge.kt`,
 `GeminiWebResponse.kt`, `MyGeminiCompanionTool.kt`). The request and reply layouts follow what
 github.com/HanaokaYuzu/Gemini-API documents; no code from that project (AGPL-3.0) is copied.
+
+## Map pictures
+
+`watchface/src/pkjs/mapimage.js` and `staticmap.js` are ported from the author's own PebbleMaps
+(`image.js`, `geo.js`, `google.js`). PNG inflate uses the npm package `tiny-inflate` (MIT), bundled
+into the PBW. The pictures come from Google's Maps Static API with the user's own key.

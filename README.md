@@ -36,7 +36,7 @@ server. Bring your own API keys.
   news), with a daily call limit.
 - At your desk or at home, a **planner** works out what's next from your calendar, your places and
   your "About you" text: e.g. *leave at 2:50 for school*. The face then shows the route on a little
-  map coloured by traffic, the drive time, and the weather for the hour you'll be out. The model only
+  Google map (with your Maps key; a drawn route without one) coloured by traffic, the drive time, and the weather for the hour you'll be out. The model only
   proposes the trip; the route, traffic and weather come from real APIs. A Gemini API key does not
   carry what the Gemini app or Google knows about you (no Gmail, Maps history or saved memories):
   the planner sees only what's listed here. Without Gemini, the next calendar event with a location
@@ -64,6 +64,7 @@ See [plan.md](plan.md) for the architecture, limits and roadmap.
 | Smart cards | Gemini | yours |
 | Running loops | GraphHopper | yours |
 | Trip routes | Google Routes API (traffic), else the public OSRM router (no traffic) | yours, optional |
+| Trip map picture | Google Maps Static API, as in PebbleMaps | yours, optional |
 | Addresses | Google Geocoding, else Photon (OpenStreetMap) | yours, optional |
 | Your Gemini account | gemini.google.com (unofficial, session cookies) | your sign-in, optional |
 

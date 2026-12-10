@@ -176,9 +176,10 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     <div class="row"><label for="runLoopKm">Loop length (km)</label><input type="number" id="runLoopKm" min="1" max="42"></div>
   </div>
   <div class="stack">
-    <label for="mapsKey"><b>Google Maps Platform key</b>: live traffic on trip cards, and better address lookups.</label>
-    <p class="hint">console.cloud.google.com, enable <i>Routes API</i> and <i>Geocoding API</i>, then create a key (restrict it to those two APIs).
-      Without it, trips still get a route from the public OSRM router and OpenStreetMap lookups, but no traffic.</p>
+    <label for="mapsKey"><b>Google Maps Platform key</b>: the map picture and live traffic on trip cards, and better address lookups.</label>
+    <p class="hint">console.cloud.google.com, enable <i>Maps Static API</i>, <i>Routes API</i> and <i>Geocoding API</i>, then create a key
+      (restrict it to those three). Your PebbleMaps key works if it has them. Without a key, trips still get a drawn route from the public
+      OSRM router and OpenStreetMap lookups, but no map picture and no traffic.</p>
     <input type="password" id="mapsKey" placeholder="optional" autocomplete="off">
   </div>
 </div>
@@ -233,6 +234,7 @@ function render(st) {
   lines.push('Calendar events seen: ' + st.events);
   if (st.trip) lines.push('Trip: ' + esc(st.trip.to) + ', leave ' + new Date(st.trip.leave).toTimeString().slice(0, 5) + ', ' + st.trip.min + ' min (' + st.trip.source + ')');
   else if (st.plan) lines.push('Planner: no trip coming up');
+  if (st.trip && st.mapPicture) lines.push('Map picture: ' + esc(st.mapPicture));
   if (st.plan && st.plan.insight) lines.push('Insight: ' + esc(st.plan.insight.title) + ': ' + esc(st.plan.insight.body));
   lines.push('Agent calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
   el('now').innerHTML = lines.join('<br>');

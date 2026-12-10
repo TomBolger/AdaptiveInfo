@@ -19,6 +19,7 @@ var directions = require('./directions');
 var places = require('./places');
 var planner = require('./planner');
 var mygemini = require('./mygemini');
+var staticmap = require('./staticmap');
 var demo = require('./demo');
 var sender = require('./sender');
 
@@ -36,7 +37,7 @@ var S = {
   run: null, route: null, routeTried: false,
   agent: { key: null, cards: [], error: null },
   trip: null, plan: null, planError: null,
-  lastLayout: '', lastMap: '', lastAlts: '', lastRail: '',
+  lastLayout: '', lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
   altActions: [],
   working: false,
   demoTimer: null, demoIndex: 0,
@@ -308,11 +309,49 @@ function planTrip() {
       if (geo.distance(dest.pos, S.pos) < 300) { S.trip = null; return; }   // already there
       return directions.drive(S.pos, dest.pos, t.leave, s.mapsKey).then(function (r) {
         succeeded('trip');
-        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, dest: dest, route: r, at: now() };
+        var pic = S.trip && S.trip.to === t.to ? S.trip.pic : null;
+        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, dest: dest, route: r, at: now(), pic: pic };
         log('trip to ' + dest.name + ': ' + Math.round(r.durationS / 60) + ' min (' + r.source + ')');
+        return tripPicture(S.trip);
       });
     }).catch(function (e) { log('trip: ' + e.message); });
   });
+}
+
+// With your Maps key, the trip card shows Google's map with the route on it (as PebbleMaps does).
+function picSize() {
+  var info = typeof Pebble !== 'undefined' && Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
+  return info && info.platform === 'emery' ? { w: 156, h: 84 } : { w: 208, h: 88 };
+}
+
+function darkFace() {
+  var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(settings().bgColor || '#FFFFFF');
+  if (!m) return false;
+  var c = function (h) { return Math.round(parseInt(h, 16) / 85); };
+  return 2 * c(m[1]) + 3 * c(m[2]) + c(m[3]) < 9;
+}
+
+function tripPicture(trip) {
+  var key = settings().mapsKey;
+  if (!key) { trip.pic = null; return; }
+  var sz = picSize();
+  return staticmap.picture({ w: sz.w, h: sz.h, style: darkFace() ? 'dark' : 'light', key: key, pts: trip.route.pts, segs: trip.route.segs })
+    .then(function (p) { p.at = now(); trip.pic = p; S.picError = null; },
+          function (e) { S.picError = e.message; log('map picture: ' + e.message); });
+}
+
+function sendImg(pic, force) {
+  var key = pic ? pic.width + 'x' + pic.height + ':' + pic.data.length + ':' + (pic.at || 0) : 'none';
+  if (!force && key === S.lastImg) return;
+  S.lastImg = key;
+  if (!pic) { sender.send({ cmd: P.CMD.IMG, imgSeq: 0, imgTotal: 0 }, 'img'); return; }
+  var CH = 1000, n = Math.ceil(pic.data.length / CH), msgs = [];
+  for (var i = 0; i < n; i++) {
+    var m = { cmd: P.CMD.IMG, imgSeq: i, imgTotal: n, imgData: Array.prototype.slice.call(pic.data.subarray(i * CH, (i + 1) * CH)) };
+    if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; }
+    msgs.push(m);
+  }
+  sender.sendAll(msgs, 'img');
 }
 
 function agentRequest() {
@@ -394,7 +433,7 @@ function tripMap(trip) {
   var layers = trip.route.segs.map(function (sg) { return { style: style[sg.level] || P.MS.TRAFFIC_OK, pts: sg.pts }; });
   // the card is wider than tall: leave room for the pills top and bottom
   var bytes = maps.encode(f.center, f.radius, layers, { tolerance: 0.8 });
-  return { bytes: bytes, card: { title: '', body: '', heading: null, overview: true } };
+  return { bytes: bytes, card: { title: '', body: '', heading: null, overview: true, picture: !!trip.pic }, pic: trip.pic };
 }
 
 function nearestRoadName() {
@@ -432,7 +471,10 @@ function render(force) {
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd
   };
   var layout = composer.compose(data);
-  if (m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; })) sendMap(m.bytes, force);
+  var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
+  if (hasMap) sendMap(m.bytes, force);
+  // the picture goes before the layout that shows it
+  sendImg(hasMap && m.pic ? m.pic : null, force);
   sendLayout(layout, force);
   sendAlts(alternatives(), force);
 }
@@ -577,6 +619,7 @@ function status() {
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
     agent: { used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
+    mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
     plan: S.plan, trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
     version: '0.1.0'
   };

@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Dependencies
+        run: npm ci
       - name: Tests
         run: npm test
       - name: Build

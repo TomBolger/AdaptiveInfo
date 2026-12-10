@@ -1,6 +1,6 @@
 // Protocol constants shared with the watch (keep in sync with src/c/common.h).
 
-var CMD = { BEGIN: 1, CARD: 2, COMMIT: 3, MAP: 4, CFG: 5, RAIL: 6, ALTS: 7 };
+var CMD = { BEGIN: 1, CARD: 2, COMMIT: 3, MAP: 4, CFG: 5, RAIL: 6, ALTS: 7, IMG: 8 };
 var EVT = { REFRESH: 1, DISMISS: 2, RESTORE: 3, PICK: 4, NONE: 5, HELLO: 9 };
 var KIND = { TEXT: 0, METRICS: 1, LIST: 2, MAP: 3 };
 var SIZE = { T: 0, Q: 1, S: 2, M: 3, L: 4, V3: 5, V4: 6, FULL: 7 };

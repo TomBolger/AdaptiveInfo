@@ -73,6 +73,9 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       }
       break;
     }
+    case CMD_IMG:
+      img_chunk(it);
+      break;
     case CMD_CFG: {
       Settings *c = &g.cfg;
       c->anim = i32(it, MESSAGE_KEY_anim, c->anim);

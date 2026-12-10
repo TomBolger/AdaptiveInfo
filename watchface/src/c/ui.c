@@ -177,7 +177,15 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
   int cx = body.origin.x + body.size.w / 2;
   int cy = rc.origin.y + rc.size.h / 2;
   graphics_context_set_antialiased(ctx, true);
-  for (int pass = 0; pass < 2; pass++) {   // majors, routes and lifts over minors
+  bool picture = c->value == -3 && g.img && !full;
+  if (picture) {
+    // Google's map picture, centred on the card's open area; the card's shape is masked after.
+    GSize is = gbitmap_get_bounds(g.img).size;
+    GRect at = GRect(cx - is.w / 2, cy - is.h / 2, is.w, is.h);
+    graphics_context_set_compositing_mode(ctx, GCompOpAssign);
+    graphics_draw_bitmap_in_rect(ctx, g.img, at);
+  }
+  for (int pass = 0; pass < 2 && !picture; pass++) {   // majors, routes and lifts over minors
     for (int i = 0; i + 1 < g.map_len;) {
       int st = g.map[i], n = g.map[i + 1];
       const uint8_t *p = &g.map[i + 2];
@@ -194,7 +202,9 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
     }
   }
   GColor accent = color8(c->color);
-  if (c->value == -2) {
+  if (picture) {
+    // Google drew the route and its ends.
+  } else if (c->value == -2 || c->value == -3) {
     // Route overview: you at the start, a target at the end. No "you are here" in the middle.
     bool have = false;
     GPoint a = GPointZero, b = GPointZero;

@@ -46,6 +46,7 @@ static void deinit(void) {
   battery_state_service_unsubscribe();
   connection_service_unsubscribe();
   menu_deinit();
+  img_deinit();
   ui_deinit();
   window_destroy(s_window);
 }
