@@ -114,3 +114,55 @@ test('worker: phone syncs, makes a connector, the connector writes, the phone se
   await phone('wipe');
   assert.equal((await (await phone('sync', {})).json()).items.length, 0);
 });
+
+test('snapshot ingest: our format, records format, idempotent, nothing dropped by omission', async () => {
+  var s = kbStore();
+  var p1 = { schema: 'adaptiveinfo.sync/1', sync_id: 'a', coverage: { gmail: { status: 'success', messages_retrieved: 27 }, calendar: 'success' },
+    items: [{ about: 'package:phone', title: 'New phone', detail: 'Ships Friday', importance: 3, until: '2026-12-14T00:00:00Z' },
+            { about: 'bill:visa-dec', title: 'Visa payment due', until: '2026-12-15T00:00:00Z', importance: 4 }],
+    notes: [{ id: 'skiing', text: 'Skis at Crystal most winter Saturdays' }] };
+  var r = await kb.ingest(s, p1, 'ChatGPT', NOW);
+  assert.equal(r.saved, 2);
+  assert.equal(r.notes, 1);
+  assert.equal(r.coverage.gmail, 'success');
+  r = await kb.ingest(s, p1, 'ChatGPT', NOW + 1000);
+  assert.equal(r.same, true);
+  // a later snapshot that leaves the bill out keeps it; done retires the phone
+  r = await kb.ingest(s, { items: [{ about: 'package:phone', done: true }] }, 'ChatGPT', NOW + 2000);
+  var k = await kb.knowledge(s, NOW + 2000);
+  assert.deepEqual(k.items.map((i) => i.about), ['bill:visa-dec']);
+  assert.equal(k.notes.length, 1);
+  // the provisional records format
+  r = await kb.ingest(s, { records: [
+    { key: 'project.collector', category: 'active_project', fact: 'Building a personal-context sync for a Pebble watchface.', priority: 0.95 },
+    { key: 'trip.ski-whistler', category: 'event', fact: 'Ski trip to Whistler. Leave Friday 6am.', start_at: '2026-12-12T14:00:00Z', end_at: '2026-12-14T00:00:00Z', priority: 0.8 },
+    { key: 'subscription.tesla', category: 'subscription', fact: 'Tesla connectivity renews', due_at: '2026-12-13T00:00:00Z', status: 'resolved' }
+  ] }, 'ChatGPT', NOW + 3000);
+  k = await kb.knowledge(s, NOW + 3000);
+  assert.ok(k.items.find((i) => i.about === 'trip:ski-whistler' && i.title === 'Ski trip to Whistler' && i.importance === 4));
+  assert.ok(k.notes.find((n) => n.id === 'project-collector'));
+  assert.equal((await kb.syncLog(s)).length, 4);
+});
+
+test('JSON from a document: code fences, escaped underscores, curly quotes', () => {
+  assert.deepEqual(kb.jsonIn('Here you go:\n```json\n{\n  "schema\\_version": “1.0”\n}\n```').value, { schema_version: '1.0' });
+  assert.ok(kb.jsonIn('no json here').error);
+  assert.ok(kb.jsonIn('{ "a": ').error);
+});
+
+test('worker: the ingest link takes a Doc\'s text; a wrong secret is refused', async () => {
+  var e = env(), key = 'ef'.repeat(32), base = 'https://relay.example';
+  var phone = (op, b) => worker.fetch(new Request(base + '/v1/' + op, { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: JSON.stringify(b || {}) }), e);
+  var url = (await (await phone('connector')).json()).url.replace('/mcp/', '/ingest/');
+  var doc = '{\n\n  "schema\\_version": "1.0",\n\n  "items": [{"about": "event:dentist", "title": "Dentist", "detail": "Bring the insurance card"}]\n\n}';
+  var res = await worker.fetch(new Request(url, { method: 'POST', headers: { 'content-type': 'text/plain', 'user-agent': 'Mozilla/5.0 (compatible; Google-Apps-Script)' }, body: doc }), e);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).saved, 1);
+  var bad = await worker.fetch(new Request(url, { method: 'POST', body: 'hello' }), e);
+  assert.equal(bad.status, 400);
+  var wrong = await worker.fetch(new Request(url.slice(0, -4) + 'aaaa', { method: 'POST', body: doc }), e);
+  assert.equal(wrong.status, 404);
+  var r = await (await phone('sync', {})).json();
+  assert.equal(r.items[0].by, 'ChatGPT');
+  assert.equal(r.syncs[0].saved, 1);
+});

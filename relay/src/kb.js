@@ -168,4 +168,100 @@ async function wipe(store) {
   for (var i = 0; i < keys.length; i++) await store.delete(keys[i]);
 }
 
-export { LIMITS, aboutKey, normItem, upsert, remember, forget, knowledge, setScreen, screen, snapshot, wipe, meta };
+// ---- whole snapshots from a Collector that can't call tools (e.g. a ChatGPT scheduled task writing a
+// Google Doc, which a Google Apps Script forwards here) ------------------------------------------------
+// Format "adaptiveinfo.sync/1":
+//   { schema, sync_id, generated_at, collector, coverage: {gmail: "ok"|"failed"|..., ...},
+//     items: [ {about, title, detail, why, from, until, importance, place, source, done} ],
+//     notes: [ {id, text} ], forget_notes: [id] }
+// The provisional "records" format (key, category, fact, start_at/end_at/due_at/expires_at, priority 0-1)
+// is read too. Ingesting is idempotent: the same payload twice changes nothing, and anything a snapshot
+// leaves out is kept; only `done: true` or `forget_notes` remove things.
+
+var LASTING = ['identity', 'preference', 'routine', 'active_project', 'project', 'decision', 'relationship', 'person', 'interest', 'hobby', 'health', 'work', 'open_question', 'current_state'];
+
+function fromRecord(r) {
+  var key = String(r.key || r.id || '').trim();
+  if (key && key.indexOf(':') < 0) key = key.replace(/\./, ':');
+  var cat = String(r.category || '').toLowerCase();
+  if (key && key.indexOf(':') < 0) key = (cat || 'fact') + ':' + key;
+  var start = r.start_at || null, end = r.end_at || r.due_at || r.expires_at || null;
+  var fact = String(r.fact || r.text || r.title || '');
+  if (String(r.status || '').toLowerCase() === 'resolved' || String(r.status || '').toLowerCase() === 'done') return { item: { about: key, done: true } };
+  if (!start && !end && LASTING.indexOf(cat) >= 0) return { note: { id: key.replace(/:/g, '-'), text: fact } };
+  var pr = Number(r.priority);
+  return { item: {
+    about: key, title: String(r.title || fact).split(/[.;:]/)[0].slice(0, 60), detail: fact, why: r.why || '',
+    from: start || undefined, until: end || undefined, importance: isFinite(pr) ? Math.max(1, Math.min(5, Math.round(pr <= 1 ? 1 + pr * 4 : pr))) : undefined,
+    source: r.source_type || r.source || ''
+  } };
+}
+
+// Which sources the Collector reached this run, in a word each: {gmail: "success", calendar: "failed"}.
+function coverageOf(c) {
+  if (!c || typeof c !== 'object') return null;
+  var out = {};
+  Object.keys(c).slice(0, 10).forEach(function (k) {
+    var v = c[k];
+    out[str(k, 24)] = str(v && typeof v === 'object' ? v.status || 'reported' : v, 20);
+  });
+  return out;
+}
+
+async function sha(text) {
+  var d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+}
+
+async function ingest(store, payload, collector, now) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { error: 'not a JSON object' };
+  var items = Array.isArray(payload.items) ? payload.items.slice() : [];
+  var notesIn = Array.isArray(payload.notes) ? payload.notes.slice() : [];
+  (Array.isArray(payload.records) ? payload.records : []).forEach(function (r) {
+    var x = fromRecord(r || {});
+    if (x.item) items.push(x.item); else if (x.note && x.note.text) notesIn.push(x.note);
+  });
+  var body = JSON.stringify({ items: items, notes: notesIn, forget: payload.forget_notes || [] });
+  var hash = await sha(body), m = await meta(store);
+  var who = str(payload.collector || collector, 24);
+  var entry = { at: now, sync_id: str(payload.sync_id, 60), generated_at: str(payload.generated_at, 40), by: who,
+                coverage: coverageOf(payload.coverage || payload.source_coverage) };
+  if (m.lastIngest === hash) {
+    entry.same = true;
+  } else {
+    var saved = [], retired = [], errors = [];
+    for (var i = 0; i < items.length; i += LIMITS.perCall) {
+      var r = await upsert(store, items.slice(i, i + LIMITS.perCall), who, now);
+      if (r.error) errors.push(r.error); else { saved = saved.concat(r.saved); retired = retired.concat(r.retired); errors = errors.concat(r.errors); }
+    }
+    var noted = 0;
+    for (var j = 0; j < notesIn.length; j++) {
+      var n = notesIn[j] || {}, rr = await remember(store, n.text, n.id, who, now);
+      if (rr.error) errors.push('note ' + (n.id || j) + ': ' + rr.error); else noted++;
+    }
+    var gone = 0, fl = Array.isArray(payload.forget_notes) ? payload.forget_notes : [];
+    for (var k = 0; k < fl.length; k++) { var f = await forget(store, String(fl[k])); if (!f.error) gone++; }
+    entry.saved = saved.length; entry.retired = retired.length; entry.notes = noted; entry.forgot = gone; entry.errors = errors.slice(0, 10);
+    m = await meta(store);
+    m.lastIngest = hash;
+    await store.put('meta', m);
+  }
+  var log = (await store.get('synclog')) || [];
+  log.unshift(entry);
+  await store.put('synclog', log.slice(0, 20));
+  return entry;
+}
+
+async function syncLog(store) { return (await store.get('synclog')) || []; }
+
+// The JSON in a document's text: from the first "{" to the last "}", without code fences or the
+// backslashes some exports put before underscores.
+function jsonIn(text) {
+  var t = String(text || '');
+  var a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b < a) return { error: 'no JSON object in the document' };
+  var raw = t.slice(a, b + 1).replace(/\\_/g, '_').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  try { return { value: JSON.parse(raw) }; } catch (e) { return { error: 'the JSON does not parse: ' + e.message }; }
+}
+
+export { LIMITS, aboutKey, normItem, upsert, remember, forget, knowledge, setScreen, screen, snapshot, wipe, meta, ingest, syncLog, jsonIn, fromRecord };

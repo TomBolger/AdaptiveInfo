@@ -1,6 +1,8 @@
 // AdaptiveInfo relay: a Cloudflare Worker. One Durable Object per watch holds its knowledge base.
 //
 //   POST /mcp/<token>        the MCP connector you add to ChatGPT or Claude (the token is the secret)
+//   POST /ingest/<token>     a whole snapshot (JSON, or a document's text with JSON in it), e.g. from the
+//                            Google Apps Script that forwards the Doc a ChatGPT scheduled task writes
 //   POST /v1/sync            the phone: send the screen, get the knowledge   (Authorization: Bearer <phone key>)
 //   POST /v1/connector       the phone: make or replace the connector token (the old one stops working)
 //   POST /v1/wipe            the phone: delete everything stored for this watch
@@ -11,7 +13,7 @@
 import * as kb from './kb.js';
 import { handle } from './mcp.js';
 
-var MAX_BODY = 64 * 1024;
+var MAX_BODY = 256 * 1024;
 
 function json(data, status, extra) {
   return new Response(JSON.stringify(data), { status: status || 200, headers: Object.assign({ 'content-type': 'application/json', 'cache-control': 'no-store' }, extra || {}) });
@@ -39,6 +41,12 @@ async function body(req) {
   var t = await req.text();
   if (t.length > MAX_BODY) throw new Error('too large');
   return t ? JSON.parse(t) : {};
+}
+
+async function text(req) {
+  var t = await req.text();
+  if (t.length > MAX_BODY) throw new Error('too large');
+  return t;
 }
 
 // Who is writing, from the caller's user agent: shown in settings next to each item.
@@ -82,7 +90,7 @@ export class Watch {
         var meta = await kb.meta(store);
         if (input.since != null && input.since === meta.rev) return json({ rev: meta.rev, same: true, connector: !!meta.tokenHash });
         var k = await kb.knowledge(store, now);
-        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: !!meta.tokenHash });
+        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: !!meta.tokenHash, syncs: (await kb.syncLog(store)).slice(0, 5) });
       }
       if (a === 'connector') {
         var secret = randomHex(18);
@@ -96,8 +104,18 @@ export class Watch {
       return json({ error: 'unknown action' }, 400);
     }
 
-    if (op === 'mcp') {
+    if (op === 'mcp' || op === 'ingest') {
       if (!m.tokenHash || !same(m.tokenHash, await sha256hex(input.secret || ''))) return json({ error: 'unknown connector' }, 404);
+      if (op === 'ingest') {
+        var payload = input.payload;
+        if (payload == null) {
+          var found = kb.jsonIn(input.text);
+          if (found.error) return json({ error: found.error }, 400);
+          payload = found.value;
+        }
+        var r = await kb.ingest(store, payload, input.collector, now);
+        return json(r, r.error ? 400 : 200);
+      }
       var reply = await handle(input.message, store, { now: function () { return Date.now(); }, collector: input.collector });
       return reply ? json(reply) : new Response(null, { status: 202 });
     }
@@ -128,6 +146,17 @@ export default {
         try { msg = await body(req); } catch (e) { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
         if (Array.isArray(msg)) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batches are not supported' } }, 400);
         return forward(env, mm[1], 'mcp', { secret: mm[2], message: msg, collector: collectorOf(req) });
+      }
+
+      var im = /^\/ingest\/([a-f0-9]{24})\.([a-f0-9]{36})\/?$/.exec(path);
+      if (im) {
+        if (req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+        var raw;
+        try { raw = await text(req); } catch (e) { return json({ error: 'too large' }, 413); }
+        var parsed = null;
+        try { parsed = JSON.parse(raw); } catch (e) { parsed = null; }
+        var who = req.headers.get('x-collector') || (/google-apps-script/i.test(req.headers.get('user-agent') || '') ? 'ChatGPT' : collectorOf(req));
+        return forward(env, im[1], 'ingest', parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { secret: im[2], payload: parsed, collector: who } : { secret: im[2], text: raw, collector: who });
       }
 
       var pm = /^\/v1\/(sync|connector|forget|retire|wipe)$/.exec(path);
