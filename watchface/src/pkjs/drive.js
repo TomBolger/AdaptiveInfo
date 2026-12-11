@@ -37,7 +37,7 @@ function routeSlow(r) {
 }
 
 // o: { dest: {name, lat, lon, guess} | null, route: directions result | null, mapsKey, imperial, style,
-//      platform, onFix(fix), onGiveUp(dest), roads() -> osm roads | null, roadName() -> string }
+//      platform, onFix(fix), onGiveUp(dest), onArrive(dest), roads() -> osm roads | null, roadName() -> string }
 // A destination with `guess` set was worked out, not told: it's dropped once you're plainly not
 // going there (giveUp).
 function start(o) {
@@ -110,7 +110,11 @@ function useRoute(r, d) {
         cb(null, nav.buildRoute(r2.raw, d));
       }, function (e) { cb(e); });
     },
-    onArrive: function () { if (st) st.arrivedAt = Date.now(); }
+    onArrive: function () {
+      if (!st) return;
+      st.arrivedAt = Date.now();
+      if (st.o.onArrive) st.o.onArrive(st.o.dest);
+    }
   });
   st.shown = null;
 }
@@ -240,23 +244,28 @@ function maybeMap() {
   if (!h) return;
   if (!st.o.mapsKey) return vectorMap(h);
   if (st.rendering && Date.now() - st.rendering < 20000) return;
-  var z = zoomFor(), L = st.lay, sh = st.shown;
-  if (sh) {
-    var pk = navmap.puckIn(sh, h.pos, h.heading);
-    // You move on the picture until you're halfway up it, off to the side, or turned.
-    var ok = sh.zoom === z && angle(sh.heading, h.heading) < 25 && pk.y > L.h * 0.45 && pk.y < L.bottom &&
-             Math.abs(pk.x - L.puckX) < L.maxDx;
-    if (ok) return;
-  }
-  st.rendering = Date.now();
-  var mine = st, dest = st.o.dest;
-  navmap.view({
+  var z = zoomFor(), L = st.lay, sh = st.shown, dest = st.o.dest;
+  var o = {
     pos: h.pos, heading: h.heading, zoom: z, w: L.w, h: L.h, puckX: L.puckX, puckY: L.puckY,
     style: st.o.style, mapsKey: st.o.mapsKey,
     key: st.o.style + '|' + (st.nav ? st.routeAt : 'free'),
     route: st.nav ? st.nav.route.points : null, slow: st.nav ? st.slow : [],
     dest: dest ? [dest.lat, dest.lon] : null
-  }).then(function (v) {
+  };
+  if (sh) {
+    var pk = navmap.puckIn(sh, h.pos, h.heading);
+    // You move on the picture until you're halfway up it, off to the side, or turned.
+    var ok = sh.zoom === z && angle(sh.heading, h.heading) < 25 && pk.y > L.h * 0.45 && pk.y < L.bottom &&
+             Math.abs(pk.x - L.puckX) < L.maxDx;
+    if (ok) {
+      // Meanwhile, download what the next view will be cut from (where you'll be when it's due).
+      if (pk.y < L.puckY - 10) navmap.prefetch(o, pk.y - L.h * 0.45);
+      return;
+    }
+  }
+  st.rendering = Date.now();
+  var mine = st;
+  navmap.view(o).then(function (v) {
     if (st !== mine) return;
     v.id = (st.imgId % 30000) + 1;
     st.imgId++;

@@ -328,3 +328,21 @@ test('a guess is never where you set off, waits for a direction, and is dropped 
   assert.equal(drive.dest().name, 'Home');
   drive.stop();
 });
+
+test('the next big map picture is fetched before the view needs it', () => {
+  const zoom = 16, pos = [37.7749, -122.4194], p = mgeo.project(pos[0], pos[1], zoom);
+  const o = { pos, heading: 0, zoom, w: 260, h: 240, puckX: 113, puckY: 186, style: 'light', key: 'k', mapsKey: 'KEY' };
+  // the picture you're on: centred a little ahead of you, as view() fetches it
+  navmap._tiles().length = 0;
+  navmap._tiles().push({ key: 'k', zoom, style: 'light', w: 640, h: 640, px: new Uint8Array(640 * 640), x0: Math.round(p[0]) - 320, y0: Math.round(p[1]) - 420 });
+  const asked = [];
+  global.XMLHttpRequest = function () { this.open = (m, u) => asked.push(u); this.setRequestHeader = () => {}; this.send = () => {}; this.abort = () => {}; };
+  assert.equal(navmap.prefetch(o, 20), false);           // the next view is still on it
+  assert.equal(asked.length, 0);
+  assert.equal(navmap.prefetch(o, 300), true);           // 300 px on it isn't: get the next one now
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /staticmap\?center=/);
+  navmap.prefetch(o, 300);                               // asked already: not twice
+  assert.equal(asked.length, 1);
+  navmap.clear();
+});

@@ -272,6 +272,7 @@ void ui_map_lines(GContext *ctx, GRect clip, int cx, int cy, int S);
 // img.c
 void img_chunk(DictionaryIterator *it);
 void img_deinit(void);
+void img_nav_named(uint16_t id);
 void menu_init(void);
 void menu_deinit(void);
 void menu_draw(GContext *ctx);

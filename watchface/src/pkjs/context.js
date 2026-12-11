@@ -10,7 +10,7 @@ function newState() {
   return { ctx: CTX.IDLE, candidate: null, streak: 0, since: 0, reason: 'starting', override: null };
 }
 
-// sig: { now, act, cadence, speed, pos, home, work, workStart, workEnd, ski, venue, dwellMin, enabled }
+// sig: { now, act, cadence, speed, pos, home, work, workStart, workEnd, ski, venue, dwellMin, enabled, arrived }
 function candidates(sig) {
   var out = [];   // [ctx, score, reason]
   var en = sig.enabled || {};
@@ -39,6 +39,7 @@ function candidates(sig) {
 function needed(from, to, sig) {
   if (to === CTX.SLEEP || from === CTX.IDLE) return 1;
   if (to === CTX.DRIVE && sig && sig.speed > 13) return 1;   // nearly 50 km/h: you're not walking
+  if (from === CTX.DRIVE && sig && sig.arrived) return 1;   // you're there: straight back to cards
   if (from === CTX.DRIVE) return 3;          // red lights, traffic
   if (to === CTX.RUN || to === CTX.DRIVE) return 2;
   return 2;

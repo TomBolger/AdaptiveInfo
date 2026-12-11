@@ -187,6 +187,7 @@ void nav_message(DictionaryIterator *it) {
   g.nav.y = num(it, MESSAGE_KEY_navY, -1);
   g.nav.head = num(it, MESSAGE_KEY_navHead, 0);
   g.nav.img = num(it, MESSAGE_KEY_navImg, 0);
+  img_nav_named(g.nav.img);   // the next map picture, waiting for this
   static const uint32_t soon[] = { 120, 120, 120 }, now[] = { 400, 150, 400 }, there[] = { 600, 200, 200, 200, 600 };
   // Never the same alert for the same turn twice within a minute, whatever the phone sends.
   static char s_last[24];

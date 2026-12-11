@@ -10,6 +10,19 @@
 static GBitmap *s_stage[SLOTS];
 static uint32_t s_got[SLOTS];   // bytes of pixel data received so far
 static uint16_t s_stage_id[SLOTS];
+// The driving map's next picture, complete but not yet shown: the watch only knows where you are
+// on a picture once the phone says so (navImg), so until a nav state names it, the old one stays
+// up. Swapping straight away left a grey screen for a moment with every new picture.
+static GBitmap *s_ready;
+static uint16_t s_ready_id;
+
+void img_nav_named(uint16_t id) {
+  if (!s_ready || id != s_ready_id) return;
+  if (g.img) gbitmap_destroy(g.img);
+  g.img = s_ready;
+  g.img_id = s_ready_id;
+  s_ready = NULL;
+}
 
 static GBitmap **live(int slot) { return slot ? &g.photo : &g.img; }
 static uint16_t *live_id(int slot) { return slot ? &g.photo_id : &g.img_id; }
@@ -35,6 +48,7 @@ void img_chunk(DictionaryIterator *it) {
   }
   if (seq == 0) {
     if (s_stage[k]) { gbitmap_destroy(s_stage[k]); s_stage[k] = NULL; }
+    if (k == 0 && s_ready) { gbitmap_destroy(s_ready); s_ready = NULL; }   // never named: a newer one is coming
     int w = (t = dict_find(it, MESSAGE_KEY_imgW)) ? (int)t->value->int32 : 0;
     int h = (t = dict_find(it, MESSAGE_KEY_imgH)) ? (int)t->value->int32 : 0;
     Tuple *pal = dict_find(it, MESSAGE_KEY_imgPal);
@@ -63,6 +77,12 @@ void img_chunk(DictionaryIterator *it) {
     }
   }
   if (seq >= total - 1) {
+    if (k == 0 && nav_present() && g.img && s_stage_id[0] != g.nav.img) {   // shown once a nav state names it
+      s_ready = s_stage[0];
+      s_ready_id = s_stage_id[0];
+      s_stage[0] = NULL;
+      return;
+    }
     if (*cur) gbitmap_destroy(*cur);
     *cur = s_stage[k];
     *live_id(k) = s_stage_id[k];
@@ -72,6 +92,7 @@ void img_chunk(DictionaryIterator *it) {
 }
 
 void img_deinit(void) {
+  if (s_ready) { gbitmap_destroy(s_ready); s_ready = NULL; }
   for (int k = 0; k < SLOTS; k++) {
     if (s_stage[k]) { gbitmap_destroy(s_stage[k]); s_stage[k] = NULL; }
     GBitmap **cur = live(k);

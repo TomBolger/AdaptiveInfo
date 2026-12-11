@@ -113,21 +113,42 @@ function render(t, c, w, h, heading) {
   return mapimage.packBase(out, w, h, t.style);
 }
 
+// The view's world centre for you at pos (PebbleMaps' render maths), and the big picture to fetch
+// when no picture we have covers it: centred ahead of you, so it lasts.
+function viewCentre(o, p) {
+  var off = toWorld(o.w / 2 - o.puckX, o.h / 2 - o.puckY, o.heading);
+  return [p[0] + off[0], p[1] + off[1]];
+}
+function have(o, c) {
+  return tiles.some(function (t) { return t.key === o.key && t.zoom === o.zoom && covers(t, c, o.w, o.h); });
+}
+function fetchAhead(o, c) {
+  var room = SIZE / 2 - Math.sqrt(o.w * o.w + o.h * o.h) / 2 - 4;
+  var ahead = toWorld(0, -Math.max(0, room * 0.8), o.heading);
+  return fetchTile(o, [Math.round(c[0] + ahead[0]), Math.round(c[1] + ahead[1])]);
+}
+
+// Fetch now the big picture the next view will need, `px` further along the road (screen pixels
+// at this zoom), so the next view is only a cut and a send, not a download. Quiet on failure:
+// view() tries again when it's due.
+function prefetch(o, px) {
+  var p = geo.project(o.pos[0], o.pos[1], o.zoom), d = toWorld(0, -px, o.heading);
+  var c = viewCentre(o, [p[0] + d[0], p[1] + d[1]]);
+  if (have(o, c)) return false;
+  fetchAhead(o, c).catch(function () {});
+  return true;
+}
+
 // A heading-up view with you at (puckX, puckY) of a w x h picture.
 // o: { pos: [lat,lng], heading, zoom, w, h, puckX, puckY, style, mapsKey, key, route, slow, dest }
 // Resolves { img, c (world centre), zoom, heading, w, h }.
 function view(o) {
-  var p = geo.project(o.pos[0], o.pos[1], o.zoom);
-  var off = toWorld(o.w / 2 - o.puckX, o.h / 2 - o.puckY, o.heading);
-  var c = [p[0] + off[0], p[1] + off[1]];
+  var c = viewCentre(o, geo.project(o.pos[0], o.pos[1], o.zoom));
   var done = function (t) { return { img: render(t, c, o.w, o.h, o.heading), c: c, zoom: o.zoom, heading: o.heading, w: o.w, h: o.h }; };
   for (var i = 0; i < tiles.length; i++) {
     if (tiles[i].key === o.key && tiles[i].zoom === o.zoom && covers(tiles[i], c, o.w, o.h)) return Promise.resolve(done(tiles[i]));
   }
-  // centre the new big picture ahead of you, so it lasts
-  var room = SIZE / 2 - Math.sqrt(o.w * o.w + o.h * o.h) / 2 - 4;
-  var ahead = toWorld(0, -Math.max(0, room * 0.8), o.heading);
-  return fetchTile(o, [Math.round(c[0] + ahead[0]), Math.round(c[1] + ahead[1])]).then(done);
+  return fetchAhead(o, c).then(done);
 }
 
 // Where you are inside a picture the watch has: {x, y, head} (head: your heading relative to it).
@@ -140,5 +161,5 @@ function puckIn(shown, pos, heading) {
 
 function clear() { tiles = []; inflight = {}; }
 
-module.exports = { view: view, puckIn: puckIn, render: render, tileUrl: tileUrl, runsNear: runsNear, clear: clear,
+module.exports = { view: view, prefetch: prefetch, puckIn: puckIn, render: render, tileUrl: tileUrl, runsNear: runsNear, clear: clear,
                    toWorld: toWorld, toScreen: toScreen, _tiles: function () { return tiles; } };

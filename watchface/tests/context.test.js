@@ -61,3 +61,9 @@ test('disabled contexts never fire', () => {
   context.step(s, base({ speed: 20, enabled: { drive: false } }));
   assert.notStrictEqual(s.ctx, P.CTX.DRIVE);
 });
+
+test('arriving ends the drive at once, even rolling into the car park', () => {
+  const s = context.newState();
+  s.ctx = P.CTX.DRIVE;
+  assert.notStrictEqual(context.step(s, base({ speed: 4, enabled: { drive: false }, arrived: true })).ctx, P.CTX.DRIVE);
+});

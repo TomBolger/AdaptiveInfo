@@ -244,6 +244,14 @@ function decide() {
     workStart: s.workStart, workEnd: s.workEnd,
     ski: S.ski, venue: S.venues, dwellMin: dwellMin(), enabled: s.contexts
   };
+  // Just arrived where the driving view was taking you: no driving view while you park and get
+  // out, until you've moved off (300 m) or a quarter of an hour has gone.
+  var hold = S.arrived;
+  if (hold && (now() > hold.until || (S.pos && geo.distance(hold.pos, S.pos) > 300))) hold = S.arrived = null;
+  if (hold) {
+    sig.enabled = Object.assign({}, s.contexts, { drive: false });
+    sig.arrived = true;
+  }
   var before = S.decision.ctx;
   S.decision = context.step(S.ctxState, sig);
   if (S.decision.ctx !== before) onContextChange(before, S.decision.ctx);
@@ -566,6 +574,17 @@ function startDrive() {
       S.driveHold = now() + 3 * 60000;   // a few minutes of plain map before guessing again
       S.driveTo = null;
       chats.note('drive', 'Dropped the guess "' + d.name + '": ' + why + '.');
+    },
+    // "You arrived" for a few seconds (and its buzz), then your cards, not more driving.
+    onArrive: function (d) {
+      if (!S.pos) return;
+      S.arrived = { pos: { lat: S.pos.lat, lon: S.pos.lon }, until: now() + 15 * 60000 };
+      clearTimeout(S.arriveTimer);
+      S.arriveTimer = setTimeout(function () {
+        if (!S.arrived || S.decision.ctx !== CTX.DRIVE) return;
+        decide();
+        render(true);
+      }, 6000);
     },
     roads: function () { return S.roads; },
     roadName: nearestRoadName
