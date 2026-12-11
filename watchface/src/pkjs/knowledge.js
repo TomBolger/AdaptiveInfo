@@ -7,7 +7,7 @@
 var net = require('./net');
 var store = require('./store');
 
-var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector';
+var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs';
 var SYNC_EVERY = 5 * 60000;
 
 var st = { last: 0, busy: false, error: null };
@@ -30,7 +30,9 @@ function phoneKey() {
 }
 
 function base() { return String(store.get().relayUrl || '').replace(/\/+$/, ''); }
-function on() { return /^https:\/\/[^\s/]+/.test(base()); }
+function hasBase() { return /^https:\/\/[^\s/]+/.test(base()); }
+// Nothing goes to the relay until you make a connector link in settings.
+function on() { return hasBase() && !!connector(); }
 
 function post(op, body) {
   return net.postJson(base() + '/v1/' + op, body || {}, { headers: { Authorization: 'Bearer ' + phoneKey() }, timeoutMs: 15000 });
@@ -47,6 +49,7 @@ function sync(screen, snapshot, force) {
   var have = kb(), share = !!store.get().relayShare;
   return post('sync', { since: have.rev, screen: screen || null, share: share, snapshot: share ? snapshot : null }).then(function (r) {
     st.last = Date.now(); st.error = null;
+    if (r.syncs) store.setJson(SYNCS, r.syncs);
     if (r.same) return false;
     store.setJson(KB, { rev: r.rev, items: r.items || [], notes: r.notes || [], at: Date.now() });
     return true;
@@ -58,7 +61,7 @@ function sync(screen, snapshot, force) {
 
 // A new connector URL for your assistant; the previous one stops working.
 function newConnector() {
-  if (!on()) return Promise.reject(new Error('Set the relay address first'));
+  if (!hasBase()) return Promise.reject(new Error('Set the relay address first'));
   return post('connector').then(function (r) { store.setJson(CONNECTOR, r.url); return r.url; });
 }
 
@@ -66,7 +69,7 @@ function connector() { return store.getJson(CONNECTOR, ''); }
 
 function forget(id) { return post('forget', { id: id }).then(function () { st.last = 0; return sync(null, null, true); }); }
 function retire(about) { return post('retire', { about: about }).then(function () { st.last = 0; return sync(null, null, true); }); }
-function wipe() { return post('wipe').then(function () { store.setJson(KB, { rev: null, items: [], notes: [] }); store.setJson(CONNECTOR, ''); }); }
+function wipe() { return post('wipe').then(function () { store.setJson(KB, { rev: null, items: [], notes: [] }); store.setJson(CONNECTOR, ''); store.setJson(SYNCS, []); }); }
 
 // Items whose window is open now, most important first.
 function active(k, now) {
@@ -89,7 +92,8 @@ function eventFor(it, events) {
 
 function status() {
   var k = kb();
-  return { on: on(), url: base(), connector: connector(), lastSync: st.last, error: st.error, rev: k.rev, items: k.items, notes: k.notes, at: k.at || null };
+  var c = connector();
+  return { on: on(), url: base(), connector: c, ingest: c ? c.replace('/mcp/', '/ingest/') : '', syncs: store.getJson(SYNCS, []), lastSync: st.last, error: st.error, rev: k.rev, items: k.items, notes: k.notes, at: k.at || null };
 }
 
 module.exports = { sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,

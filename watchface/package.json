@@ -130,6 +130,16 @@
         },
         "reason": "To ask your own signed-in Gemini account, if you link it in settings",
         "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "adaptiveinfo-relay.tombolger.workers.dev"
+          ]
+        },
+        "reason": "To get what your own assistant (ChatGPT, Claude) has learned for your watch, if you connect it in settings",
+        "required": false
       }
     ],
     "messageKeys": [

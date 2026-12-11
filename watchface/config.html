@@ -273,20 +273,37 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     sign-ins never go to the relay; only these short notes do, and they expire within a week.</p>
   <div class="stack">
     <label for="relayUrl"><b>Relay address</b></label>
-    <input type="text" id="relayUrl" placeholder="https://adaptiveinfo-relay.example.workers.dev" autocomplete="off" spellcheck="false">
+    <input type="text" id="relayUrl" placeholder="https://adaptiveinfo-relay.tombolger.workers.dev" autocomplete="off" spellcheck="false">
+    <p class="hint">Leave it as it is unless you run your own relay (see relay/README.md in the repository). Nothing is sent until you make a link below.</p>
   </div>
   <div class="row"><label for="relayShare">Also tell it roughly where I am and what I'm doing (home, work, driving…)</label><input type="checkbox" id="relayShare"></div>
   <div class="stack">
     <span><button class="ghost" id="relayConnector">Make a connector link</button> <button class="ghost" id="relaySync">Check now</button></span>
     <p class="hint" id="relayState">—</p>
     <div id="relayLinkBox" style="display:none">
-      <p class="hint"><b>1.</b> In ChatGPT (Settings, Apps &amp; Connectors, Create) or Claude (Settings, Connectors, Add custom connector), add
-        this link. Treat it like a password: anyone with it can write to your watch. <i>Make a connector link</i> again cuts the old one off.</p>
-      <textarea id="relayLink" rows="2" readonly></textarea>
-      <button class="ghost" id="copyRelayLink">Copy link</button>
-      <p class="hint"><b>2.</b> Make a scheduled task there that runs every 30 minutes (or as often as it allows) with this prompt:</p>
-      <textarea id="relayPrompt" rows="7" readonly></textarea>
-      <button class="ghost" id="copyRelayPrompt">Copy prompt</button> <span id="relayCopied" class="hint"></span>
+      <p class="hint"><b>ChatGPT (works on Plus):</b> a scheduled task writes your watch's knowledge into a private Google Doc, and a
+        small Google Apps Script you own sends the Doc here every 10 minutes.</p>
+      <p class="hint"><b>1.</b> In ChatGPT, with Gmail, Google Calendar and Google Drive connected, make a scheduled task that runs every hour
+        with this prompt. Its first run creates the Doc.</p>
+      <textarea id="docPrompt" rows="8" readonly></textarea>
+      <button class="ghost" id="copyDocPrompt">Copy prompt</button>
+      <p class="hint"><b>2.</b> Open script.google.com, make a new project and paste in
+        <i>Collector.gs</i> from the AdaptiveInfo repository (relay/apps-script). Under Project Settings, Script properties, add
+        <i>DOC_ID</i> (the long part of the Doc's address) and <i>INGEST_URL</i> with this Collector link. Then run <i>install</i> once.
+        Treat the link like a password: anyone with it can write to your watch.</p>
+      <textarea id="relayIngest" rows="2" readonly></textarea>
+      <button class="ghost" id="copyRelayIngest">Copy Collector link</button>
+      <details>
+        <summary class="hint"><b>Or connect directly</b> (Claude, or ChatGPT if your plan lets custom connectors write)</summary>
+        <p class="hint">Add this connector link in ChatGPT (Settings, Apps &amp; Connectors, Create) or Claude (Settings, Connectors, Add custom
+          connector), and make a scheduled task there with the prompt below.</p>
+        <textarea id="relayLink" rows="2" readonly></textarea>
+        <button class="ghost" id="copyRelayLink">Copy link</button>
+        <textarea id="relayPrompt" rows="6" readonly></textarea>
+        <button class="ghost" id="copyRelayPrompt">Copy prompt</button>
+      </details>
+      <p class="hint"><i>Make a connector link</i> again cuts off both links; paste the new ones in.</p>
+      <span id="relayCopied" class="hint"></span>
     </div>
   </div>
   <details>
@@ -877,15 +894,46 @@ var RELAY_PROMPT = 'Use the AdaptiveInfo watch connector. First call get_knowled
   'done: true. Use remember for lasting facts about me that change what is useful on my watch. If nothing changed, change nothing. ' +
   'Do not reply with a summary.';
 el('relayPrompt').value = RELAY_PROMPT;
+var DOC_PROMPT = [
+  'You keep my smartwatch informed. Work silently: only message me if something fails.',
+  '',
+  'Each run:',
+  '1. Open my Google Doc titled "AdaptiveInfo watch knowledge" (create it, private, if it does not exist) and read the JSON in it: that is what you wrote last time.',
+  '2. Review my Google Calendar for the next 7 days, my Gmail from the last 3 days plus older threads that are still open, what you remember about me, and our recent conversations.',
+  '3. Replace the whole Doc with ONE JSON object and nothing else (no headings, no code fences), in this format:',
+  '{"schema":"adaptiveinfo.sync/1","generated_at":"<now, ISO 8601>","sync_id":"<same as generated_at>",',
+  ' "coverage":{"memory":"ok","conversations":"ok","gmail":"ok","calendar":"ok"},',
+  ' "items":[{"about":"kind:short-name","title":"max 60 chars","detail":"max 300 chars","why":"a few words",',
+  '   "from":"ISO time it starts to matter (optional)","until":"ISO time it stops mattering","importance":3,',
+  '   "place":{"name":"place name"},"source":"gmail"}],',
+  ' "notes":[{"id":"short-id","text":"max 300 chars"}],',
+  ' "forget_notes":[]}',
+  '',
+  'Items are what could matter on my wrist in the next 48 hours (up to 7 days for travel and deadlines): deliveries and pickups,',
+  'travel and check-in times, bills and deadlines, things to bring or do for an event, changed plans, reservations, school notices.',
+  'Importance: 1 nice to know ... 5 must not miss. Keep the same "about" key for the same thing every run (e.g. "package:rei-order-4821",',
+  '"bill:visa-2026-12", "flight:ua1423-2026-12-20"). Include every item that still matters each run. For an item from last time',
+  'that is finished or no longer true, keep it once with just {"about": ..., "done": true}.',
+  'Do not copy plain calendar events: the watch already has my calendar. Add an event only when you know something extra about',
+  'it, and then use the event\'s exact title as "title".',
+  'Notes are lasting facts that change what is useful on my watch: hobbies and where I do them, routines, kids\' schedules, vehicles,',
+  'projects. At most 25, reuse their ids, and list an id in "forget_notes" when a note is no longer true.',
+  'Never include account or card numbers, codes, passwords or verbatim email text. If a source fails, say so in "coverage" and',
+  'keep last time\'s items for it rather than dropping them.'
+].join('\n');
+el('docPrompt').value = DOC_PROMPT;
 function ago(t) { if (!t) return 'never'; var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; }
 function renderRelay(r) {
   if (!r) return;
-  var t = !r.on ? 'Set the relay address to start.' : 'Last check ' + ago(r.lastSync) + ' · ' + (r.items || []).length + ' items, ' + (r.notes || []).length + ' notes';
+  var t = !r.on ? (r.url ? 'Not connected: make a connector link to start.' : 'Set the relay address to start.') : 'Last check ' + ago(r.lastSync) + ' · ' + (r.items || []).length + ' items, ' + (r.notes || []).length + ' notes';
   if (r.on && r.error) t += ' · problem: ' + r.error;
   if (r.job && r.job.pending) t = 'Working…';
   else if (r.job && r.job.error) t += ' · ' + r.job.error;
+  if (r.connector) { el('relayLinkBox').style.display = 'block'; el('relayLink').value = r.connector; el('relayIngest').value = r.ingest || ''; }
+  var last = (r.syncs || [])[0];
+  if (r.on && last) t += ' · last from ' + (last.by || 'your assistant') + ' ' + ago(last.at) + (last.same ? ' (no change)' : ' (' + (last.saved || 0) + ' saved' + (last.errors && last.errors.length ? ', ' + last.errors.length + ' problems: ' + last.errors[0] : '') + ')') +
+    (last.coverage ? ' · ' + Object.keys(last.coverage).map(function (k) { return k + ' ' + last.coverage[k]; }).join(', ') : '');
   el('relayState').textContent = t;
-  if (r.connector) { el('relayLinkBox').style.display = 'block'; if (el('relayLink') !== document.activeElement) el('relayLink').value = r.connector; }
   var act = r.active || [];
   var rows = (r.items || []).map(function (it) {
     var when = (it.from ? new Date(it.from).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '–' : 'until ') +
@@ -927,6 +975,8 @@ function copyFrom(id) {
 }
 el('copyRelayLink').onclick = function () { copyFrom('relayLink'); };
 el('copyRelayPrompt').onclick = function () { copyFrom('relayPrompt'); };
+el('copyDocPrompt').onclick = function () { copyFrom('docPrompt'); };
+el('copyRelayIngest').onclick = function () { copyFrom('relayIngest'); };
 
 Pebble.addEventListener('ready', function (e) {
   if (e.target !== 'pkjs') return;

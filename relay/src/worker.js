@@ -88,9 +88,10 @@ export class Watch {
       if (a === 'sync') {
         await kb.setScreen(store, input.screen, input.share ? input.snapshot : null, now);
         var meta = await kb.meta(store);
-        if (input.since != null && input.since === meta.rev) return json({ rev: meta.rev, same: true, connector: !!meta.tokenHash });
+        var syncs = (await kb.syncLog(store)).slice(0, 5);
+        if (input.since != null && input.since === meta.rev) return json({ rev: meta.rev, same: true, connector: !!meta.tokenHash, syncs: syncs });
         var k = await kb.knowledge(store, now);
-        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: !!meta.tokenHash, syncs: (await kb.syncLog(store)).slice(0, 5) });
+        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: !!meta.tokenHash, syncs: syncs });
       }
       if (a === 'connector') {
         var secret = randomHex(18);
