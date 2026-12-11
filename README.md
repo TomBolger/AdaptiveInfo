@@ -98,7 +98,8 @@ server. Bring your own API keys.
   company). With a key, your Gemini account's own read on your day is still added every 3 hours.
   Without either, the rules run the face alone.
 - **It learns what you wave away:** each topic it invents shows up under *Card types* with how
-  often it was shown, dismissed (*Dismiss cards* in the shake menu) or hidden. The agent sees those
+  often it was shown, or marked irrelevant (*Was it irrelevant to you?* after you dismiss it in the
+  shake menu) or hidden. The agent sees those
   counts at every check-in and builds fewer of what you dismiss; -10 on a topic, or telling it in
   the settings chat ("stop showing Google Maps reviews"), and it stops.
 - **Usefulness:** every card has a score from 0 to 10, and the most useful get placed first and
@@ -134,17 +135,22 @@ server. Bring your own API keys.
   battery, weather). With cards up, the first two ride beside the clock in the top bar.
 - Bouncing dots at the bottom while the agent is working on cards.
 - **Shake**: the first only turns the backlight on and shows *Shake for menu*. A second opens a
-  pop-up over the middle of the face: *New cards?* → *Chat with the agent?* → *Dismiss cards?* with
-  cards up, *Show cards?* → *Chat with the agent?* with none, and over driving *Chat with the
-  agent?* → *Stop directions?*. *Shake: yes*, *Wait: no*. Dismissed cards stay away until there's a
-  new reason for cards. See [the diagram](docs/shake-menu.md).
+  pop-up over the middle of the face: *Dismiss a card?* → *Chat with the agent?* with cards up,
+  *Show cards?* → *Chat with the agent?* with none, and over driving *Exit driving mode?* → *Chat
+  with the agent?* → *Stop directions?*. *Shake: yes*, *Wait: skip*. Waiting never changes
+  anything: it only moves on to the next question, or closes the menu.
+- **Dismiss a card?** opens its own list: *Fetch new cards?* first, then *Dismiss Weather?*,
+  *Dismiss Design review?*… for each card on screen, then *Clear the screen?*. A dismissed card
+  slides away and the rest are laid out again; it stays away until its event ends (or a few hours).
+  Then one more question: *Was it irrelevant to you?* Shake and that kind of card shows up less;
+  wait if you just had what you needed from it. See [the diagram](docs/shake-menu.md).
 - **Chat with the agent** from the shake menu: it asks up to three yes/no questions about what's on
-  screen and acts on the answers. *Going out for lunch?* → *To Burger Barn?* → a route there, and a
-  note that weekday lunch is often Burger Barn; or *Is "Recipe idea" useful now?* → no, and that card
-  goes for two hours. The agent writes the whole tree of questions in one call when the menu opens,
-  while *New cards?* is still showing, with a quick model (Claude: `claude-haiku-5-5` with thinking
-  off; ChatGPT: your choice); the pop-up shows bouncing dots if it isn't ready yet, and after 9
-  seconds the face asks its own questions instead. Three noes give up: no route, nothing changed.
+  screen. A yes acts; a no (or waiting) never does, it only leads to the next question. *Going out
+  for lunch?* → *To Burger Barn?* → a route there, and a note that weekday lunch is often Burger
+  Barn. Whether a card is useful is left to *Dismiss a card?*. The agent writes the whole tree of
+  questions in one call when the menu opens, while the first question is still showing, with a quick
+  model (Claude: `claude-haiku-5-5` with thinking off; ChatGPT: your choice); the pop-up shows
+  bouncing dots if it isn't ready yet, and after 9 seconds the face asks its own questions instead.
   *Speak to the agent?* (off by default) tries the watch's dictation, which may not be allowed on a
   watchface.
 - **Talk to the agent** at the top of settings, in plain English: *fewer recipe ideas on weekdays*,

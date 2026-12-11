@@ -53,7 +53,6 @@ var S = {
   agent: { key: null, cards: [], error: null },
   trip: null, plan: null, planError: null, feed: null,
   lastLayout: '', lastHb: 0, lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
-  altActions: [],
   dismissed: null,          // { ctx, ids }: cards you dismissed stay away until there's a new reason
   nextDest: null,           // { name, lat, lon, until } or { none: true, until }: what you said about your next drive
   showAll: null,            // the context in which you asked "Show cards?"
@@ -150,7 +149,7 @@ function sendBusy() { sender.send({ cmd: P.CMD.BUSY, busy: busy.busy() ? 1 : 0 }
 busy.onChange(sendBusy);
 
 function sendAlts(names, force) {
-  var s = names.slice(0, 5).map(function (n) { return String(n).replace(/\t/g, ' ').slice(0, 30); }).join('\t');
+  var s = names.slice(0, 8).map(function (n) { return String(n).replace(/\t/g, ' ').slice(0, 30); }).join('\t');
   if (!force && s === S.lastAlts) return;
   S.lastAlts = s;
   sender.send({ cmd: P.CMD.ALTS, alts: s }, 'alts');
@@ -975,7 +974,7 @@ function render(force) {
   if (!drive.active()) sendImg(hasMap && m.pic ? m.pic : null, force);
   sendLayout(layout, force);
   sendPhoto(layout, force);
-  sendAlts(alternatives(), force);
+  sendAlts(cardNames(layout), force);
 }
 
 // The relay (knowledge.js): tell it what the watch shows (and, if you allow it, roughly where you
@@ -993,7 +992,7 @@ function syncRelay(force) {
   });
 }
 
-// After "Dismiss cards?" the face stays clear until there's a new reason for cards: a different
+// After "Clear the screen?" the face stays clear until there's a new reason for cards: a different
 // context, or a kind of card that wasn't up when you dismissed (an event coming up, a trip, the
 // driving view). New picks from the agent alone don't count.
 function isFeed(id) { return id >= composer.ID.FEED && id < composer.ID.FEED + 10; }
@@ -1007,24 +1006,15 @@ function dismissedFilter(layout, ctx) {
   return Object.assign({}, layout, { cards: [], calm: false });
 }
 
-function alternatives() {
-  var names = { };
-  // The watch asks "Switch to <label>?"
-  names[CTX.IDLE] = 'Picked for you'; names[CTX.HOME] = 'Home cards'; names[CTX.DESK] = 'Desk cards'; names[CTX.RUN] = 'Running';
-  names[CTX.WALK] = 'Walking'; names[CTX.DRIVE] = 'Driving'; names[CTX.SKI] = 'Skiing'; names[CTX.VENUE] = 'Restaurant';
-  names[CTX.SLEEP] = 'Sleeping';
-  var actions = [];
-  if (S.decision.ctx === CTX.VENUE) {
-    S.venues.slice(1, 4).forEach(function (v, i) { actions.push({ type: 'venue', idx: i + 1, label: v.name }); });
-  } else if (S.venues.length) {
-    actions.push({ type: 'venue', idx: 0, label: S.venues[0].name });   // "Switch to Joe's Pizza?": you're there
-  }
-  S.decision.alts.forEach(function (c) {
-    if (actions.length < 4 && c !== CTX.VENUE) actions.push({ type: 'ctx', ctx: c, label: names[c] });
-  });
-  if (actions.length < 5 && S.decision.ctx !== CTX.IDLE) actions.push({ type: 'ctx', ctx: CTX.IDLE, label: names[CTX.IDLE] });
-  S.altActions = actions.slice(0, 5);
-  return S.altActions.map(function (a) { return a.label; });
+// The shake menu's "Dismiss a card?" list: each card on screen, in reading order, as "id:name". The
+// watch asks "Dismiss <name>?" for each. A name says what the card is about, not its countdown.
+function cardNames(layout) {
+  return ((layout && layout.cards) || []).filter(function (c) { return c.kind !== P.KIND.NAV; })
+    .sort(function (a, b) { return a.row - b.row || a.col - b.col; }).map(function (c) {
+      var lab = c.rate && !/^(idea|sig|know)\./.test(c.rate) ? label(c.rate) : null;
+      var n = c.name || lab || c.title || 'this card';
+      return c.id + ':' + String(n).replace(/[\t:]/g, ' ').slice(0, 24);
+    });
 }
 
 // ---- the beat ------------------------------------------------------------------------------------
@@ -1057,6 +1047,38 @@ function beat(force) {
   }).then(function () {
     S.working = false;
   });
+}
+
+// One card off the screen: the thing it's about (this event, this item, else this kind of card)
+// stays away until it's over, or for 3 hours. Saying so isn't saying it was useless: that's demote().
+function layoutCard(id) {
+  try { return (JSON.parse(S.lastLayout || '{}').cards || []).filter(function (c) { return c.id === id; })[0] || null; } catch (e) { return null; }
+}
+
+function dismissOne(id) {
+  if (settings().demo) { S.demoIndex++; showDemo(true); return; }
+  var c = layoutCard(id);
+  if (!c) return;
+  var key = c.key || c.rate || 'id:' + c.id;
+  var until = c.keyUntil && c.keyUntil > now() ? Math.min(c.keyUntil, now() + 24 * 3600000) : now() + 3 * 3600000;
+  var list = hiddenNow().filter(function (h) { return h.key !== key; });
+  list.push({ key: key, title: c.name || c.title, until: until });
+  store.setJson(HIDDEN, list);
+  S.lastDismissed = { id: id, rate: c.rate || '', key: key, title: c.name || c.title, at: now() };
+  chats.note('chat', 'You dismissed "' + (c.name || c.title) + '" from the shake menu.');
+  render(true);
+}
+
+// "Was it irrelevant to you?": yes. That kind of card scores lower from now on.
+function demote(id) {
+  if (settings().demo) return;
+  var d = S.lastDismissed && S.lastDismissed.id === id ? S.lastDismissed : null;
+  var c = d || layoutCard(id);
+  if (!c) return;
+  var rate = c.rate || '';
+  if (/^(idea|know)\./.test(rate)) ratings.feedback(rate, 'hidden');
+  var did = rate && label(rate) ? act({ less: rate }) : '';
+  chats.note('chat', 'You said "' + (c.title || 'that card') + '" was irrelevant' + (did ? ': ' + did : '.'));
 }
 
 function onEvent(evt, arg, payload) {
@@ -1115,7 +1137,7 @@ function onEvent(evt, arg, payload) {
       if (settings().demo) showDemo(true);
       else { render(true); beat('quick'); }   // everything once, then a fresh look that sends only changes
       break;
-    case P.EVT.REFRESH:   // "New cards?": fresh data, and the agent picks other things
+    case P.EVT.REFRESH:   // "Fetch new cards?": fresh data, and the agent picks other things
       S.dismissed = null;
       attempts = {};
       if (S.weather) S.weather.at = 0;
@@ -1130,9 +1152,8 @@ function onEvent(evt, arg, payload) {
     case P.EVT.DISMISS: {
       var ids = {};
       try { (JSON.parse(S.lastLayout || '{}').cards || []).forEach(function (c) { ids[c.id] = true; }); } catch (e) {}
+      // Clearing the screen isn't a verdict on the cards: nothing is scored down.
       S.dismissed = { ctx: S.decision.ctx, ids: ids };
-      // The agent hears which of its topics you waved away, and builds fewer of them.
-      screenCards().forEach(function (c) { if (c.rate && /^idea\./.test(c.rate)) ratings.feedback(c.rate, 'dismissed'); });
       log('cards dismissed until there is a new reason');
       if (!settings().demo) render(true);
       break;
@@ -1144,38 +1165,12 @@ function onEvent(evt, arg, payload) {
       render(true);
       maybeFeed();
       break;
-    case P.EVT.PICK: {
-      if (settings().demo) { S.demoIndex++; showDemo(true); break; }
-      var a = S.altActions[arg];
-      if (!a) break;
-      var here = S.dwell ? S.dwell.pos : S.pos;
-      if (a.type === 'venue') {
-        var chosen = S.venues[a.idx];
-        if (chosen && here) {
-          if (S.decision.ctx === CTX.VENUE && S.venues[0]) remember({ type: 'notVenue', id: S.venues[0].id, lat: here.lat, lon: here.lon });
-          remember({ type: 'venue', id: chosen.id, lat: here.lat, lon: here.lon });
-          S.venues.splice(a.idx, 1);
-          S.venues.unshift(chosen);
-        }
-        context.setOverride(S.ctxState, CTX.VENUE, now(), S.pos, 90);
-      } else {
-        if (here) remember({ type: 'notCtx', ctx: S.decision.ctx, lat: here.lat, lon: here.lon });
-        context.setOverride(S.ctxState, a.ctx, now(), S.pos, 45);
-      }
-      S.decision = { ctx: S.ctxState.ctx, reason: 'you picked this', alts: S.decision.alts };
-      onContextChange(-1, S.decision.ctx);
-      if (settings().demo) { S.demoIndex++; showDemo(true); } else { render(true); contextData().then(function () { render(); }); }
+    case P.EVT.DISMISS_ONE:   // "Dismiss <card>?": that card goes; the rest are laid out again without it
+      dismissOne(arg);
       break;
-    }
-    case P.EVT.NONE: {
-      if (settings().demo) { S.demoIndex = 0; showDemo(true); break; }
-      var pos = S.dwell ? S.dwell.pos : S.pos;
-      if (pos && S.decision.ctx === CTX.VENUE && S.venues[0]) remember({ type: 'notVenue', id: S.venues[0].id, lat: pos.lat, lon: pos.lon });
-      context.setOverride(S.ctxState, CTX.IDLE, now(), S.pos, 45);
-      S.decision = { ctx: CTX.IDLE, reason: 'you said none of these', alts: [] };
-      render(true);
+    case P.EVT.DEMOTE:        // then "Was it irrelevant to you?": yes. Waiting leaves its score alone.
+      demote(arg);
       break;
-    }
   }
 }
 
@@ -1187,8 +1182,7 @@ function showDemo(force) {
   if (sc.map) sendMap(maps.encode(sc.map.center, sc.map.radius, sc.map.layers), force);
   sendLayout(layout, force);
   sendPhoto(layout, force);
-  S.altActions = sc.alts.map(function (l) { return { type: 'demo', label: l }; });
-  sendAlts(sc.alts, force);
+  sendAlts(cardNames(layout), force);
   log('demo: ' + sc.name);
 }
 

@@ -41,6 +41,8 @@ enum {
   EVT_AREA = 13,    // the trip card's open area: evtArg x | y<<8 | w<<16 | h<<24 in the card, `area` w | h<<10 of the card
   EVT_DRIVE_OFF = 14,   // "Exit driving mode?": no driving view until you ask for it again
   EVT_DRIVE_ON = 15,    // "Driving mode?": back to the driving view
+  EVT_DISMISS_ONE = 16, // "Dismiss <card>?": evtArg = card id; the phone lays out the rest again
+  EVT_DEMOTE = 17,      // "Was it irrelevant to you?": evtArg = card id; show that kind less
 };
 
 // Contexts (rail colour/behaviour hints; keep in sync with src/pkjs/protocol.js)
@@ -78,8 +80,7 @@ enum {
 #define BODY_LEN 256
 #define ITEMS_LEN 200
 #define MAP_MAX 4096
-#define ALTS_LEN 160
-#define MAX_ALTS 5
+#define MAX_ALTS 8          // the cards on screen, for "Dismiss a card?"
 
 typedef enum { PH_STATIC = 0, PH_ENTER, PH_MOVE, PH_EXIT, PH_REFRESH } Phase;
 
@@ -168,7 +169,8 @@ typedef struct {
   char alt_name[8];
   int16_t alt_offset;             // world clock: minutes from UTC
   // alternatives for the picker
-  char alts[MAX_ALTS][TITLE_LEN];
+  char alts[MAX_ALTS][TITLE_LEN];   // each card's name for the menu ("Dismiss <name>?")
+  uint8_t alt_ids[MAX_ALTS];         // and its card id
   int alt_count;
   bool busy;                      // the agent is working on cards
   // animation progress 0..1000 (spring-eased per element)
@@ -243,6 +245,8 @@ GColor ui_fg(void);
 GColor ui_rail(void);
 GColor ui_rail_text(void);
 void ui_dismiss_all(void);
+void ui_dismiss_card(uint8_t id);
+bool ui_card_live(uint8_t id);
 void ui_restore(void);
 bool ui_has_cards(void);
 void ui_card_shape(GContext *ctx, GRect rc, GColor fill, GColor stroke);

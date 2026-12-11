@@ -168,8 +168,18 @@ function nextEventCard(events, now, twelve) {
   if (!e) return null;
   var live = e.start <= now;
   var title = live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now);
-  return card({ rate: 'next', id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
+  var c = card({ rate: 'next', id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
                 body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: eventScore(e, now) });
+  return about(c, e);
+}
+
+// What a card is about, so "Dismiss" takes away that one thing (this event, this item) rather than
+// every card of its type, and for how long: until the event or the item is over.
+function about(c, e) {
+  c.key = 'event:' + String(e.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+  c.keyUntil = e.end;
+  c.name = e.title;
+  return c;
 }
 
 // The calendar event a trip card is taking you to, so the calendar card doesn't say it again:
@@ -204,6 +214,8 @@ function calendarCard(events, now, twelve) {
                  items: items(list.map(function (x) { return [x.title, x.start <= now ? 'now' : clock(x.start, twelve)]; })),
                  prio: Math.max(7, eventScore(e, now)), fallback: SIZE.M });
   c.also = ['agenda'];
+  about(c, e);
+  c.name = 'the calendar';
   return c;
 }
 
@@ -351,6 +363,9 @@ function knowledgeCards(list, joined, now, twelve) {
     c.type = 'know:' + it.about;
     c.rate = 'know.' + kind;
     c.about = it.about;
+    c.key = 'know:' + it.about;
+    c.keyUntil = Math.max(it.until, e ? e.end : 0);
+    c.name = e ? e.title : it.title;
     return c;
   });
 }
@@ -495,7 +510,7 @@ function build(d) {
   });
   // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
   var hidden = d.hidden || [];
-  if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0; });
+  if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });
   return oneOfEach(mergeRelated(ratings.apply(cards, R)));
 }
 

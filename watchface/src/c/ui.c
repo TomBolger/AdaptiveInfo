@@ -1367,7 +1367,7 @@ static void exit_all_but(bool keep[MAX_SLOTS]) {
 }
 
 void ui_apply_layout(void) {
-  // After "Dismiss cards?" the phone keeps the face clear until there's a new reason; a layout
+  // After "Clear the screen?" the phone keeps the face clear until there's a new reason; a layout
   // with cards that was already on its way when you dismissed them is ignored.
   if (g.dismissed && g.pending_count > 0 && ms_now() - g.dismissed_at < 3000) return;
   g.dismissed = false;
@@ -1465,6 +1465,20 @@ void ui_dismiss_all(void) {
   g.time_mode_from = g.time_mode;
   g.time_mode = 0;
   anim_start();
+}
+
+// One card goes ("Dismiss <card>?"); the rest stay until the phone lays them out again without it.
+void ui_dismiss_card(uint8_t id) {
+  anim_snapshot();
+  bool keep[MAX_SLOTS];
+  for (int i = 0; i < MAX_SLOTS; i++) keep[i] = !(g.cards[i].used && g.cards[i].id == id);
+  exit_all_but(keep);
+  anim_start();
+}
+
+bool ui_card_live(uint8_t id) {
+  for (int i = 0; i < MAX_SLOTS; i++) if (g.cards[i].used && g.cards[i].phase != PH_EXIT && g.cards[i].id == id) return true;
+  return false;
 }
 
 void ui_restore(void) {

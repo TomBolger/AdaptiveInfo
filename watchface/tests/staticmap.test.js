@@ -88,7 +88,7 @@ test('the trip card shows the picture when there is one', () => {
 });
 
 test('at the desk your calendar is one card, without the event the trip card already shows', () => {
-  const now = Date.now(), scenes = [...Array(demo.count).keys()].map(i => demo.scene(i, now));
+  const now = new Date().setHours(12, 0, 0, 0), scenes = [...Array(demo.count).keys()].map(i => demo.scene(i, now));
   const d = scenes.find(s => s.name === 'School run').data;
   const h = 3600000;
   const pickup = { title: 'Pick up Sam', location: 'Roosevelt Elementary School, Spokane', start: d.trip.leave + 0.25 * h, end: d.trip.leave + 0.5 * h };

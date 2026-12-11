@@ -1,10 +1,12 @@
 // Talking to the agent that runs the face.
 //
-// The shake menu: shake = yes, doing nothing = no. When the menu opens, the agent is shown what's on
-// the screen and writes a small tree of yes/no questions in one quick call ("Going out for lunch?" →
-// "To Burger Barn?" → route there), so by the time you pick "Chat with the agent?" it's usually
-// ready. At most 3 questions on any path; a quiet "no" at the end gives up (no route, nothing
-// changed). With no AI key, or if it's slow, simple rules write the tree instead.
+// The shake menu: shake = yes, doing nothing = skip. Waiting is never an answer that changes
+// anything: you may not have looked, so a "no" can only lead to another question or end with
+// nothing changed (clean() enforces it whatever the agent writes). When the menu opens, the agent is
+// shown what's on the screen and writes a small tree of yes/no questions in one quick call ("Going out
+// for lunch?" → "To Burger Barn?" → route there), so by the time you pick "Chat with the agent?" it's
+// usually ready. At most 3 questions on any path. With no AI key, or if it's slow, simple rules
+// write the tree instead. Taking cards away has its own menu ("Dismiss a card?", on the watch).
 //
 // The settings chat (and dictation, where the watch can do it): plain English, answered by the same
 // agent with tools that change what the face does: card scores, notes about you, hidden cards, the
@@ -26,7 +28,7 @@ function init(e) { env = e; }
 
 var MAX_QUESTIONS = 3;
 var TREE_DEADLINE_MS = 9000;   // after this the rules' questions go up instead; you're waiting at the wrist
-var ICONS = ['spark', 'car', 'fork', 'home', 'briefcase', 'calendar', 'pin', 'clock', 'sun', 'run', 'walk', 'alert'];
+var ICONS = ['spark', 'car', 'fork', 'home', 'briefcase', 'calendar', 'pin', 'clock', 'sun', 'run', 'walk', 'alert', 'refresh'];
 
 // ---- what the agent is shown ----------------------------------------------------------------------
 function describe(sc) {
@@ -64,8 +66,10 @@ function describe(sc) {
 // ---- the shake menu's question tree -----------------------------------------------------------------
 var TREE_SYSTEM = [
   'You run the shake menu of a smartwatch face that picks cards for its wearer and guesses where they drive.',
-  'The wearer can only answer yes (a shake) or no (doing nothing), so you ask yes/no questions and then act.',
-  'Ask the fewest questions that would make the face more useful right now: where I am driving, or whether a card on screen is useful.',
+  'The wearer can only answer yes (a shake) or let the question time out, so every question is one that a yes acts on.',
+  'A time-out is not an answer (they may not be looking): the "no" branch never acts. It only moves on to another question or ends with no actions.',
+  'Ask the fewest questions that would make the face more useful right now: where I am driving; whether I want more cards like one on screen;',
+  'something about me a yes would teach you (then remember it). Do not ask whether a card is useful or should go: the wearer has a "Dismiss a card?" menu for that.',
   'Driving with no confirmed destination: ask about the places I am most likely going, most likely first, up to 3 in a row (a "no" moves on to the next guess;',
   'give up only after your guesses). Pick from my places, my calendar, my notes and where I often go at this time; places ahead of me first.',
   'Home and Work are not automatic: ask about Work only when it fits (a weekday morning or a work event, and I am not coming from there),',
@@ -75,11 +79,11 @@ var TREE_SYSTEM = [
   'Rules: at most ' + MAX_QUESTIONS + ' questions on any path, usually 1 or 2. Each question at most 40 characters, plain words, answerable by yes or no,',
   'never "A or B?". "say" at most 30 characters. If you have no good guess, give up early: an end with no actions.',
   'Actions: {"go":"<a place name from my list>"} route there (now, or on my next drive); {"go":null} no route, just the map;',
-  '{"hide":<card number>,"minutes":<15-480>} take that card away for now; {"less":"<key in brackets>"} or {"more":"<key>"} show that kind of card less or more;',
+  '{"more":"<key in brackets>"} show that kind of card more; {"less":"<key>"} show it less (only after a yes to a question that asks exactly that);',
   '{"remember":"<a short lasting fact about me>"} when an answer teaches one; {"newCards":true} pick different cards.',
   'Example while driving at noon: {"q":"Going out for lunch?","icon":"fork","yes":{"q":"To Burger Barn?","icon":"fork",',
   '"yes":{"do":[{"go":"Burger Barn"},{"remember":"Weekday lunch is often Burger Barn"}],"say":"Route to Burger Barn"},',
-  '"no":{"do":[{"go":null}],"say":"Just the map, then"}},"no":{"do":[{"go":null}],"say":"Just the map, then"}}'
+  '"no":{"say":"OK, no route"}},"no":{"say":"OK, nothing changed"}}'
 ].join(' ');
 
 function validAction(a) {
@@ -89,10 +93,10 @@ function validAction(a) {
   return !!(a.less || a.more || a.remember || a.newCards);
 }
 
-function clean(node, depth) {
+function clean(node, depth, quiet) {
   if (!node || typeof node !== 'object') return { say: 'OK' };
   var out = {};
-  if (Array.isArray(node.do)) {
+  if (Array.isArray(node.do) && !quiet) {   // a "no" (you waited) never does anything
     var acts = node.do.filter(validAction).slice(0, 4);
     if (acts.length) out.do = acts;
   }
@@ -100,8 +104,8 @@ function clean(node, depth) {
   if (node.q && depth < MAX_QUESTIONS) {
     out.q = String(node.q).slice(0, 60);
     out.icon = ICONS.indexOf(String(node.icon || '').toLowerCase()) >= 0 ? String(node.icon).toLowerCase() : 'spark';
-    out.yes = clean(node.yes, depth + 1);
-    out.no = clean(node.no, depth + 1);
+    out.yes = clean(node.yes, depth + 1, false);
+    out.no = clean(node.no, depth + 1, true);
   }
   return out;
 }
@@ -123,21 +127,20 @@ function ruleTree(sc) {
     (sc.places || []).filter(function (p) { return p.ahead !== false && (!sc.dest || p.name !== sc.dest.name) && fits(p, sc); })
       .sort(function (a, b) { return (b.nearNow ? 1 : 0) - (a.nearNow ? 1 : 0); })
       .slice(0, MAX_QUESTIONS - qs.length).forEach(function (p) { qs.push({ q: 'Going to ' + p.name + '?', icon: p.name === 'Home' ? 'home' : 'car', go: p.name }); });
-    if (!qs.length && sc.dest) qs.push({ q: 'Keep the route to ' + sc.dest.name + '?', icon: 'car', go: sc.dest.name });
-    if (!qs.length) return { say: 'No guesses: just the map' };
-    end = { do: [{ go: null }], say: 'Just the map, then' };
+    if (!qs.length && sc.dest) qs.push({ q: 'Stop the route to ' + sc.dest.name + '?', icon: 'car', go: null });
+    if (!qs.length) return { say: 'No guesses yet' };
+    end = { say: 'OK, nothing changed' };
     return qs.reduceRight(function (no, x) { return { q: x.q.slice(0, 60), icon: x.icon, yes: { do: [{ go: x.go }] }, no: no }; }, end);
   }
-  var cards = sc.cards.slice(0, MAX_QUESTIONS);
-  if (!cards.length) return { q: 'Pick some cards for now?', icon: 'spark', yes: { do: [{ newCards: true }] }, no: { say: 'OK, a clear face' } };
-  // "Is it useful?" for each: no takes it off for two hours, then on to the next.
-  return cards.reduceRight(function (next, c) {
-    var q = ('Is "' + c.title + '" useful now?');
-    if (q.length > 40) q = 'Card ' + c.n + ' useful now?';
-    var no = Object.assign({}, next, { do: [{ hide: c.n, minutes: 120 }] });
-    if (!next.q) no.say = 'Hidden for now';
-    return { q: q, icon: 'spark', yes: next, no: no };
-  }, { say: 'OK, keeping them' });
+  if (!sc.cards.length) return { q: 'Pick some cards for now?', icon: 'spark', yes: { do: [{ newCards: true }] }, no: { say: 'OK, a clear face' } };
+  // "More like this?" for the cards a score can raise: a yes shows that kind more; waiting moves on.
+  var liked = sc.cards.filter(function (c) { return c.rate && !c.pin && ratings.labelOf(c.rate); }).slice(0, 2);
+  var tail = { q: 'Pick different cards?', icon: 'refresh', yes: { do: [{ newCards: true }] }, no: { say: 'OK, nothing changed' } };
+  return liked.reduceRight(function (next, c) {
+    var name = ratings.labelOf(c.rate), q = 'More cards like ' + name + '?';
+    if (q.length > 40) q = 'More cards like card ' + c.n + '?';
+    return { q: q, icon: 'spark', yes: { do: [{ more: c.rate }] }, no: next };
+  }, tail);
 }
 
 function signature(sc) {
@@ -162,7 +165,7 @@ function withEvent(sc, tree) {
   return { q: 'Going to ' + t + '?', icon: 'calendar', yes: { do: [{ go: '@event' }] }, no: tree };
 }
 
-// The menu opened: get the questions ready while it shows "New cards?".
+// The menu opened: get the questions ready while it shows its first question.
 function prepare() {
   var sc = env.screen(), sig = signature(sc);
   if (prepared && prepared.sig === sig && !prepared.used && Date.now() - prepared.at < 10 * 60000) return prepared.promise;

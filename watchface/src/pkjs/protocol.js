@@ -1,7 +1,7 @@
 // Protocol constants shared with the watch (keep in sync with src/c/common.h).
 
 var CMD = { BEGIN: 1, CARD: 2, COMMIT: 3, MAP: 4, CFG: 5, RAIL: 6, ALTS: 7, IMG: 8, NAV: 9, BUSY: 10, ASK: 11 };
-var EVT = { REFRESH: 1, DISMISS: 2, RESTORE: 3, PICK: 4, NONE: 5, MENU: 6, ASK: 7, ANSWER: 8, HELLO: 9, NODEST: 10, VOICE: 11, CANCEL: 12, AREA: 13, DRIVE_OFF: 14, DRIVE_ON: 15 };
+var EVT = { REFRESH: 1, DISMISS: 2, RESTORE: 3, PICK: 4, NONE: 5, MENU: 6, ASK: 7, ANSWER: 8, HELLO: 9, NODEST: 10, VOICE: 11, CANCEL: 12, AREA: 13, DRIVE_OFF: 14, DRIVE_ON: 15, DISMISS_ONE: 16, DEMOTE: 17 };
 var KIND = { TEXT: 0, METRICS: 1, LIST: 2, MAP: 3, NAV: 4, HOURLY: 5, RICH: 6 };
 
 // Conditions with the Weather app's icons (keep in sync with src/c/common.h)

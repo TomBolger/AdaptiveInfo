@@ -22,15 +22,23 @@ static int32_t i32(DictionaryIterator *it, uint32_t key, int32_t def) {
 }
 
 
+// The cards on screen for "Dismiss a card?": "id:name", tab-separated, in reading order.
 static void parse_alts(const char *s) {
   g.alt_count = 0;
   while (*s && g.alt_count < MAX_ALTS) {
     const char *tab = strchr(s, '\t');
     int n = tab ? tab - s : (int)strlen(s);
-    if (n >= TITLE_LEN) n = TITLE_LEN - 1;
-    memcpy(g.alts[g.alt_count], s, n);
-    g.alts[g.alt_count][n] = 0;
-    g.alt_count++;
+    int id = 0, k = 0;
+    while (k < n && s[k] >= '0' && s[k] <= '9') id = id * 10 + (s[k++] - '0');
+    if (k > 0 && k < n && s[k] == ':') {
+      const char *name = s + k + 1;
+      int m = n - k - 1;
+      if (m >= TITLE_LEN) m = TITLE_LEN - 1;
+      memcpy(g.alts[g.alt_count], name, m);
+      g.alts[g.alt_count][m] = 0;
+      g.alt_ids[g.alt_count] = (uint8_t)id;
+      g.alt_count++;
+    }
     if (!tab) break;
     s = tab + 1;
   }

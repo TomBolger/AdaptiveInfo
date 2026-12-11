@@ -64,6 +64,7 @@ function labelOf(key) {
   if (t && t.label) return t.label;
   if (LABEL[key]) return LABEL[key];
   if (/^idea\./.test(key)) { var w = key.slice(5).replace(/-/g, ' '); return w.charAt(0).toUpperCase() + w.slice(1); }
+  if (/^know\./.test(key)) { var k = key.slice(5).replace(/-/g, ' '); return 'From your assistant: ' + k; }
   return null;
 }
 
@@ -142,7 +143,7 @@ function list(seenMap, ratings) {
   seenMap = seenMap || seen();
   var keys = {}, all = topics(), out = CATALOG.slice();
   Object.keys(all).concat(Object.keys(seenMap), Object.keys(ratings || {})).forEach(function (k) {
-    if (/^idea\./.test(k) && !keys[k]) { keys[k] = true; out.push({ key: k, label: labelOf(k) }); }
+    if (/^(idea|know)\./.test(k) && !keys[k]) { keys[k] = true; out.push({ key: k, label: labelOf(k) }); }
   });
   return out.map(function (c, i) {
     var t = all[c.key];

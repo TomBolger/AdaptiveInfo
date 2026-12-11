@@ -1,9 +1,10 @@
 # The shake menu
 
 A shake also turns the backlight on, so the first one only wakes the face. A second shake within
-4 seconds opens the menu. Each question waits about 3 seconds: shake for yes, wait for no. The
-agent's own questions work the same way, and every conversation is kept under *Recent conversations*
-in settings.
+4 seconds opens the menu. Each question waits about 3 seconds: shake for yes, wait to skip.
+**Waiting never changes anything**: it moves on to the next question, or closes the menu. The
+agent's own questions work the same way (a no never acts), and every conversation is kept under
+*Recent conversations* in settings.
 
 ```mermaid
 flowchart TD
@@ -11,31 +12,40 @@ flowchart TD
     wake -- "no shake" --> face
     wake -- "2nd shake" --> any{"What's on screen?"}
 
-    any -- "cards" --> new["New cards?"]
-    new -- "shake: yes" --> newdo["Fresh weather, calendar, trip<br/>+ the agent picks different suggestions"]
-    new -- "wait: no" --> chat1["Chat with the agent?"]
-    chat1 -- "wait: no" --> dis["Dismiss cards?"]
-    dis -- "shake: yes" --> disdo["Cards slide away and stay away<br/>until there's a new reason:<br/>a new place or activity, an event coming up,<br/>a trip, the driving view"]
-    dis -- "wait: no" --> face
+    any -- "cards" --> dm["Dismiss a card?"]
+    dm -- "wait: skip" --> chat1["Chat with the agent?"]
+    chat1 -- "wait: skip" --> face
+    dm -- "shake: yes" --> fetch["Fetch new cards?"]
+    fetch -- "shake: yes" --> fetchdo["Fresh weather, calendar, trip<br/>+ different suggestions"]
+    fetch -- "wait: skip" --> one["Dismiss Weather?<br/>Dismiss Design review?<br/>… one per card on screen"]
+    one -- "shake: yes" --> onedo["That card slides away; the rest<br/>are laid out again. It stays away<br/>until its event ends (or a few hours)"]
+    onedo --> irr["Was it irrelevant to you?"]
+    irr -- "shake: yes" --> less["Less of that kind of card"]
+    irr -- "wait: skip" --> face
+    one -- "wait: skip (after the last card)" --> clear["Clear the screen?"]
+    clear -- "shake: yes" --> cleardo["All cards slide away until<br/>there's a new reason for cards"]
+    clear -- "wait: skip" --> face
 
     any -- "no cards" --> show["Show cards?"]
-    show -- "shake: yes" --> showdo["Everything there is for right now,<br/>the agent's picks included"]
-    show -- "wait: no" --> chat2["Chat with the agent?"]
-    chat2 -- "wait: no" --> face
+    show -- "shake: yes" --> showdo["Everything there is for right now"]
+    show -- "wait: skip" --> chat2["Chat with the agent?"]
+    chat2 -- "wait: skip" --> face
 
-    any -- "driving" --> chat3["Chat with the agent?"]
-    chat3 -- "wait: no" --> stop["Stop directions?<br/>(when routed)"]
+    any -- "driving" --> exit["Exit driving mode?"]
+    exit -- "wait: skip" --> chat3["Chat with the agent?"]
+    chat3 -- "wait: skip" --> stop["Stop directions?<br/>(when routed)"]
     stop -- "shake: yes" --> nodest["Just the map, no route"]
-    stop -- "wait: no" --> face
+    stop -- "wait: skip" --> face
 
     chat1 -- "shake: yes" --> agent
     chat2 -- "shake: yes" --> agent
     chat3 -- "shake: yes" --> agent
-    agent["Bouncing dots while the agent's<br/>questions get ready (written when<br/>the menu opened)"] --> q["Up to 3 yes/no questions<br/>'Going out for lunch?' → 'To Burger Barn?'<br/>'Is the recipe card useful now?'"]
-    q --> act["It acts: a route, a card hidden for a while,<br/>a type shown less, a note about you.<br/>Three noes: no route, nothing changed"]
+    agent["Bouncing dots while the agent's<br/>questions get ready (written when<br/>the menu opened)"] --> q["Up to 3 yes/no questions<br/>'Going out for lunch?' → 'To Burger Barn?'"]
+    q --> act["A yes acts: a route, a type shown more,<br/>a note about you. A no or a wait<br/>only moves on: nothing changes"]
 
-    newdo --> face
-    disdo --> face
+    fetchdo --> face
+    less --> face
+    cleardo --> face
     showdo --> face
     nodest --> face
     act --> face

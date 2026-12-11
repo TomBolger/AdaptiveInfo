@@ -24,7 +24,7 @@ function harness(sc) {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-test('with no key the rules ask about the guess and the places ahead, then give up to just the map', async () => {
+test('with no key the rules ask about the guess and the places ahead; waiting through them all changes nothing', async () => {
   store.set({ geminiKey: '', claudeKey: '', openaiKey: '' });
   const h = harness(screen({ driving: true, dest: { name: 'Work', guess: true, why: 'your calendar' },
     places: [{ name: 'Burger Barn', km: 2, ahead: true }, { name: 'Home', km: 9, ahead: false }, { name: 'Gym', km: 4, ahead: true }] }));
@@ -36,11 +36,11 @@ test('with no key the rules ask about the guess and the places ahead, then give 
   talk.answer(h.sent[1].qId, false);
   assert.equal(h.sent[2].qText, 'Going to Gym?');   // Home is behind you
   talk.answer(h.sent[2].qId, false);
-  assert.deepEqual(h.acts, [{ go: null }]);          // three noes: no route
-  assert.equal(h.sent[3].qSay, 'Just the map, then');
+  assert.deepEqual(h.acts, []);                      // waiting is never an answer that acts
+  assert.equal(h.sent[3].qSay, 'OK, nothing changed');
   const c = chats.all()[0];
   assert.equal(c.kind, 'shake');
-  assert.deepEqual(c.msgs.map((m) => m.who), ['agent', 'you', 'agent', 'you', 'agent', 'you', 'face', 'agent']);
+  assert.deepEqual(c.msgs.map((m) => m.who), ['agent', 'you', 'agent', 'you', 'agent', 'you', 'agent']);
 });
 
 test('a yes routes there and ends the questions', async () => {
@@ -52,15 +52,30 @@ test('a yes routes there and ends the questions', async () => {
   assert.equal(h.sent[1].qSay, 'Route to Burger Barn.');
 });
 
-test('over cards, a no hides that card (by its number when the menu opened) and moves on', async () => {
-  const h = harness(screen({ ctx: 'desk', cards: [{ n: 1, title: 'Weather', rate: 'weather' }, { n: 2, title: 'Recipe idea', rate: 'idea.recipe' }] }));
+test('over cards, the rules only offer changes a yes asks for; waiting never hides or scores', async () => {
+  const h = harness(screen({ ctx: 'desk', cards: [{ n: 1, title: 'Sunny 52°', rate: 'weather' }, { n: 2, title: 'Recipe idea', rate: 'idea.recipe' }] }));
   talk.prepare();
   await talk.begin();
-  assert.equal(h.sent[0].qText, 'Is "Weather" useful now?');
-  talk.answer(h.sent[0].qId, true);
-  talk.answer(h.sent[1].qId, false);
-  assert.deepEqual(h.acts, [{ hide: 2, minutes: 120 }]);
-  assert.equal(h.sent[2].qSay, 'Hidden for now');
+  assert.match(h.sent[0].qText, /^More cards like /);
+  talk.answer(h.sent[0].qId, false);
+  assert.match(h.sent[1].qText, /^More cards like /);
+  talk.answer(h.sent[1].qId, true);
+  assert.deepEqual(h.acts, [{ more: 'idea.recipe' }]);
+  const h2 = harness(screen({ ctx: 'desk', cards: [{ n: 1, title: 'Sunny 52°', rate: 'weather' }] }));
+  talk.prepare();
+  await talk.begin();
+  talk.answer(h2.sent[0].qId, false);
+  talk.answer(h2.sent[1].qId, false);
+  assert.deepEqual(h2.acts, []);
+  assert.equal(h2.sent[2].qSay, 'OK, nothing changed');
+});
+
+test('whatever the agent writes, a "no" branch loses its actions', () => {
+  const t = talk.clean({ q: 'Lunch?', yes: { do: [{ go: 'Burger Barn' }] }, no: { do: [{ go: null }, { hide: 1, minutes: 60 }], say: 'Map only', q: 'Gym?', yes: { do: [{ go: 'Gym' }] }, no: { do: [{ less: 'weather' }] } } }, 0);
+  assert.deepEqual(t.yes.do, [{ go: 'Burger Barn' }]);
+  assert.equal(t.no.do, undefined);
+  assert.deepEqual(t.no.yes.do, [{ go: 'Gym' }]);
+  assert.equal(t.no.no.do, undefined);
 });
 
 test('the agent writes the tree in one quick call; at most three questions on any path', async () => {

@@ -3,11 +3,15 @@
 // The only input a watchface has is a shake, and a shake also turns the backlight on, so the
 // first one only wakes the face: "Shake for menu" shows in small type at the bottom for a few
 // seconds. A second shake then opens a one-at-a-time list of questions: shake again (after a
-// short arming delay) for "yes", wait for "no". Doing nothing is always safe.
+// short arming delay) for "yes", wait to skip. Waiting never changes anything: a question you let
+// pass only moves on to the next, or closes the menu.
 //
-// With cards up: New cards? / Chat with the agent? / Dismiss cards?. With none: Show cards? /
-// Chat?. Driving: Exit driving mode? first, then Chat? and Stop directions? while routed. After
-// you've left driving mode, while the phone still thinks you're driving: Driving mode? first.
+// With cards up: Dismiss a card? / Chat with the agent?. "Dismiss a card?" opens its own list:
+// Fetch new cards? / Dismiss <each card>? / Clear the screen?. After a card goes: Was it
+// irrelevant to you? (yes: show that kind less; waiting: you were just done with it). With none:
+// Show cards? / Chat?. Driving: Exit driving mode? first, then Chat? and Stop directions? while
+// routed. After you've left driving mode, while the phone still thinks you're driving: Driving
+// mode? first.
 // "Chat" hands the menu to the agent: it asks a few yes/no questions of its own (CMD_ASK), each
 // answered the same way, while bouncing dots show it thinking, and ends with what it did.
 // The pop-up sits in the middle with its timer ring round it; the face shows around the edge.
@@ -22,13 +26,15 @@
 #define POP_MS 220
 
 typedef enum { M_IDLE, M_PROMPT, M_WAIT, M_QUESTION, M_SAY } MenuState;
-typedef enum { A_NEW, A_DISMISS, A_SHOW, A_CHAT, A_NODEST, A_VOICE, A_DRIVE_OFF, A_DRIVE_ON } Action;
+typedef enum { A_CARDS, A_REFRESH, A_DISMISS_ONE, A_CLEAR, A_DEMOTE, A_SHOW, A_CHAT, A_NODEST, A_VOICE, A_DRIVE_OFF, A_DRIVE_ON } Action;
 
-typedef struct { Action action; uint8_t icon; const char *text; } Prompt;
+typedef struct { Action action; uint8_t icon; uint8_t card; const char *text; } Prompt;
 
 static MenuState s_state;
-#define MAX_PROMPTS 5
+#define MAX_PROMPTS (MAX_ALTS + 3)
+#define PROMPT_LEN 44
 static Prompt s_prompts[MAX_PROMPTS];
+static char s_texts[MAX_PROMPTS][PROMPT_LEN];   // the questions made up on the spot ("Dismiss Weather?")
 static int s_count, s_index;
 static uint32_t s_shown_at, s_last_tap, s_woke_at;
 static AppTimer *s_timer, *s_wake_timer;
@@ -89,7 +95,7 @@ static void frame(void *ctx) {
   uint32_t el = since(s_shown_at);
   switch (s_state) {
     case M_PROMPT: if (el >= ARM_MS + PROMPT_MS) advance(); break;
-    case M_QUESTION: if (el >= ARM_MS + PROMPT_MS) answer(false); break;   // waiting is "no"
+    case M_QUESTION: if (el >= ARM_MS + PROMPT_MS) answer(false); break;   // waiting is "no", and a "no" never acts
     case M_WAIT:
       if (el >= WAIT_MS) { comm_send_event(EVT_CANCEL, 0); s_state = M_IDLE; say("No answer from the agent"); }
       break;
@@ -117,24 +123,48 @@ static bool voice_ok(void) {
 #endif
 }
 
+static void add(Action a, uint8_t icon, const char *text) {
+  if (s_count < MAX_PROMPTS) s_prompts[s_count++] = (Prompt){ a, icon, 0, text };
+}
+
 static void open_menu(void) {
   s_count = 0;
   bool full = full_view();
-  if (g.ctx == CTX_DRIVE) s_prompts[s_count++] = (Prompt){ A_DRIVE_OFF, ICON_CAR, "Exit driving mode?" };
-  else if (g.drive_wanted) s_prompts[s_count++] = (Prompt){ A_DRIVE_ON, ICON_CAR, "Driving mode?" };
-  if (full) {
-    s_prompts[s_count++] = (Prompt){ A_CHAT, ICON_SPARK, "Chat with the agent?" };
-    if (routed()) s_prompts[s_count++] = (Prompt){ A_NODEST, ICON_CAR, "Stop directions?" };
+  if (g.ctx == CTX_DRIVE) add(A_DRIVE_OFF, ICON_CAR, "Exit driving mode?");
+  else if (g.drive_wanted) add(A_DRIVE_ON, ICON_CAR, "Driving mode?");
+  if (full && g.ctx == CTX_DRIVE) {
+    add(A_CHAT, ICON_SPARK, "Chat with the agent?");
+    if (routed()) add(A_NODEST, ICON_CAR, "Stop directions?");
   } else if (ui_has_cards()) {
-    s_prompts[s_count++] = (Prompt){ A_NEW, ICON_REFRESH, "New cards?" };
-    s_prompts[s_count++] = (Prompt){ A_CHAT, ICON_SPARK, "Chat with the agent?" };
-    s_prompts[s_count++] = (Prompt){ A_DISMISS, ICON_DISMISS, "Dismiss cards?" };
+    add(A_CARDS, ICON_DISMISS, "Dismiss a card?");
+    add(A_CHAT, ICON_SPARK, "Chat with the agent?");
   } else {
-    s_prompts[s_count++] = (Prompt){ A_SHOW, ICON_SPARK, "Show cards?" };
-    s_prompts[s_count++] = (Prompt){ A_CHAT, ICON_SPARK, "Chat with the agent?" };
+    add(A_SHOW, ICON_SPARK, "Show cards?");
+    add(A_CHAT, ICON_SPARK, "Chat with the agent?");
   }
-  if (voice_ok() && s_count < MAX_PROMPTS) s_prompts[s_count++] = (Prompt){ A_VOICE, ICON_SPARK, "Speak to the agent?" };
+  if (voice_ok()) add(A_VOICE, ICON_SPARK, "Speak to the agent?");
   comm_send_event(EVT_MENU, full ? 1 : 0);   // the phone gets its questions ready meanwhile
+  show(0);
+}
+
+// "Dismiss a card?": yes. New cards first, then each card on screen by name, then all of them.
+static void cards_menu(void) {
+  s_count = 0;
+  add(A_REFRESH, ICON_REFRESH, "Fetch new cards?");
+  for (int i = 0; i < g.alt_count && s_count < MAX_PROMPTS - 1; i++) {
+    if (!ui_card_live(g.alt_ids[i])) continue;
+    snprintf(s_texts[s_count], PROMPT_LEN, "Dismiss %s?", g.alts[i]);
+    s_prompts[s_count] = (Prompt){ A_DISMISS_ONE, ICON_DISMISS, g.alt_ids[i], s_texts[s_count] };
+    s_count++;
+  }
+  add(A_CLEAR, ICON_DISMISS, "Clear the screen?");
+  show(0);
+}
+
+// After a card goes: was it no use, or were you just done with it? Waiting means done with it.
+static void demote_menu(uint8_t id) {
+  s_count = 0;
+  s_prompts[s_count++] = (Prompt){ A_DEMOTE, ICON_DISMISS, id, "Was it irrelevant to you?" };
   show(0);
 }
 
@@ -162,9 +192,13 @@ static void dictate(void) {
 static void confirm(void) {
   if (g.cfg.vibe) vibes_short_pulse();
   Action a = s_prompts[s_index].action;
+  uint8_t card = s_prompts[s_index].card;
   switch (a) {
-    case A_NEW: close_menu(); comm_send_event(EVT_REFRESH, 0); break;   // the phone fetches and re-picks
-    case A_DISMISS: close_menu(); ui_dismiss_all(); comm_send_event(EVT_DISMISS, 0); break;
+    case A_CARDS: cards_menu(); break;
+    case A_REFRESH: close_menu(); comm_send_event(EVT_REFRESH, 0); break;   // the phone fetches and re-picks
+    case A_DISMISS_ONE: ui_dismiss_card(card); comm_send_event(EVT_DISMISS_ONE, card); demote_menu(card); break;
+    case A_DEMOTE: comm_send_event(EVT_DEMOTE, card); say("OK, less like that"); break;
+    case A_CLEAR: close_menu(); ui_dismiss_all(); comm_send_event(EVT_DISMISS, 0); break;
     case A_SHOW: close_menu(); ui_restore(); comm_send_event(EVT_RESTORE, 0); break;
     case A_NODEST: close_menu(); comm_send_event(EVT_NODEST, 0); break;
     case A_DRIVE_OFF: close_menu(); comm_send_event(EVT_DRIVE_OFF, 0); break;
@@ -391,7 +425,7 @@ void menu_draw(GContext *ctx) {
   graphics_draw_text(ctx, armed ? "Shake: yes" : "...", hf, GRect(cx - tw / 2, cy + 40, tw, 24), GTextOverflowModeFill,
                      GTextAlignmentCenter, NULL);
   if (armed)
-    graphics_draw_text(ctx, "Wait: no", hf, GRect(cx - tw / 2, cy + 58, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, "Wait: skip", hf, GRect(cx - tw / 2, cy + 58, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
 void menu_init(void) { accel_tap_service_subscribe(tap); }

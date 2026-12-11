@@ -340,7 +340,7 @@ function status() {
 }
 
 // Drops the current check-in so the next get() checks in. keepShown: still tell the agent what was
-// shown, so "New cards?" gets different picks.
+// shown, so "Fetch new cards?" gets different picks.
 function forget(keepShown) {
   var hit = store.getJson(CACHE, null);
   store.setJson(CACHE, keepShown && hit ? { at: 0, source: hit.source, place: hit.place, cards: hit.cards, boost: hit.boost, error: null } : null);
