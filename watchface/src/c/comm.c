@@ -4,6 +4,11 @@ static uint32_t s_seq;
 static int s_pending_evt, s_pending_arg;
 static int s_area;   // the trip card's size, sent with EVT_AREA
 static AppTimer *s_retry;
+// Heartbeat cadence. The phone says how often it wants to hear from the watch (every minute while
+// you're on the move or something is coming up; less often when you've been sitting still). Steps
+// on the watch bring it back to every minute at once, for a few minutes, so a walk to the car or
+// out of the door is seen straight away whatever the phone last said.
+static int s_hb_every = 1, s_hb_wait, s_hb_fast;
 
 static void copy_str(char *dst, int n, Tuple *t) {
   if (!t) { dst[0] = 0; return; }
@@ -33,6 +38,12 @@ static void parse_alts(const char *s) {
 
 static void inbox(DictionaryIterator *it, void *ctx) {
   int cmd = i32(it, MESSAGE_KEY_cmd, 0);
+  Tuple *hbe = dict_find(it, MESSAGE_KEY_hbEvery);
+  if (hbe) {
+    int v = hbe->value->int32;
+    s_hb_every = v < 1 ? 1 : v > 15 ? 15 : v;
+    if (s_hb_wait > s_hb_every) s_hb_wait = s_hb_every;
+  }
   switch (cmd) {
     case CMD_BEGIN:
       g.pending_ctx = i32(it, MESSAGE_KEY_ctx, 0);
@@ -193,6 +204,16 @@ void comm_send_heartbeat(void) {
   dict_write_int32(out, MESSAGE_KEY_batt, battery_state_service_peek().charge_percent);
   dict_write_int32(out, MESSAGE_KEY_dism, g.dismissed ? 1 : 0);
   app_message_outbox_send();
+}
+
+void comm_tick(void) {
+  time_t now = time(NULL);
+  // Walking (or running) in the last two minutes: every minute, and for five minutes after.
+  if (health_sum(HealthMetricStepCount, now - 150, now) > 40) s_hb_fast = 5;
+  else if (s_hb_fast > 0) s_hb_fast--;
+  if (--s_hb_wait > 0 && s_hb_fast == 0) return;
+  s_hb_wait = s_hb_every;
+  comm_send_heartbeat();
 }
 
 static void outbox_failed(DictionaryIterator *it, AppMessageResult reason, void *ctx) {

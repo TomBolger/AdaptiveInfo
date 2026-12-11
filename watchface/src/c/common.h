@@ -283,6 +283,7 @@ void menu_ask(DictionaryIterator *it);
 // comm.c
 void comm_init(void);
 void comm_send_heartbeat(void);
+void comm_tick(void);   // each minute: a heartbeat when one is due
 void comm_send_event(int evt, int arg);
 void comm_send_area(int rect, int frame);
 void comm_send_voice(const char *text);

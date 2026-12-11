@@ -20,6 +20,9 @@ function clock(ms, twelve) {
 function until(ms, now) {
   var min = Math.round((ms - now) / 60000);
   if (min <= 0) return 'now';
+  // Every minute only when it's close; further off, steps of 5 and then 15 minutes. Each new
+  // number is a new layout for the watch to draw, so a countdown an hour away needn't tick.
+  if (min >= 20) min = min < 60 ? Math.round(min / 5) * 5 : Math.round(min / 15) * 15;
   if (min < 60) return 'in ' + min + ' min';
   var h = Math.floor(min / 60), r = min % 60;
   return 'in ' + h + 'h' + (r ? ' ' + r + 'm' : '');

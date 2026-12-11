@@ -228,7 +228,25 @@ function sendState(s) {
   } else if (h && st.vecPos) {
     msg.navHead = Math.round(((h.heading - st.vecHead) % 360 + 360) % 360);   // the vector map is turned to vecHead
   }
+  if (!worthSending(msg, st.sent)) return;
+  st.sent = { msg: msg, at: Date.now() };
   sender.send(msg, 'nav', { front: true });
+}
+
+// Every message wakes the watch's radio and redraws its screen, and GPS fixes come every second.
+// What you read (the turn, distances, the arrival time to the minute, alerts, a new picture) goes at
+// once; the puck and the speed go when they've visibly changed, or every few seconds. Stopped at a
+// light, nothing is sent at all.
+function worthSending(m, last) {
+  if (!last) return true;
+  var p = last.msg, age = Date.now() - last.at;
+  if (m.navText !== p.navText || m.navDist !== p.navDist || m.navRemain !== p.navRemain || m.navMan !== p.navMan ||
+      m.navThen !== p.navThen || m.navFlags !== p.navFlags || m.navImg !== p.navImg ||
+      Math.floor(m.navEta / 60) !== Math.floor(p.navEta / 60)) return true;
+  var dPuck = Math.abs(m.navX - p.navX) + Math.abs(m.navY - p.navY), dHead = angle(m.navHead, p.navHead);
+  if (dPuck >= 3 || dHead >= 10) return true;
+  if (dPuck === 0 && dHead === 0 && m.navSpeed === p.navSpeed) return age >= 30000;   // now and then all the same
+  return age >= 4000;
 }
 
 function zoomFor() {
@@ -238,6 +256,8 @@ function zoomFor() {
 }
 
 function angle(a, b) { return Math.abs(((a - b + 540) % 360) - 180); }
+
+var NEXT_Y = 0.3;   // the puck this high up the picture (of its height) means it's time for the next
 
 function maybeMap() {
   var h = here();
@@ -254,12 +274,13 @@ function maybeMap() {
   };
   if (sh) {
     var pk = navmap.puckIn(sh, h.pos, h.heading);
-    // You move on the picture until you're halfway up it, off to the side, or turned.
-    var ok = sh.zoom === z && angle(sh.heading, h.heading) < 25 && pk.y > L.h * 0.45 && pk.y < L.bottom &&
+    // You move on the picture until you're two thirds of the way up it, off to the side, or turned.
+    // (Each new picture is ~30 KB over Bluetooth: the fewer, the better for the watch's battery.)
+    var ok = sh.zoom === z && angle(sh.heading, h.heading) < 30 && pk.y > L.h * NEXT_Y && pk.y < L.bottom &&
              Math.abs(pk.x - L.puckX) < L.maxDx;
     if (ok) {
       // Meanwhile, download what the next view will be cut from (where you'll be when it's due).
-      if (pk.y < L.puckY - 10) navmap.prefetch(o, pk.y - L.h * 0.45);
+      if (pk.y < L.puckY - 10) navmap.prefetch(o, pk.y - L.h * NEXT_Y);
       return;
     }
   }
@@ -298,7 +319,7 @@ function sendPicture(pic, id, done, fail) {
 var VEC_RADIUS = 450;
 function vectorMap(h) {
   var moved = st.vecPos ? mgeo.haversine(st.vecPos, h.pos) : Infinity;
-  if (Date.now() - st.vecAt < 3000 || (moved < 40 && angle(st.vecHead, h.heading) < 15)) return;
+  if (Date.now() - st.vecAt < 6000 || (moved < 100 && angle(st.vecHead, h.heading) < 20)) return;
   st.vecAt = Date.now();
   st.vecPos = h.pos;
   st.vecHead = h.heading;
@@ -333,5 +354,5 @@ function clearDest() {
   sendState(freeState());
 }
 
-module.exports = { start: start, stop: stop, active: active, setDest: setDest, clearDest: clearDest, feed: feed, status: status, dest: dest,
+module.exports = { worthSending: worthSending, start: start, stop: stop, active: active, setDest: setDest, clearDest: clearDest, feed: feed, status: status, dest: dest,
                    layout: layout, _st: function () { return st; } };

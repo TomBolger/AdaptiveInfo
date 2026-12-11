@@ -50,7 +50,7 @@ var S = {
   run: null, route: null, routeTried: false,
   agent: { key: null, cards: [], error: null },
   trip: null, plan: null, planError: null, feed: null,
-  lastLayout: '', lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
+  lastLayout: '', lastHb: 0, lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
   altActions: [],
   dismissed: null,          // { ctx, ids }: cards you dismissed stay away until there's a new reason
   nextDest: null,           // { name, lat, lon, until } or { none: true, until }: what you said about your next drive
@@ -150,6 +150,28 @@ function sendAlts(names, force) {
   if (!force && s === S.lastAlts) return;
   S.lastAlts = s;
   sender.send({ cmd: P.CMD.ALTS, alts: s }, 'alts');
+}
+
+// How often the watch should send its heartbeat, in minutes. Every minute whenever something could
+// change soon: on the move, a trip or an event coming up, just arrived somewhere. Sitting still for a
+// while, every 3 minutes; an hour or more in one place, every 5; asleep, every 10. Steps on the watch
+// bring it back to every minute by themselves, so walking off is never missed.
+function hbEvery() {
+  if (settings().demo || moving() || drive.active() || S.cadence > 20 || leavingSoon()) return 1;
+  if (S.trip && S.trip.leave && S.trip.leave - now() < 45 * 60000 && now() - S.trip.leave < 30 * 60000) return 1;
+  if (calendar.upcoming(now(), 30 * 60000).some(function (e) { return e.start > now() - 5 * 60000; })) return 1;
+  if (S.arrived) return 1;
+  var still = dwellMin();
+  if (!S.dwell || still < 10) return 1;
+  if (S.decision.ctx === CTX.SLEEP) return 10;
+  return still < 60 ? 3 : 5;
+}
+
+function sendHb(force) {
+  var v = hbEvery();
+  if (!force && v === S.lastHb) return;
+  S.lastHb = v;
+  sender.send({ cmd: 0, hbEvery: v }, 'hb');
 }
 
 // ---- signals -----------------------------------------------------------------------------
@@ -509,7 +531,7 @@ function tripPicture(trip) {
 }
 
 function sendImg(pic, force) {
-  var key = pic ? pic.width + 'x' + pic.height + ':' + pic.data.length + ':' + (pic.at || 0) : 'none';
+  var key = pic ? pic.width + 'x' + pic.height + ':' + pic.data.length + ':' + (pic.at || 0) + ':' + (pic.id || 0) : 'none';
   if (!force && key === S.lastImg) return;
   S.lastImg = key;
   if (!pic) { sender.send({ cmd: P.CMD.IMG, imgSeq: 0, imgTotal: 0 }, 'img'); return; }
@@ -951,22 +973,23 @@ function beat(force) {
   S.working = true;
   S.beat++;
   mygemini.keepAlive();   // keeps the Gemini sign-in fresh between questions
-  var wantFix = force || !S.pos || moving() || leavingSoon() || S.beat % 5 === 0 || dwellMin() >= 2 && dwellMin() < 6;
+  var wantFix = force || !S.pos || moving() || leavingSoon() || stale(S.pos.t, 4.5) || dwellMin() >= 2 && dwellMin() < 6;
   var fixP = wantFix ? geo.getPosition(moving()).catch(function (e) { log(e.message); return null; }) : Promise.resolve(null);
   fixP.then(function (fix) {
     updatePosition(fix);
     // Picking up speed: look again in 20 seconds rather than a minute, so driving starts sooner.
     if (fix && S.speed > 5 && S.decision.ctx !== CTX.DRIVE && !S.quickBeat)
-      S.quickBeat = setTimeout(function () { S.quickBeat = null; beat(true); }, 20000);
+      S.quickBeat = setTimeout(function () { S.quickBeat = null; beat('quick'); }, 20000);
     var ds = drive._st();
     if (fix && ds && (!ds.fix || fix.t - ds.fix.t > 30000)) drive.feed(fix);
     return refreshCommon();
   }).then(function () {
     decide();
-    render(force);
+    render(force === true);   // a quick look sends only what changed
     return Promise.all([contextData(), refreshSignals()]);
   }).then(function () {
     render();
+    sendHb();
   }).catch(function (e) {
     log('beat failed: ' + (e && e.message));
   }).then(function () {
@@ -984,7 +1007,7 @@ function onEvent(evt, arg, payload) {
       store.setJson(AREA, area);
       if (S.trip && S.trip.route && !settings().demo) {
         var p = tripPicture(S.trip);
-        if (p) p.then(function () { render(true); });
+        if (p) p.then(function () { render(); });   // only what's new goes to the watch
       }
       break;
     }
@@ -1011,8 +1034,9 @@ function onEvent(evt, arg, payload) {
       sendCfg();
       sendRail(true);
       sendBusy();
+      sendHb(true);   // a freshly started watch beats every minute until told otherwise
       if (settings().demo) showDemo(true);
-      else { render(true); beat(true); }
+      else { render(true); beat('quick'); }   // everything once, then a fresh look that sends only changes
       break;
     case P.EVT.REFRESH:   // "New cards?": fresh data, and the agent picks other things
       S.dismissed = null;

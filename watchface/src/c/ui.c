@@ -359,18 +359,32 @@ static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
   int bw = bx1 - bx0, bh = by1 - by0;
   // The words either way: one-line pills across the top and bottom, or two-line boxes.
   int h2t = t2[0] ? TRIP_BOX_H : 20, h2b = b2[0] ? TRIP_BOX_H : 20;
-  Words one[2] = {
-    { top, 20, c->title[0] ? pill_right(rc, top, c->title) : 0 },
-    { bottom - 20, 20, c->body[0] ? pill_right(rc, bottom - 20, c->body) : 0 } };
-  Words two[2] = {
-    { top, h2t, t1[0] ? trip_box(ctx, rc, top, t1, t2, accent, false) : 0 },
-    { bottom - h2b, h2b, b1[0] ? trip_box(ctx, rc, bottom - h2b, b1, b2, GColorBlack, false) : 0 } };
-  int s1 = 0, s2 = 0;
-  GRect box1 = have ? best_room(rc, bw, bh, one, &s1) : GRectZero;
-  GRect box2 = have ? best_room(rc, bw, bh, two, &s2) : GRectZero;
-  bool side = s2 > s1;   // whichever draws the route bigger
-  GRect box = side ? box2 : box1;
-  int s = side ? s2 : s1;
+  // The search is a few thousand row measurements: done once per card, route and words, not on
+  // every frame the face redraws.
+  static struct { GRect rc; int bx0, by0, bx1, by1; uint32_t words; GRect box; int s; bool side; } memo;
+  uint32_t words = 2166136261u;
+  for (const char *q = c->title; *q; q++) words = (words ^ (uint8_t)*q) * 16777619u;
+  for (const char *q = c->body; *q; q++) words = (words ^ (uint8_t)*q) * 16777619u;
+  if (!have) words = 0;
+  if (!grect_equal(&memo.rc, &rc) || memo.bx0 != bx0 || memo.by0 != by0 || memo.bx1 != bx1 || memo.by1 != by1 ||
+      memo.words != words) {
+    Words one[2] = {
+      { top, 20, c->title[0] ? pill_right(rc, top, c->title) : 0 },
+      { bottom - 20, 20, c->body[0] ? pill_right(rc, bottom - 20, c->body) : 0 } };
+    Words two[2] = {
+      { top, h2t, t1[0] ? trip_box(ctx, rc, top, t1, t2, accent, false) : 0 },
+      { bottom - h2b, h2b, b1[0] ? trip_box(ctx, rc, bottom - h2b, b1, b2, GColorBlack, false) : 0 } };
+    int s1 = 0, s2 = 0;
+    GRect box1 = have ? best_room(rc, bw, bh, one, &s1) : GRectZero;
+    GRect box2 = have ? best_room(rc, bw, bh, two, &s2) : GRectZero;
+    memo.side = s2 > s1;   // whichever draws the route bigger
+    memo.box = memo.side ? box2 : box1;
+    memo.s = memo.side ? s2 : s1;
+    memo.rc = rc; memo.bx0 = bx0; memo.by0 = by0; memo.bx1 = bx1; memo.by1 = by1; memo.words = words;
+  }
+  bool side = memo.side;
+  GRect box = memo.box;
+  int s = memo.s;
   if (s > 4 * 1024) s = 4 * 1024;   // a route this short is a few units: don't blow it up past its detail
   int ox = box.origin.x + (box.size.w - bw * s / 1024) / 2, oy = box.origin.y + (box.size.h - bh * s / 1024) / 2;
 #define TX(u) (ox + ((u) - bx0) * s / 1024)
@@ -589,9 +603,11 @@ static int line(GContext *ctx, GRect rc, int y, const char *s, const char *font,
 // ---- Scrolling --------------------------------------------------------------------------
 // Text too long for its card glides up at reading speed (a one-line body glides sideways): it
 // waits a moment at the start, scrolls, waits at the end, then glides back. Once when the cards
-// change, then every minute. Rows outside the text's window are put back from a copy of the
-// frame buffer, so a line can slide half out of view instead of popping.
+// change, then every few minutes. Rows outside the text's window are put back from a copy of the
+// frame buffer, so a line can slide half out of view instead of popping. While every text is
+// holding still (the waits at the start and end) no frames are drawn: one timer to the next move.
 #define SCROLL_FRAME 50     // ms between frames while gliding
+#define SCROLL_EVERY 5      // minutes between passes when nothing changes
 #define SCROLL_V 20         // px a second, up
 #define SCROLL_VX 34        // px a second, sideways
 #define HOLD_START 1600
@@ -600,6 +616,8 @@ static int line(GContext *ctx, GRect rc, int y, const char *s, const char *font,
 static uint32_t s_pass_at;          // when the current pass started (0: none)
 static uint32_t s_pass_len;         // how long the slowest text needs (from the last frame)
 static uint32_t s_frame_need;       // ... worked out as this frame's cards are drawn
+static uint32_t s_frame_wait;       // ms until any text on this frame next moves
+static uint32_t s_wait;             // ... from the last frame
 static AppTimer *s_scroll_timer;
 
 static uint32_t ms_now(void) {
@@ -613,7 +631,10 @@ static void scroll_tick(void *ctx) {
   if (!s_pass_at) return;
   if (!g.animating && ms_now() - s_pass_at > s_pass_len + SCROLL_FRAME) { s_pass_at = 0; ui_dirty(); return; }
   ui_dirty();
-  s_scroll_timer = app_timer_register(SCROLL_FRAME, scroll_tick, NULL);
+  uint32_t left = s_pass_len + SCROLL_FRAME + 1 - (ms_now() - s_pass_at);   // to the pass's end
+  uint32_t wait = s_wait < left ? s_wait : left;
+  if (g.animating || wait < SCROLL_FRAME) wait = SCROLL_FRAME;
+  s_scroll_timer = app_timer_register(wait, scroll_tick, NULL);
 }
 
 static void scroll_start(void *ctx) {
@@ -640,13 +661,15 @@ static int scroll_off(int over, int speed) {
   if (need > s_frame_need) s_frame_need = need;
   if (!s_pass_at || g.animating) return 0;
   uint32_t t = ms_now() - s_pass_at;
-  if (t < HOLD_START) return 0;
+#define WAIT(ms) do { if ((ms) < s_frame_wait) s_frame_wait = (ms); } while (0)
+  if (t < HOLD_START) { WAIT(HOLD_START - t); return 0; }
   t -= HOLD_START;
-  if (t < run) return (int)((uint32_t)over * t / run);
+  if (t < run) { WAIT(0); return (int)((uint32_t)over * t / run); }
   t -= run;
-  if (t < HOLD_END) return over;
+  if (t < HOLD_END) { WAIT(HOLD_END - t); return over; }
   t -= HOLD_END;
-  if (t < back) { int32_t k = 1000 - (int32_t)(t * 1000 / back); return over * k * k / 1000000; }   // eases in
+  if (t < back) { WAIT(0); int32_t k = 1000 - (int32_t)(t * 1000 / back); return over * k * k / 1000000; }   // eases in
+#undef WAIT
   return 0;
 }
 
@@ -1228,7 +1251,11 @@ static void draw_rail(GContext *ctx) {
 // ---- Thinking dots ---------------------------------------------------------------------------
 // Three dots bouncing at the bottom while the agent works on cards. Gives up after two minutes in
 // case the "done" message never comes.
-#define BUSY_FRAME 70
+// Each frame redraws the whole face, so the dots move in a few big steps rather than many small
+// ones, and slower still once the agent has been at it a while.
+#define BUSY_FRAME 120
+#define BUSY_SLOW_AFTER 20000
+#define BUSY_SLOW_FRAME 300
 #define BUSY_MAX_MS 120000
 static AppTimer *s_busy_timer;
 static uint32_t s_busy_at;
@@ -1237,7 +1264,7 @@ static void busy_tick(void *ctx) {
   s_busy_timer = NULL;
   if (g.busy && ms_now() - s_busy_at > BUSY_MAX_MS) g.busy = false;
   ui_dirty();
-  if (g.busy) s_busy_timer = app_timer_register(BUSY_FRAME, busy_tick, NULL);
+  if (g.busy) s_busy_timer = app_timer_register(ms_now() - s_busy_at > BUSY_SLOW_AFTER ? BUSY_SLOW_FRAME : BUSY_FRAME, busy_tick, NULL);
 }
 
 void ui_busy(bool on) {
@@ -1255,7 +1282,7 @@ static void busy_draw(GContext *ctx) {
   graphics_fill_rect(ctx, GRect(cx - 19, by - 11, 38, 17), 8, GCornersAll);
   graphics_context_set_fill_color(ctx, ui_fg());
   for (int i = 0; i < 3; i++) {
-    int32_t a = (int32_t)(((t + (uint32_t)(2 - i) * 140) % 900) * TRIG_MAX_ANGLE / 900);
+    int32_t a = (int32_t)(((t + (uint32_t)(2 - i) * 200) % 1200) * TRIG_MAX_ANGLE / 1200);
     int32_t s = sin_lookup(a);
     int lift = s > 0 ? 6 * s / TRIG_MAX_RATIO : 0;   // up half the cycle, resting the other half
     graphics_fill_circle(ctx, GPoint(cx - 10 + i * 10, by - lift), 3);
@@ -1265,6 +1292,7 @@ static void busy_draw(GContext *ctx) {
 // ---- Canvas -------------------------------------------------------------------------------
 static void canvas_update(Layer *layer, GContext *ctx) {
   s_frame_need = 0;
+  s_frame_wait = 60000;
   graphics_context_set_fill_color(ctx, ui_bg());
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
   graphics_context_set_antialiased(ctx, true);
@@ -1282,6 +1310,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   busy_draw(ctx);
   menu_hint_draw(ctx);
   s_pass_len = s_frame_need;
+  s_wait = s_frame_wait;
   menu_draw(ctx);   // a pop-up over the face, which still shows around it
 }
 
@@ -1304,6 +1333,29 @@ static bool same_content(const Card *a, const Card *b) {
          !strcmp(a->title, b->title) && !strcmp(a->body, b->body) && !strcmp(a->items, b->items);
 }
 
+// Same text but for its numbers: "in 9 min" and "in 10 min", "leave 1:05" and "leave 1:10".
+// A card that only counts down is redrawn in place, without the refresh pop.
+static bool same_but_digits(const char *a, const char *b) {
+  for (;;) {
+    bool da = *a >= '0' && *a <= '9', db = *b >= '0' && *b <= '9';
+    if (da != db) return false;
+    if (da) {
+      while (*a >= '0' && *a <= '9') a++;
+      while (*b >= '0' && *b <= '9') b++;
+      continue;
+    }
+    if (*a != *b) return false;
+    if (!*a) return true;
+    a++; b++;
+  }
+}
+
+static bool only_numbers_changed(const Card *a, const Card *b) {
+  return a->kind == b->kind && a->value == b->value && a->icon == b->icon && a->color == b->color && a->photo == b->photo &&
+         a->size == b->size && a->kind != KIND_NAV && same_but_digits(a->title, b->title) &&
+         same_but_digits(a->body, b->body) && same_but_digits(a->items, b->items);
+}
+
 static GPoint rail_enter_from(GPoint to) {
   return geo.round ? GPoint(to.x + 40, to.y) : GPoint(to.x + 40, to.y);
 }
@@ -1320,6 +1372,7 @@ void ui_apply_layout(void) {
   // with cards that was already on its way when you dismissed them is ignored.
   if (g.dismissed && g.pending_count > 0 && ms_now() - g.dismissed_at < 3000) return;
   g.dismissed = false;
+  bool was_animating = g.animating;
   anim_snapshot();
   bool keep[MAX_SLOTS] = { false };
   bool full = false;
@@ -1354,8 +1407,8 @@ void ui_apply_layout(void) {
     if (!full) for (int j = 0; j < n; j++) if (order[j] == k) rail = beside[j];
     Card *c = find_live(p->id);
     if (c) {
-      bool moved = !grect_equal(&c->to, &rect);
-      bool changed = !same_content(c, p) || c->size != p->size;
+      bool moved = !grect_equal(&c->to, &rect) || !gpoint_equal(&c->rail_to, &rail);
+      bool changed = (!same_content(c, p) || c->size != p->size) && !only_numbers_changed(c, p);
       GRect from = c->to;
       GPoint rfrom = c->rail_to;
       *c = *p;
@@ -1383,6 +1436,7 @@ void ui_apply_layout(void) {
     keep[c - g.cards] = true;
   }
   exit_all_but(keep);
+  bool calm_was = g.calm;
   g.ctx = g.pending_ctx;
   g.rail_color = g.pending_rail_color;
   g.calm = g.pending_calm && !full && g.pending_count > 0;
@@ -1393,6 +1447,12 @@ void ui_apply_layout(void) {
   }
   g.time_mode_from = g.time_mode;
   g.time_mode = full ? 2 : g.pending_count == 0 ? 0 : g.calm ? 3 : 1;
+  // Nothing came, went, moved or changed beyond its numbers (a countdown ticking over): redraw
+  // once, with no animation and no new scroll pass. Most layouts the phone sends are like this.
+  bool quiet = !was_animating && g.time_mode == g.time_mode_from && g.calm == calm_was;
+  for (int i = 0; quiet && i < MAX_SLOTS; i++)
+    if (g.cards[i].used && g.cards[i].phase != PH_STATIC) quiet = false;
+  if (quiet) { ui_dirty(); return; }
   anim_start();
   scroll_pass(4000, true);   // after the cards have settled
 }
@@ -1425,8 +1485,8 @@ static void tick(struct tm *t, TimeUnits changed) {
       (t->tm_min == 0 || (g.cfg.hourly == 2 && t->tm_min == 30)))
     vibes_short_pulse();
   ui_dirty();
-  scroll_pass(1500, false);
-  comm_send_heartbeat();
+  if (t->tm_min % SCROLL_EVERY == 0) scroll_pass(1500, false);
+  comm_tick();
 }
 
 void ui_init(Window *w) {

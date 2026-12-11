@@ -143,6 +143,7 @@
       "evt",
       "evtArg",
       "area",
+      "hbEvery",
       "ctx",
       "count",
       "cid",

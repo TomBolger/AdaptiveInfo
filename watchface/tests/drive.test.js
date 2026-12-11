@@ -346,3 +346,21 @@ test('the next big map picture is fetched before the view needs it', () => {
   assert.equal(asked.length, 1);
   navmap.clear();
 });
+
+test('driving: the watch only hears what changed', () => {
+  const drive = require('../src/pkjs/drive');
+  const base = { navText: 'Turn left onto Main St', navDist: '0.3 mi', navRemain: '4.1 mi', navEta: 1800000000,
+                 navMan: 2, navThen: 0, navFlags: 0, navSpeed: '30 mph', navImg: 7, navX: 100, navY: 150, navHead: 0 };
+  const last = { msg: base, at: Date.now() };
+  assert.equal(drive.worthSending(base, null), true);
+  assert.equal(drive.worthSending(Object.assign({}, base), last), false);                 // stopped at a light
+  assert.equal(drive.worthSending(Object.assign({}, base, { navY: 149 }), last), false);  // a pixel: wait
+  assert.equal(drive.worthSending(Object.assign({}, base, { navY: 146 }), last), true);   // visibly moved
+  assert.equal(drive.worthSending(Object.assign({}, base, { navHead: 12 }), last), true); // turned
+  assert.equal(drive.worthSending(Object.assign({}, base, { navDist: '0.2 mi' }), last), true);
+  assert.equal(drive.worthSending(Object.assign({}, base, { navEta: base.navEta + 20 }), last), false);  // same minute
+  assert.equal(drive.worthSending(Object.assign({}, base, { navEta: base.navEta + 90 }), last), true);
+  assert.equal(drive.worthSending(Object.assign({}, base, { navSpeed: '31 mph' }), last), false);
+  assert.equal(drive.worthSending(Object.assign({}, base, { navSpeed: '31 mph' }), { msg: base, at: Date.now() - 5000 }), true);
+  assert.equal(drive.worthSending(Object.assign({}, base), { msg: base, at: Date.now() - 31000 }), true);
+});
