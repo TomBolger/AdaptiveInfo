@@ -28,7 +28,7 @@ button.ghost { background: transparent; color: var(--accent); border: 1px solid 
 .pill { display: inline-block; padding: 2px 10px; border-radius: 99px; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
 code, pre { font-size: 12px; }
 .swatch { width: 34px; height: 26px; border-radius: 7px; border: 1px solid rgba(128,128,128,.6); padding: 0; background-clip: padding-box; }
-.swatch.auto { background: repeating-linear-gradient(45deg, #ccc 0 5px, #fff 5px 10px); }
+.autotag { font-size: 12px; opacity: .6; margin-right: 8px; }
 .palette { display: none; grid-template-columns: repeat(8, 1fr); gap: 5px; padding: 6px 0 12px; }
 .palette.open { display: grid; }
 .palette button { height: 30px; border-radius: 6px; border: 1px solid rgba(128,128,128,.4); padding: 0; }
@@ -175,6 +175,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <div class="card">
   <div class="presets" id="presets"></div>
   <div id="colors"></div>
+  <p class="hint" id="railHint"></p>
 </div>
 
 <h2>With no cards</h2>
@@ -707,6 +708,10 @@ var COLORS = [
   ['minuteColor', 'Minutes', 'Text colour'],
   ['railColor', 'Rail', 'Follow what you\'re doing']
 ];
+// The rail's own colours when it follows what you're doing (src/pkjs/protocol.js CTX_COLOR).
+var RAIL_AUTO = [['#00AAFF', 'blue most of the time'], ['#AA00AA', 'purple at your desk'], ['#00AA00', 'green on a run'],
+  ['#00AA55', 'teal-green on a walk'], ['#0055FF', 'deep blue driving'], ['#55AAFF', 'light blue skiing'],
+  ['#FF5500', 'orange at a restaurant'], ['#5500AA', 'indigo asleep'], ['#FF0055', 'pink travelling']];
 var PRESETS = [
   ['Classic', '#FFFFFF', '', '', ''], ['Night', '#000000', '', '', ''],
   ['Ember', '#000000', '#FFAA00', '#FFFFFF', '#FF5500'], ['Mint', '#FFFFFF', '#00AA55', '#000000', '#00AA55'],
@@ -727,7 +732,7 @@ function buildLook() {
   var box = el('colors');
   COLORS.forEach(function (c) {
     var row = document.createElement('div'); row.className = 'row';
-    row.innerHTML = '<label>' + c[1] + '</label><button class="swatch" id="sw_' + c[0] + '"></button>';
+    row.innerHTML = '<label>' + c[1] + '</label><span class="autotag" id="at_' + c[0] + '"></span><button class="swatch" id="sw_' + c[0] + '"></button>';
     var pal = document.createElement('div'); pal.className = 'palette'; pal.id = 'pal_' + c[0];
     if (c[2]) { var a = document.createElement('button'); a.className = 'wide'; a.textContent = c[2]; a.onclick = function () { pick(c[0], ''); }; pal.appendChild(a); }
     PALETTE.forEach(function (hex) {
@@ -764,12 +769,17 @@ function pick(key, hex) {
 function renderLook(s) {
   COLORS.forEach(function (c) {
     var sw = el('sw_' + c[0]), v = s[c[0]] || '';
-    sw.className = 'swatch' + (v ? '' : ' auto');
-    sw.style.background = v || '';
+    // Automatic shows what you get: the text colour on this background, or the rail's colours.
+    var auto = c[0] === 'railColor' ? 'linear-gradient(90deg,' + RAIL_AUTO.map(function (r) { return r[0]; }).join(',') + ')'
+                                    : textOn(s.bgColor || '#FFFFFF');
+    sw.style.background = v || auto;
+    el('at_' + c[0]).textContent = v || !c[2] ? '' : 'Automatic';
     Array.prototype.forEach.call(el('pal_' + c[0]).querySelectorAll('[data-hex]'), function (b) {
       b.classList.toggle('sel', b.getAttribute('data-hex') === v.toUpperCase());
     });
   });
+  el('railHint').textContent = s.railColor ? '' : 'The rail follows what you\'re doing: ' +
+    RAIL_AUTO.map(function (r) { return r[1]; }).join(', ') + '. Pick a colour to keep it one colour.';
   [0, 1, 2].forEach(function (i) { el('w' + i).value = (s.widgets || [])[i] || 'none'; });
   // A sketch of the face with no cards: two lines of time beside the rail.
   var bg = s.bgColor || '#FFFFFF', fg = textOn(bg), rail = s.railColor || '#00AAFF';
