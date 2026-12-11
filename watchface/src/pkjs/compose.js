@@ -5,7 +5,7 @@ var P = require('./protocol');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
 var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
-           STEPS: 11, TRIP: 12, TRIP_WX: 13, INSIGHT: 14, NAV: 15, AGENT: 20, FEED: 30, SIGNAL: 40 };
+           STEPS: 11, TRIP: 12, TRIP_WX: 13, INSIGHT: 14, NAV: 15, AGENT: 20, FEED: 30, SIGNAL: 40, KNOW: 60 };
 
 // ---- formatting ------------------------------------------------------------------
 function clock(ms, twelve) {
@@ -315,6 +315,7 @@ var SIGNAL_COLOR = { alert: COLOR.red, rain: COLOR.cerulean, air: COLOR.orange, 
                      social: COLOR.folly, sleep: COLOR.indigo, nearby: COLOR.jaeger };
 var KEYS = require('./signals').KEYS;
 var ratings = require('./ratings');
+var knowledge = require('./knowledge');
 
 function signalCards(list) {
   return (list || []).map(function (x) {
@@ -328,6 +329,32 @@ function signalCards(list) {
   });
 }
 
+// What your assistant knows (knowledge.js): one card per item whose window is open. An item about a
+// calendar event becomes that event's card, with its countdown, instead of a second card about it.
+var KNOW_ICON = { event: ICON.CALENDAR, meeting: ICON.CALENDAR, flight: ICON.FLIGHT, travel: ICON.FLIGHT, trip: ICON.CAR,
+                  drive: ICON.CAR, bill: ICON.MONEY, payment: ICON.MONEY, money: ICON.MONEY, birthday: ICON.GIFT, gift: ICON.GIFT,
+                  person: ICON.GIFT, weather: ICON.CLOUD, ski: ICON.MOUNTAIN, run: ICON.RUN, food: ICON.FORK, reservation: ICON.FORK,
+                  deadline: ICON.CLOCK, reminder: ICON.CLOCK, school: ICON.BRIEFCASE, work: ICON.BRIEFCASE, home: ICON.HOME };
+var KNOW_PRIO = [0, 3, 4, 5.5, 7, 9];
+
+function knowledgeCards(list, joined, now, twelve) {
+  return (list || []).slice(0, 6).map(function (it, i) {
+    var kind = String(it.about || '').split(':')[0], e = joined[it.about];
+    var body = it.detail || it.why || '';
+    if (it.detail && it.why && (it.detail + ' · ' + it.why).length <= 160) body = it.detail + ' · ' + it.why;
+    var title = it.title;
+    if (e) title = (e.start <= now ? 'Now · ' : until(e.start, now) + ' · ') + e.title;
+    var n = (title + body).length;
+    var c = card({ id: ID.KNOW + i, size: n <= 40 ? SIZE.S : n <= 120 ? SIZE.M : SIZE.L, icon: e ? ICON.CALENDAR : KNOW_ICON[kind] || ICON.SPARK,
+                   color: e ? COLOR.folly : COLOR.purple, title: title, body: body,
+                   prio: Math.max(KNOW_PRIO[it.importance] || 5, e ? eventScore(e, now) : 0) - i * 0.01 });
+    c.type = 'know:' + it.about;
+    c.rate = 'know.' + kind;
+    c.about = it.about;
+    return c;
+  });
+}
+
 // Where signals may show: everywhere quiet enough for them; elsewhere only the urgent ones.
 var BUSY = [CTX.RUN, CTX.DRIVE, CTX.SKI, CTX.SLEEP];
 
@@ -337,6 +364,9 @@ function build(d) {
   var cards = [];
   function add(c) { if (c) cards.push(c); }
   var upcoming = (d.events || []).filter(function (e) { return e.end > now; });
+  // Items from your assistant about an event take that event's place in the calendar cards.
+  var known = d.knowledge || [], joined = {};
+  known.forEach(function (it) { var e = knowledge.eventFor(it, upcoming); if (e) { joined[it.about] = e; upcoming = upcoming.filter(function (x) { return x !== e; }); } });
 
   switch (d.ctx) {
     case CTX.DESK: {
@@ -348,7 +378,7 @@ function build(d) {
       var going = trip && tripEvent(d.trip, real);
       var rest = real.filter(function (e) { return e !== going; });
       if (rest.length) add(calendarCard(rest, now, twelve));
-      else if (!going) add(noMeetings(d.workEnd, now, twelve));
+      else if (!going && !Object.keys(joined).length) add(noMeetings(d.workEnd, now, twelve));
       add(trip);
       if (d.trip) add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp));
       add(insightCard(d.insight));
@@ -449,6 +479,8 @@ function build(d) {
     }
   }
   var urgentOnly = BUSY.indexOf(d.ctx) >= 0, R = d.ratings || {};
+  if (d.ctx !== CTX.SLEEP && !(d.ctx === CTX.DRIVE && d.drive))
+    knowledgeCards(known, joined, now, twelve).forEach(function (c) { if (!urgentOnly || c.prio >= 8) add(c); });
   // The agent's cards where you're busy (a run, the slopes, a restaurant): only what it rates 8+.
   if (d.ctx === CTX.RUN || d.ctx === CTX.SKI || d.ctx === CTX.VENUE)
     feedCards(d.feed, P.CTX_COLOR[d.ctx], null, imp).forEach(function (c) { if (c.prio >= 8) add(c); });

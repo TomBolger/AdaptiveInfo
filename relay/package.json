@@ -1,0 +1,11 @@
+{
+  "name": "adaptiveinfo-relay",
+  "private": true,
+  "type": "module",
+  "description": "Knowledge base and MCP connector between the AI that knows you and the AdaptiveInfo watchface",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "dev": "npx wrangler@4 dev",
+    "deploy": "npx wrangler@4 deploy"
+  }
+}

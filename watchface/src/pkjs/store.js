@@ -61,6 +61,8 @@ var DEFAULTS = {
   runLoopKm: 5,
   battery: 'normal',       // saver | normal | aggressive | custom (power.js)
   power: {},               // custom: each of power.js's knobs
+  relayUrl: '',            // the AdaptiveInfo relay (knowledge.js): where your assistant's knowledge arrives
+  relayShare: false,       // also tell the relay roughly where you are and what you're doing, for your assistant
   demo: false
 };
 

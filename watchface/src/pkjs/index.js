@@ -36,6 +36,7 @@ var notes = require('./notes');
 var talk = require('./talk');
 var gplaces = require('./gplaces');
 var power = require('./power');
+var knowledge = require('./knowledge');
 
 var CTX = P.CTX;
 
@@ -961,7 +962,8 @@ function render(force) {
     trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
     signals: s.signals === false ? [] : signals.collect(signalState()),
-    hidden: hiddenNow().map(function (h) { return h.key; })
+    hidden: hiddenNow().map(function (h) { return h.key; }),
+    knowledge: knowledge.active(knowledge.kb(), now())
   };
   S.lastData = data;
   var layout = dismissedFilter(composer.compose(data), ctx);
@@ -974,6 +976,21 @@ function render(force) {
   sendLayout(layout, force);
   sendPhoto(layout, force);
   sendAlts(alternatives(), force);
+}
+
+// The relay (knowledge.js): tell it what the watch shows (and, if you allow it, roughly where you
+// are), take what your assistant has learned since, and show it.
+function syncRelay(force) {
+  if (!knowledge.on()) return Promise.resolve(false);
+  var cards = [];
+  try { cards = (JSON.parse(S.lastLayout || '{}').cards || []).map(function (c) { return { title: c.title, body: c.body, about: c.about || '' }; }); } catch (e) {}
+  var ctx = S.decision.ctx;
+  var snap = { place: placeNow() || (ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ''),
+               moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still', situation: P.CTX_NAMES[ctx] || '' };
+  return knowledge.sync({ cards: cards, situation: P.CTX_NAMES[ctx] || '' }, snap, force).then(function (changed) {
+    if (changed) render();
+    return changed;
+  });
 }
 
 // After "Dismiss cards?" the face stays clear until there's a new reason for cards: a different
@@ -1034,6 +1051,7 @@ function beat(force) {
   }).then(function () {
     render();
     sendHb();
+    syncRelay(false);
   }).catch(function (e) {
     log('beat failed: ' + (e && e.message));
   }).then(function () {
@@ -1186,6 +1204,13 @@ function stopDemo() {
 }
 
 // ---- settings page ------------------------------------------------------------------------------------
+function relayStatus() {
+  var r = knowledge.status();
+  r.job = S.relayJob || null;
+  r.active = knowledge.active(knowledge.kb(), now()).map(function (it) { return it.about; });
+  return r;
+}
+
 function status() {
   var s = settings();
   var shown = JSON.parse(JSON.stringify(s));
@@ -1348,6 +1373,24 @@ if (typeof Pebble !== 'undefined') {
         case 'netTestGet':
           e.respond(S.netTest || {});
           return;
+        // Your assistant (knowledge.js): the relay's address is a setting; these show and change what's there.
+        case 'relay':
+          e.respond(relayStatus());
+          return;
+        case 'relayDo': {
+          var act = String(m.action || ''), job = null;
+          if (act === 'connector') job = knowledge.newConnector();
+          else if (act === 'sync') job = syncRelay(true);
+          else if (act === 'forget') job = knowledge.forget(String(m.id || ''));
+          else if (act === 'retire') job = knowledge.retire(String(m.about || ''));
+          else if (act === 'wipe') job = knowledge.wipe();
+          if (!job) { e.respond({ error: 'unknown action' }); return; }
+          S.relayJob = { pending: true, action: act };
+          job.then(function () { S.relayJob = { done: true, action: act }; render(); },
+                   function (err) { S.relayJob = { error: err.message, action: act }; });
+          e.respond(relayStatus());
+          return;
+        }
         case 'testAgent':
           agent.test().then(function (c) { S.agent.error = c.length ? null : 'empty answer'; })
             .catch(function (err) { S.agent.error = err.message; });

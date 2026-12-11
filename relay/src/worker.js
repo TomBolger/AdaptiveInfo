@@ -1,0 +1,153 @@
+// AdaptiveInfo relay: a Cloudflare Worker. One Durable Object per watch holds its knowledge base.
+//
+//   POST /mcp/<token>        the MCP connector you add to ChatGPT or Claude (the token is the secret)
+//   POST /v1/sync            the phone: send the screen, get the knowledge   (Authorization: Bearer <phone key>)
+//   POST /v1/connector       the phone: make or replace the connector token (the old one stops working)
+//   POST /v1/wipe            the phone: delete everything stored for this watch
+//
+// The phone key never leaves the phone and is never shown; the device's id is a hash of it. No API
+// keys, sign-ins or email ever come here: only the Collector's short summaries, which expire.
+
+import * as kb from './kb.js';
+import { handle } from './mcp.js';
+
+var MAX_BODY = 64 * 1024;
+
+function json(data, status, extra) {
+  return new Response(JSON.stringify(data), { status: status || 200, headers: Object.assign({ 'content-type': 'application/json', 'cache-control': 'no-store' }, extra || {}) });
+}
+
+async function sha256hex(s) {
+  var d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+}
+
+function randomHex(n) {
+  var a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return Array.from(a).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+}
+
+function same(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  var x = 0;
+  for (var i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return x === 0;
+}
+
+async function body(req) {
+  var t = await req.text();
+  if (t.length > MAX_BODY) throw new Error('too large');
+  return t ? JSON.parse(t) : {};
+}
+
+// Who is writing, from the caller's user agent: shown in settings next to each item.
+function collectorOf(req) {
+  var ua = (req.headers.get('user-agent') || '').toLowerCase();
+  if (ua.indexOf('openai') >= 0 || ua.indexOf('chatgpt') >= 0) return 'ChatGPT';
+  if (ua.indexOf('claude') >= 0 || ua.indexOf('anthropic') >= 0) return 'Claude';
+  if (ua.indexOf('gemini') >= 0 || ua.indexOf('google') >= 0) return 'Gemini';
+  return 'assistant';
+}
+
+// The Durable Object's storage, in the shape kb.js expects.
+function storeOf(storage) {
+  return {
+    get: function (k) { return storage.get(k); },
+    put: function (k, v) { return storage.put(k, v); },
+    delete: function (k) { return storage.delete(k); },
+    list: async function (prefix) {
+      var m = await storage.list(prefix ? { prefix: prefix } : {});
+      var out = [];
+      m.forEach(function (v, k) { out.push({ key: k, value: v }); });
+      return out;
+    }
+  };
+}
+
+export class Watch {
+  constructor(state, env) { this.state = state; this.store = storeOf(state.storage); }
+
+  async fetch(req) {
+    var url = new URL(req.url), op = url.pathname.slice('/do/'.length), now = Date.now(), store = this.store;
+    var input = req.method === 'POST' ? await req.json() : {};
+    var m = await kb.meta(store);
+
+    if (op === 'phone') {             // every phone call proves the phone key
+      if (!m.keyHash) { m.keyHash = input.keyHash; await store.put('meta', m); }
+      if (!same(m.keyHash, input.keyHash)) return json({ error: 'wrong key' }, 403);
+      var a = input.action;
+      if (a === 'sync') {
+        await kb.setScreen(store, input.screen, input.share ? input.snapshot : null, now);
+        var meta = await kb.meta(store);
+        if (input.since != null && input.since === meta.rev) return json({ rev: meta.rev, same: true, connector: !!meta.tokenHash });
+        var k = await kb.knowledge(store, now);
+        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: !!meta.tokenHash });
+      }
+      if (a === 'connector') {
+        var secret = randomHex(18);
+        m.tokenHash = await sha256hex(secret);
+        await store.put('meta', m);
+        return json({ secret: secret });
+      }
+      if (a === 'forget') return json(await kb.forget(store, input.id));
+      if (a === 'retire') return json(await kb.upsert(store, [{ about: input.about, done: true }], 'phone', now));
+      if (a === 'wipe') { await kb.wipe(store); await store.put('meta', { rev: m.rev + 1, keyHash: m.keyHash }); return json({ wiped: true }); }
+      return json({ error: 'unknown action' }, 400);
+    }
+
+    if (op === 'mcp') {
+      if (!m.tokenHash || !same(m.tokenHash, await sha256hex(input.secret || ''))) return json({ error: 'unknown connector' }, 404);
+      var reply = await handle(input.message, store, { now: function () { return Date.now(); }, collector: input.collector });
+      return reply ? json(reply) : new Response(null, { status: 202 });
+    }
+    return json({ error: 'not found' }, 404);
+  }
+}
+
+function watchFor(env, id) { return env.WATCH.get(env.WATCH.idFromName(id)); }
+
+async function forward(env, id, op, payload) {
+  return watchFor(env, id).fetch('https://watch/do/' + op, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export default {
+  async fetch(req, env) {
+    var url = new URL(req.url), path = url.pathname;
+    try {
+      if (path === '/' || path === '') {
+        return new Response('AdaptiveInfo relay. Add your connector URL from the watchface settings to ChatGPT or Claude.\n', { headers: { 'content-type': 'text/plain' } });
+      }
+
+      var mm = /^\/mcp\/([a-f0-9]{24})\.([a-f0-9]{36})\/?$/.exec(path);
+      if (mm) {
+        if (req.method === 'GET') return new Response('This MCP server does not stream; POST JSON-RPC here.', { status: 405, headers: { allow: 'POST' } });
+        if (req.method === 'DELETE') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+        if (req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+        var msg;
+        try { msg = await body(req); } catch (e) { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
+        if (Array.isArray(msg)) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batches are not supported' } }, 400);
+        return forward(env, mm[1], 'mcp', { secret: mm[2], message: msg, collector: collectorOf(req) });
+      }
+
+      var pm = /^\/v1\/(sync|connector|forget|retire|wipe)$/.exec(path);
+      if (pm && req.method === 'POST') {
+        var auth = req.headers.get('authorization') || '', key = auth.replace(/^Bearer\s+/i, '');
+        if (!/^[a-f0-9]{48,128}$/.test(key)) return json({ error: 'missing phone key' }, 401);
+        var id = (await sha256hex('device:' + key)).slice(0, 24);
+        var input = await body(req);
+        input.action = pm[1];
+        input.keyHash = await sha256hex('key:' + key);
+        var r = await forward(env, id, 'phone', input);
+        if (pm[1] === 'connector' && r.status === 200) {
+          var j = await r.json();
+          return json({ url: url.origin + '/mcp/' + id + '.' + j.secret });
+        }
+        return r;
+      }
+      return json({ error: 'not found' }, 404);
+    } catch (e) {
+      return json({ error: 'relay error' }, 500);
+    }
+  }
+};

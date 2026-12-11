@@ -265,6 +265,37 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
   </div>
 </div>
 
+<h2>Your assistant (ChatGPT, Claude…)</h2>
+<div class="card">
+  <p class="hint">Let the AI that already knows you keep the face informed. It reads your email, calendar and what it remembers about
+    you, then stores short notes for your watch on the AdaptiveInfo relay: <i>"REI package arrives today, signature needed"</i>,
+    <i>"Dentist: bring the new insurance card"</i>. The face turns them into cards at the right time and place. Your keys and
+    sign-ins never go to the relay; only these short notes do, and they expire within a week.</p>
+  <div class="stack">
+    <label for="relayUrl"><b>Relay address</b></label>
+    <input type="text" id="relayUrl" placeholder="https://adaptiveinfo-relay.example.workers.dev" autocomplete="off" spellcheck="false">
+  </div>
+  <div class="row"><label for="relayShare">Also tell it roughly where I am and what I'm doing (home, work, driving…)</label><input type="checkbox" id="relayShare"></div>
+  <div class="stack">
+    <span><button class="ghost" id="relayConnector">Make a connector link</button> <button class="ghost" id="relaySync">Check now</button></span>
+    <p class="hint" id="relayState">—</p>
+    <div id="relayLinkBox" style="display:none">
+      <p class="hint"><b>1.</b> In ChatGPT (Settings, Apps &amp; Connectors, Create) or Claude (Settings, Connectors, Add custom connector), add
+        this link. Treat it like a password: anyone with it can write to your watch. <i>Make a connector link</i> again cuts the old one off.</p>
+      <textarea id="relayLink" rows="2" readonly></textarea>
+      <button class="ghost" id="copyRelayLink">Copy link</button>
+      <p class="hint"><b>2.</b> Make a scheduled task there that runs every 30 minutes (or as often as it allows) with this prompt:</p>
+      <textarea id="relayPrompt" rows="7" readonly></textarea>
+      <button class="ghost" id="copyRelayPrompt">Copy prompt</button> <span id="relayCopied" class="hint"></span>
+    </div>
+  </div>
+  <details>
+    <summary class="hint"><b>What it has told the face</b></summary>
+    <div id="relayItems" class="hint"></div>
+    <p class="hint"><button class="ghost" id="relayWipe">Delete everything on the relay</button></p>
+  </details>
+</div>
+
 <h2>Contexts</h2>
 <div class="card" id="contexts"></div>
 
@@ -359,7 +390,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'checkinMin'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'checkinMin', 'relayUrl', 'relayShare'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -838,12 +869,72 @@ el('showTrace').onclick = function () {
 };
 el('forget').onclick = function () { send({ type: 'forget' }); };
 
+
+// ---- your assistant (the relay) ----
+var RELAY_PROMPT = 'Use the AdaptiveInfo watch connector. First call get_knowledge. Then review my calendar, my recent email, and what you ' +
+  'know about me, and keep the watch\'s knowledge current for the next 48 hours with upsert_items: deliveries, travel, bills and deadlines, ' +
+  'things to bring or do for an event, changed plans. Keep each item\'s "about" key the same across runs, and retire anything stale with ' +
+  'done: true. Use remember for lasting facts about me that change what is useful on my watch. If nothing changed, change nothing. ' +
+  'Do not reply with a summary.';
+el('relayPrompt').value = RELAY_PROMPT;
+function ago(t) { if (!t) return 'never'; var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; }
+function renderRelay(r) {
+  if (!r) return;
+  var t = !r.on ? 'Set the relay address to start.' : 'Last check ' + ago(r.lastSync) + ' · ' + (r.items || []).length + ' items, ' + (r.notes || []).length + ' notes';
+  if (r.on && r.error) t += ' · problem: ' + r.error;
+  if (r.job && r.job.pending) t = 'Working…';
+  else if (r.job && r.job.error) t += ' · ' + r.job.error;
+  el('relayState').textContent = t;
+  if (r.connector) { el('relayLinkBox').style.display = 'block'; if (el('relayLink') !== document.activeElement) el('relayLink').value = r.connector; }
+  var act = r.active || [];
+  var rows = (r.items || []).map(function (it) {
+    var when = (it.from ? new Date(it.from).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '–' : 'until ') +
+      new Date(it.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    return '<div class="note"><span><b>' + esc(it.title) + '</b>' + (act.indexOf(it.about) >= 0 ? ' <span class="pill">now</span>' : '') +
+      (it.detail ? '<br>' + esc(it.detail) : '') + '<br><small>' + esc(when) + ' · importance ' + it.importance + (it.by ? ' · from ' + esc(it.by) : '') +
+      '</small></span><button data-about="' + esc(it.about) + '" title="Remove">×</button></div>';
+  }).concat((r.notes || []).map(function (n) {
+    return '<div class="note"><span>' + esc(n.text) + (n.by ? ' <small>(' + esc(n.by) + ')</small>' : '') + '</span><button data-note="' + esc(n.id) + '" title="Forget">×</button></div>';
+  }));
+  el('relayItems').innerHTML = rows.join('') || 'Nothing yet.';
+  Array.prototype.forEach.call(el('relayItems').querySelectorAll('button'), function (b) {
+    b.onclick = function () {
+      var a = b.getAttribute('data-about'), n = b.getAttribute('data-note');
+      relayDo(a ? { action: 'retire', about: a } : { action: 'forget', id: n });
+    };
+  });
+}
+function loadRelay() { return Pebble.sendMessage('pkjs', { type: 'relay' }).then(function (r) { renderRelay(r); return r; }); }
+function relayDo(m) {
+  m.type = 'relayDo';
+  Pebble.sendMessage('pkjs', m).then(function (r) {
+    renderRelay(r);
+    var tries = 0;
+    (function poll() {
+      loadRelay().then(function (x) { if (x && x.job && x.job.pending && tries++ < 30) setTimeout(poll, 700); });
+    })();
+  });
+}
+el('relayConnector').onclick = function () {
+  if (el('relayLink').value && !confirm('Make a new link? The one your assistant has now will stop working.')) return;
+  relayDo({ action: 'connector' });
+};
+el('relaySync').onclick = function () { relayDo({ action: 'sync' }); };
+el('relayWipe').onclick = function () { if (confirm('Delete everything your assistant stored for this watch, and its connector link?')) relayDo({ action: 'wipe' }); };
+function copyFrom(id) {
+  var box = el(id); box.select();
+  try { document.execCommand('copy'); el('relayCopied').textContent = 'Copied'; } catch (e) { el('relayCopied').textContent = 'Select and copy it'; }
+}
+el('copyRelayLink').onclick = function () { copyFrom('relayLink'); };
+el('copyRelayPrompt').onclick = function () { copyFrom('relayPrompt'); };
+
 Pebble.addEventListener('ready', function (e) {
   if (e.target !== 'pkjs') return;
+  loadRelay();
   el('conn').textContent = 'Live: changes apply straight away.';
   send({ type: 'get' });
   loadChats();
-  setInterval(function () { send({ type: 'get' }); if (!chatBusy) loadChats(); }, 15000);
+  setInterval(function () { send({ type: 'get' }); if (!chatBusy) loadChats(); loadRelay(); }, 15000);
 });
 </script>
 </body>

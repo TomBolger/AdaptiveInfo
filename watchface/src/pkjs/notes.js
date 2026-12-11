@@ -31,9 +31,16 @@ function remove(what) {
 }
 
 // For a prompt: "Notes about me: a; b; c" or ''.
+// Your own answers, then what your assistant knows (knowledge.js): its notes about you, and what it
+// says matters in the next day or two, which the face already shows as cards of its own.
 function prompt() {
-  var list = all();
-  return list.length ? ' Notes about me (from my answers): ' + list.map(function (n) { return n.text; }).join('; ') + '.' : '';
+  var list = all(), out = '';
+  if (list.length) out += ' Notes about me (from my answers): ' + list.map(function (n) { return n.text; }).join('; ') + '.';
+  var k = require('./knowledge').kb();
+  if (k.notes && k.notes.length) out += ' What my assistant knows about me: ' + k.notes.map(function (n) { return n.text; }).join('; ') + '.';
+  if (k.items && k.items.length) out += ' Already on the face from my assistant (do not repeat): ' +
+    k.items.slice(0, 12).map(function (it) { return it.title; }).join('; ') + '.';
+  return out;
 }
 
 module.exports = { all: all, add: add, remove: remove, prompt: prompt };
