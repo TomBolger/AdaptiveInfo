@@ -288,8 +288,8 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
       <textarea id="docPrompt" rows="8" readonly></textarea>
       <button class="ghost" id="copyDocPrompt">Copy prompt</button>
       <p class="hint"><b>2.</b> Open script.google.com, make a new project and paste in
-        <i>Collector.gs</i> from the AdaptiveInfo repository (relay/apps-script). Under Project Settings, Script properties, add
-        <i>DOC_ID</i> (the long part of the Doc's address) and <i>INGEST_URL</i> with this Collector link. Then run <i>install</i> once.
+        <i>Collector.gs</i> from the AdaptiveInfo repository (relay/apps-script). At its top, put the Doc's id (the long part of its
+        address) between the quotes of <i>DOC_ID</i>, and this Collector link between the quotes of <i>INGEST_URL</i>. Then run <i>install</i> once.
         Treat the link like a password: anyone with it can write to your watch.</p>
       <textarea id="relayIngest" rows="2" readonly></textarea>
       <button class="ghost" id="copyRelayIngest">Copy Collector link</button>
