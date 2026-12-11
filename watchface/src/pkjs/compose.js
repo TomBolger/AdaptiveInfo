@@ -164,11 +164,19 @@ function nextEventCard(events, now, twelve) {
                 body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: eventScore(e, now) });
 }
 
-function agendaCard(events, now, twelve) {
-  var list = (events || []).slice(0, 5);
-  if (!list.length) return card({ rate: 'agenda', id: ID.AGENDA, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.purple, title: 'Today', body: 'No more meetings', prio: 5 });
-  return card({ rate: 'agenda', id: ID.AGENDA, kind: KIND.LIST, size: SIZE.L, icon: ICON.CALENDAR, color: COLOR.purple, title: 'Later today',
-                items: items(list.map(function (e) { return [e.title, clock(e.start, twelve)]; })), prio: 7, fallback: SIZE.M });
+// Your calendar at the desk, in one card: the next event alone, or, with more to come, the next
+// one's countdown over the list of them all (two in two rows, up to four in three), so there's
+// never a next-event card and a half-empty "later today" card side by side.
+function calendarCard(events, now, twelve) {
+  var list = (events || []).slice(0, 4);
+  if (list.length < 2) return nextEventCard(list, now, twelve);
+  var e = list[0], live = e.start <= now;
+  var c = card({ rate: 'next', id: ID.NEXT, kind: KIND.LIST, size: list.length <= 2 ? SIZE.M : SIZE.L, icon: ICON.CALENDAR,
+                 color: COLOR.folly, title: live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now),
+                 items: items(list.map(function (x) { return [x.title, x.start <= now ? 'now' : clock(x.start, twelve)]; })),
+                 prio: Math.max(7, eventScore(e, now)), fallback: SIZE.M });
+  c.also = ['agenda'];
+  return c;
 }
 
 function noMeetings(workEnd, now, twelve) {
@@ -308,9 +316,7 @@ function build(d) {
       var eod = new Date(now); eod.setHours(23, 59, 59, 999);
       var real = upcoming.filter(function (e) { return e.end - e.start < 4 * 3600000 && e.start <= eod.getTime(); });
       var trip = tripCard(d.trip, d.map, now, twelve);
-      if (real.length) add(nextEventCard(real, now, twelve));
-      if (!trip) add(real.length ? agendaCard(real.slice(1), now, twelve) : noMeetings(d.workEnd, now, twelve));
-      else if (!real.length) add(noMeetings(d.workEnd, now, twelve));
+      add(real.length ? calendarCard(real, now, twelve) : noMeetings(d.workEnd, now, twelve));
       add(trip);
       if (d.trip) add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp));
       add(insightCard(d.insight));

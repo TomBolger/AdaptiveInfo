@@ -1,7 +1,22 @@
 // XMLHttpRequest only: iOS PebbleKit JS has no fetch(). Timeouts by hand (no xhr.timeout there).
 
+// A dropped connection (no answer at all, not an HTTP error) is tried once more after 1.5 s for
+// GETs, and for POSTs that say retry (stateless APIs). The error says how long it took and any
+// status the phone saw, which tells a blocked host (fails at once) from a dropped line.
 function request(method, url, opts) {
   opts = opts || {};
+  var tries = opts.retry != null ? opts.retry : method === 'GET' ? 1 : 0;
+  function attempt() {
+    return once(method, url, opts).catch(function (e) {
+      if (!e.network || tries-- <= 0) throw e;
+      return new Promise(function (ok) { setTimeout(ok, 1500); }).then(attempt);
+    });
+  }
+  return attempt();
+}
+
+function once(method, url, opts) {
+  var t0 = Date.now();
   return new Promise(function (resolve, reject) {
     var xhr = new XMLHttpRequest();
     var done = false;
@@ -38,7 +53,12 @@ function request(method, url, opts) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      reject(new Error('network error ' + url.split('?')[0]));
+      var st = 0;
+      try { st = xhr.status; } catch (e) {}
+      var err = new Error('network error ' + url.split('?')[0] + ' (after ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s' +
+                          (st ? ', HTTP ' + st : '') + ')');
+      err.network = true;
+      reject(err);
     };
     xhr.send(opts.body == null ? null : opts.body);
   });
@@ -50,7 +70,7 @@ function postJson(url, body, opts) {
   opts = opts || {};
   var headers = opts.headers || {};
   headers['Content-Type'] = 'application/json';
-  return request('POST', url, { headers: headers, body: JSON.stringify(body), timeoutMs: opts.timeoutMs });
+  return request('POST', url, { headers: headers, body: JSON.stringify(body), timeoutMs: opts.timeoutMs, retry: opts.retry });
 }
 
 function postForm(url, fields, opts) {

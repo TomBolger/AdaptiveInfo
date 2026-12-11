@@ -34,7 +34,7 @@ function google(from, to, departMs, key) {
   };
   if (departMs && departMs > Date.now() + 60000) body.departureTime = new Date(departMs).toISOString();
   return net.postJson('https://routes.googleapis.com/directions/v2:computeRoutes', body, {
-    timeoutMs: 20000,
+    timeoutMs: 20000, retry: 1,
     headers: {
       'X-Goog-Api-Key': key,
       'X-Goog-FieldMask': 'routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,' +

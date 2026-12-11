@@ -79,7 +79,7 @@ function textOf(parts) { return (parts || []).map(function (p) { return p.text |
 // The provider's own error message ("invalid x-api-key", "model not found") beats "HTTP 400".
 function apiPost(who, url, body, headers, timeoutMs) {
   headers['Content-Type'] = 'application/json';
-  return busy.track(net.request('POST', url, { headers: headers, body: JSON.stringify(body), timeoutMs: timeoutMs, full: true })).then(function (r) {
+  return busy.track(net.request('POST', url, { headers: headers, body: JSON.stringify(body), timeoutMs: timeoutMs, full: true, retry: 1 })).then(function (r) {
     var j = null;
     try { j = JSON.parse(r.text); } catch (e) {}
     if (r.status >= 200 && r.status < 300 && j) return j;

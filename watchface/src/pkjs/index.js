@@ -21,6 +21,7 @@ var planner = require('./planner');
 var mygemini = require('./mygemini');
 var ratings = require('./ratings');
 var staticmap = require('./staticmap');
+var nettest = require('./nettest');
 var drive = require('./drive');
 var feed = require('./feed');
 var demo = require('./demo');
@@ -1231,6 +1232,16 @@ if (typeof Pebble !== 'undefined') {
           feed.forget(true);
           maybeFeed(true);
           e.respond(status());
+          return;
+        case 'netTest':     // "Test connections"
+          if (!S.netTest || !S.netTest.pending) {
+            S.netTest = { pending: true };
+            nettest.run().then(function (list) { S.netTest = { list: list, at: now() }; });
+          }
+          e.respond(S.netTest);
+          return;
+        case 'netTestGet':
+          e.respond(S.netTest || {});
           return;
         case 'testAgent':
           agent.test().then(function (c) { S.agent.error = c.length ? null : 'empty answer'; })

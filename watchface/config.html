@@ -101,6 +101,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <h2>Right now</h2>
 <div class="card status" id="now">—</div>
+<div class="stack"><span><button class="ghost" id="netTest">Test connections</button></span><div id="netResult" class="hint"></div></div>
 
 <h2>The agent</h2>
 <div class="card">
@@ -747,6 +748,16 @@ el('copyImport').onclick = function () {
 el('testAgent').onclick = function () {
   el('agentStatus').textContent = 'Testing…';
   send({ type: 'testAgent' }).then(function () { [6000, 20000, 45000].forEach(function (ms) { setTimeout(function () { send({ type: 'get' }); }, ms); }); });
+};
+el('netTest').onclick = function () {
+  el('netResult').textContent = 'Testing…';
+  function show(r) {
+    if (!r || r.pending) { setTimeout(function () { send({ type: 'netTestGet' }).then(show); }, 1500); return; }
+    el('netResult').innerHTML = (r.list || []).map(function (x) {
+      return (x.ok ? '✓ ' : '✗ ') + '<b>' + esc(x.name) + '</b>: ' + esc(x.detail) + ' · ' + (x.ms / 1000).toFixed(1) + ' s';
+    }).join('<br>') || 'No answer';
+  }
+  send({ type: 'netTest' }).then(show);
 };
 el('showTrace').onclick = function () {
   send({ type: 'trace' }).then(function (r) { var p = el('trace'); p.style.display = 'block'; p.textContent = JSON.stringify(r, null, 1); });

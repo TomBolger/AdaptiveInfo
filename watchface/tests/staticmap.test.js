@@ -86,3 +86,18 @@ test('the trip card shows the picture when there is one', () => {
   const map = C.compose(sc.data).cards.find(c => c.kind === 3);
   assert.equal(map.value, -3);
 });
+
+test('at the desk your calendar is one card, beside the trip', () => {
+  const now = Date.now(), scenes = [...Array(demo.count).keys()].map(i => demo.scene(i, now));
+  const d = scenes.find(s => s.name === 'School run').data;
+  const h = 3600000;
+  d.events = [{ title: 'Standup', start: now + 0.3 * h, end: now + 0.5 * h }, { title: 'Design review', start: now + 1 * h, end: now + 1.5 * h },
+              { title: 'Pick up Sam', start: now + 2 * h, end: now + 2.5 * h }];
+  const cards = C.compose(d).cards;
+  const cal = cards.filter(c => c.icon === 2 || c.rate === 'next' || c.rate === 'agenda' || c.rate === 'free');
+  assert.equal(cal.length, 1);
+  assert.equal(cal[0].kind, 2);                    // a list
+  assert.equal(cal[0].items.split('\n').length, 3);
+  assert.match(cal[0].title, /^Next · /);
+  assert.ok(cards.some(c => c.kind === 3));        // the trip's map
+});
