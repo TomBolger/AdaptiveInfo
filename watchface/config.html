@@ -70,6 +70,11 @@ details.card > summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
 .note { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(128,128,128,.18); font-size: 14px; }
 .note span { flex: 1; }
 .note button { width: 30px; height: 28px; padding: 0; background: transparent; color: inherit; border: 1px solid rgba(128,128,128,.45); }
+.seg { display: flex; gap: 6px; padding: 12px 0 6px; }
+.seg button { flex: 1; background: transparent; color: var(--accent); border: 1px solid var(--accent); font-weight: 600; padding: 9px 4px; }
+.seg button.sel { background: var(--accent); color: #fff; }
+select.pw { max-width: 48%; }
+details.more > summary { padding: 10px 0; color: var(--accent); font-weight: 600; cursor: pointer; }
 pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; background: rgba(128,128,128,.12); padding: 8px; border-radius: 8px; }
 </style>
 </head>
@@ -123,6 +128,33 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
       <option value="120">2 hours</option><option value="240">4 hours</option></select></div>
   <p class="hint" id="checkinInfo"></p>
   <span><button class="ghost" id="checkinNow">Check in now</button></span>
+</div>
+
+<h2>Battery</h2>
+<div class="card">
+  <div class="seg" id="batterySeg">
+    <button data-p="saver">Battery saver</button><button data-p="normal">Normal</button><button data-p="aggressive">Aggressive</button>
+  </div>
+  <p class="hint" id="batteryHint"></p>
+  <details class="more" id="powerBox">
+    <summary>More options</summary>
+    <p class="hint">Change any of these and the profile becomes <i>Custom</i>; pick a profile above to go back.</p>
+    <div class="row"><label for="pw_hbStill">Watch checks in with the phone while you sit still (on the move, or with something
+      coming up, it's every minute)</label><select id="pw_hbStill" class="pw"><option value="1">every minute</option><option value="2">2 minutes</option>
+      <option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></div>
+    <div class="row"><label for="pw_scrollEvery">Scroll text too long for its card</label><select id="pw_scrollEvery" class="pw">
+      <option value="1">every minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option>
+      <option value="15">15 minutes</option><option value="0">never</option></select></div>
+    <div class="row"><label for="pw_countdown">Countdowns ("in 25 min")</label><select id="pw_countdown" class="pw">
+      <option value="exact">every minute</option><option value="steps">by the minute when close</option>
+      <option value="coarse">5-minute steps</option></select></div>
+    <div class="row"><label for="pw_mapRefresh">Driving map pictures (with a Maps key)</label><select id="pw_mapRefresh" class="pw">
+      <option value="often">often (turn sooner)</option><option value="normal">normal</option><option value="rarely">rarely (fewest)</option></select></div>
+    <div class="row"><label for="pw_puck">Your position on the driving map</label><select id="pw_puck" class="pw">
+      <option value="every">every change</option><option value="normal">when it visibly moves</option><option value="saver">less often</option></select></div>
+    <div class="row"><label for="pw_fixStill">GPS fix while you sit still (the phone's battery)</label><select id="pw_fixStill" class="pw">
+      <option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></div>
+  </details>
 </div>
 
 <svg id="preview" width="180" height="180" viewBox="0 0 260 260"></svg>
@@ -188,10 +220,13 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 <div class="card">
   <p class="hint">A shake turns the backlight on and shows "Shake for menu". Shake again to open it: with cards up,
     <i>New cards?</i>, then <i>Chat with the agent?</i>, then <i>Dismiss cards?</i>; with none, <i>Show cards?</i> then
-    <i>Chat with the agent?</i>; while driving, <i>Chat with the agent?</i> then <i>Stop directions?</i>. Shake for yes, wait for no.
+    <i>Chat with the agent?</i>; while driving, <i>Exit driving mode?</i>, <i>Chat with the agent?</i> and <i>Stop directions?</i>.
+    After you leave driving mode it stays off for the rest of the trip; while the face still thinks you're driving, the menu starts
+    with <i>Driving mode?</i> to bring it back. Shake for yes, wait for no.
     Dismissed cards stay away until there's a new reason for cards (somewhere new, an event coming up, a trip).</p>
   <p class="hint"><b>Chat with the agent</b>: it asks up to three yes/no questions about what's on screen ("Going out for lunch?",
     "Is the recipe card useful now?") and acts on your answers: a route, a card taken away for a while, a note about you.
+    While driving, a calendar event with a place that's on now or within the hour is always its first question.
     It writes the questions while the menu opens, with your quick model below, so there's little waiting.</p>
   <div class="row"><label for="vibe">Buzz when you choose</label><input type="checkbox" id="vibe"></div>
   <div class="row"><label for="voiceOn">Also offer <i>Speak to the agent?</i> (dictation, experimental: the watch may not allow it on a watchface)</label><input type="checkbox" id="voiceOn"></div>
@@ -374,6 +409,7 @@ function render(st) {
   renderRatings(st);
   renderModels(st);
   renderCheckin(st);
+  renderPower(st);
   el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' + (st.agent.provider ? ' (' + st.agent.provider + ')' : '') : '');
 }
 
@@ -385,6 +421,34 @@ FIELDS.forEach(function (f) {
     if (f === 'checkinMin') v = Number(v);
     var patch = {}; patch[f] = v;
     send({ type: 'set', patch: patch });
+  };
+});
+
+// ---- battery profiles (src/pkjs/power.js) ----------------------------------------------------
+var POWER_HINT = {
+  saver: 'Fewest wake-ups: the watch checks in every 10 minutes while you sit still, long text scrolls every 15, driving maps change least often.',
+  normal: 'Up to date when it matters (on the move, something coming up), easy on the battery the rest of the time.',
+  aggressive: 'Freshest everything: check-ins every minute, countdowns to the minute, the driving map follows every move. Uses the most battery.',
+  custom: 'Custom: your own mix, below.'
+};
+function renderPower(st) {
+  var p = st.power || {}, name = p.profile || 'normal';
+  Array.prototype.forEach.call(el('batterySeg').children, function (b) { b.className = b.getAttribute('data-p') === name ? 'sel' : ''; });
+  el('batteryHint').textContent = POWER_HINT[name] || '';
+  Array.prototype.forEach.call(document.querySelectorAll('select.pw'), function (sel) {
+    if (sel !== document.activeElement) sel.value = String(p[sel.id.slice(3)]);
+  });
+}
+Array.prototype.forEach.call(el('batterySeg').children, function (b) {
+  b.onclick = function () { send({ type: 'set', patch: { battery: b.getAttribute('data-p') } }); };
+});
+Array.prototype.forEach.call(document.querySelectorAll('select.pw'), function (sel) {
+  sel.onchange = function () {
+    var mine = {}, p = (state && state.power) || {};
+    Object.keys((state && state.choices) || {}).forEach(function (k) { mine[k] = p[k]; });
+    var v = sel.value, k = sel.id.slice(3);
+    mine[k] = /^\d+$/.test(v) ? Number(v) : v;
+    send({ type: 'set', patch: { battery: 'custom', power: mine } });
   };
 });
 

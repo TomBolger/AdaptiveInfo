@@ -17,12 +17,17 @@ function clock(ms, twelve) {
   return h + (m ? ':' + mm : '') + ap;
 }
 
+// How countdowns tick (the battery profile): 'exact', 'steps' or 'coarse'.
+var countdown = 'steps';
+function setCountdown(mode) { countdown = mode === 'exact' || mode === 'coarse' ? mode : 'steps'; }
+
 function until(ms, now) {
   var min = Math.round((ms - now) / 60000);
   if (min <= 0) return 'now';
   // Every minute only when it's close; further off, steps of 5 and then 15 minutes. Each new
   // number is a new layout for the watch to draw, so a countdown an hour away needn't tick.
-  if (min >= 20) min = min < 60 ? Math.round(min / 5) * 5 : Math.round(min / 15) * 15;
+  var near = countdown === 'coarse' ? 5 : 20;
+  if (countdown !== 'exact' && min >= near) min = min < 60 ? Math.round(min / 5) * 5 : Math.round(min / 15) * 15;
   if (min < 60) return 'in ' + min + ' min';
   var h = Math.floor(min / 60), r = min % 60;
   return 'in ' + h + 'h' + (r ? ' ' + r + 'm' : '');
@@ -655,5 +660,5 @@ function compose(d) {
   return { ctx: d.ctx, railColor: P.CTX_COLOR[d.ctx] || COLOR.cerulean, calm: quiet, cards: cards };
 }
 
-module.exports = { compose: compose, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
+module.exports = { setCountdown: setCountdown, compose: compose, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
                    CALM_BELOW: CALM_BELOW, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };

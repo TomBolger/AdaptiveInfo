@@ -35,6 +35,7 @@ var chats = require('./chats');
 var notes = require('./notes');
 var talk = require('./talk');
 var gplaces = require('./gplaces');
+var power = require('./power');
 
 var CTX = P.CTX;
 
@@ -77,7 +78,8 @@ function sendCfg() {
     bg: P.hex(s.bgColor) || P.rgb(3, 3, 3), railFixed: P.hex(s.railColor),
     status: s.statusIcons ? 1 : 0, btVibe: s.btVibe ? 1 : 0,
     hourly: s.hourlyVibe === 'hour' ? 1 : s.hourlyVibe === 'half' ? 2 : 0,
-    restful: s.restfulSleep ? 1 : 0, metric: units.imperial() ? 0 : 1, voiceOn: s.voiceOn ? 1 : 0
+    restful: s.restfulSleep ? 1 : 0, metric: units.imperial() ? 0 : 1, voiceOn: s.voiceOn ? 1 : 0,
+    scrollEvery: power.resolve(s).scrollEvery
   };
   var keys = require('message_keys');
   for (var i = 0; i < 3; i++) msg[keys.widget + i] = P.WIDGET[(s.widgets || [])[i]] || 0;
@@ -155,7 +157,8 @@ function sendAlts(names, force) {
 
 // How often the watch should send its heartbeat, in minutes. Every minute whenever something could
 // change soon: on the move, a trip or an event coming up, just arrived somewhere. Sitting still for a
-// while, every 3 minutes; an hour or more in one place, every 5; asleep, every 10. Steps on the watch
+// while, every few minutes (the battery profile says how many; more after an hour in one place);
+// asleep, every 10. Steps on the watch
 // bring it back to every minute by themselves, so walking off is never missed.
 function hbEvery() {
   if (settings().demo || moving() || drive.active() || S.cadence > 20 || leavingSoon()) return 1;
@@ -164,8 +167,9 @@ function hbEvery() {
   if (S.arrived) return 1;
   var still = dwellMin();
   if (!S.dwell || still < 10) return 1;
-  if (S.decision.ctx === CTX.SLEEP) return 10;
-  return still < 60 ? 3 : 5;
+  var p = power.resolve(settings());
+  if (S.decision.ctx === CTX.SLEEP) return Math.max(10, p.hbStill);
+  return still < 60 ? p.hbStill : power.hbLong(p);
 }
 
 function sendHb(force) {
@@ -620,7 +624,8 @@ function startDrive() {
       }, 6000);
     },
     roads: function () { return S.roads; },
-    roadName: nearestRoadName
+    roadName: nearestRoadName,
+    tune: power.drive(power.resolve(s)).tune, puck: power.drive(power.resolve(s)).puck
   });
   S.lastImg = 'drive';
   S.driveDestTried = 0;
@@ -748,7 +753,7 @@ function goTo(p) {
 
 var SETTABLE = {
   feed: 'bool', signals: 'bool', voiceOn: 'bool', idleCards: ['none', 'weather', 'next', 'both'],
-  workStart: [0, 23], workEnd: [0, 23], stepGoal: [1000, 50000], runLoopKm: [1, 42]
+  workStart: [0, 23], workEnd: [0, 23], stepGoal: [1000, 50000], runLoopKm: [1, 42], battery: ['saver', 'normal', 'aggressive']
 };
 
 // One change from the agent (a shake-menu answer or a tool call). Returns what it did, in a sentence.
@@ -1012,7 +1017,7 @@ function beat(force) {
   S.working = true;
   S.beat++;
   mygemini.keepAlive();   // keeps the Gemini sign-in fresh between questions
-  var wantFix = force || !S.pos || moving() || leavingSoon() || stale(S.pos.t, 4.5) || dwellMin() >= 2 && dwellMin() < 6;
+  var wantFix = force || !S.pos || moving() || leavingSoon() || stale(S.pos.t, power.resolve(settings()).fixStill - 0.5) || dwellMin() >= 2 && dwellMin() < 6;
   var fixP = wantFix ? geo.getPosition(moving()).catch(function (e) { log(e.message); return null; }) : Promise.resolve(null);
   fixP.then(function (fix) {
     updatePosition(fix);
@@ -1186,7 +1191,7 @@ function status() {
   var shown = JSON.parse(JSON.stringify(s));
   shown.myGeminiCookies = '';   // the sign-in never goes back to the page
   return {
-    settings: shown, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardTypes: ratings.list(),
+    settings: shown, power: power.resolve(s), profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardTypes: ratings.list(),
     ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
     speed: S.speed, cadence: S.cadence, steps: S.steps,
@@ -1204,6 +1209,8 @@ function status() {
 
 function applySettings(prev) {
   var s = settings();
+  if (drive.active()) drive.setTune(power.drive(power.resolve(s)));
+  composer.setCountdown(power.resolve(s).countdown);
   sendCfg();
   sendRail(true);
   if (s.demo && !prev.demo) startDemo();
@@ -1217,6 +1224,7 @@ if (typeof Pebble !== 'undefined') {
     units.start();
     calendar.start();
     calendar.onChange(function () { if (!settings().demo) render(); });
+    composer.setCountdown(power.resolve(settings()).countdown);
     sendCfg();
     if (settings().demo) startDemo();
     else beat(true);

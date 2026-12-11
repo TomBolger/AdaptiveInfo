@@ -607,7 +607,6 @@ static int line(GContext *ctx, GRect rc, int y, const char *s, const char *font,
 // frame buffer, so a line can slide half out of view instead of popping. While every text is
 // holding still (the waits at the start and end) no frames are drawn: one timer to the next move.
 #define SCROLL_FRAME 50     // ms between frames while gliding
-#define SCROLL_EVERY 5      // minutes between passes when nothing changes
 #define SCROLL_V 20         // px a second, up
 #define SCROLL_VX 34        // px a second, sideways
 #define HOLD_START 1600
@@ -1485,7 +1484,7 @@ static void tick(struct tm *t, TimeUnits changed) {
       (t->tm_min == 0 || (g.cfg.hourly == 2 && t->tm_min == 30)))
     vibes_short_pulse();
   ui_dirty();
-  if (t->tm_min % SCROLL_EVERY == 0) scroll_pass(1500, false);
+  if (g.cfg.scroll_every && t->tm_min % g.cfg.scroll_every == 0) scroll_pass(1500, false);
   comm_tick();
 }
 

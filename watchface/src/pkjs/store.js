@@ -59,6 +59,8 @@ var DEFAULTS = {
   myGeminiChats: 'delete', // the chats its questions start: 'delete' after each answer, 'temporary', or 'keep'
   myGeminiCookies: '',     // pasted gemini.google.com cookies; never shown back in settings
   runLoopKm: 5,
+  battery: 'normal',       // saver | normal | aggressive | custom (power.js)
+  power: {},               // custom: each of power.js's knobs
   demo: false
 };
 

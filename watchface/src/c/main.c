@@ -20,7 +20,7 @@ static void load_settings(void) {
     .font = 0, .hours_bold = true, .minutes_bold = true, .leading_zero = false, .hours24 = 0, .ampm = true, .align = 0,
     .hour_color = 0, .minute_color = 0, .bg_color = GColorWhiteARGB8, .rail_fixed = 0,
     .widgets = { W_WEATHER, W_DATE, W_BATTERY }, .status = true,
-    .bt_vibe = true, .hourly = 0, .restful = false, .metric = false,
+    .bt_vibe = true, .hourly = 0, .restful = false, .metric = false, .scroll_every = 5,
   };
   if (persist_exists(SETTINGS_KEY) && persist_get_size(SETTINGS_KEY) == (int)sizeof g.cfg)
     persist_read_data(SETTINGS_KEY, &g.cfg, sizeof g.cfg);

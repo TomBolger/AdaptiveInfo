@@ -123,6 +123,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       c->restful = i32(it, MESSAGE_KEY_restful, c->restful);
       c->metric = i32(it, MESSAGE_KEY_metric, c->metric);
       c->voice = i32(it, MESSAGE_KEY_voiceOn, c->voice);
+      c->scroll_every = i32(it, MESSAGE_KEY_scrollEvery, c->scroll_every);
       settings_save();
       time_t now = time(NULL);
       clock_update(localtime(&now));   // leading zero may have changed

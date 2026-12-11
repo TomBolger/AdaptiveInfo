@@ -122,6 +122,7 @@ typedef struct {
   bool restful;         // sleep widget counts restful sleep only
   bool metric;
   bool voice;           // offer dictation in the shake menu (experimental)
+  uint8_t scroll_every; // minutes between passes of long text (battery profile); 0 never
 } Settings;
 
 typedef struct {

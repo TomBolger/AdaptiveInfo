@@ -233,7 +233,7 @@ function sendState(s) {
   } else if (h && st.vecPos) {
     msg.navHead = Math.round(((h.heading - st.vecHead) % 360 + 360) % 360);   // the vector map is turned to vecHead
   }
-  if (!worthSending(msg, st.sent)) return;
+  if (!worthSending(msg, st.sent, st.o.puck)) return;
   st.sent = { msg: msg, at: Date.now() };
   sender.send(msg, 'nav', { front: true });
 }
@@ -242,16 +242,18 @@ function sendState(s) {
 // What you read (the turn, distances, the arrival time to the minute, alerts, a new picture) goes at
 // once; the puck and the speed go when they've visibly changed, or every few seconds. Stopped at a
 // light, nothing is sent at all.
-function worthSending(m, last) {
+var PUCK = { px: 3, head: 10, sec: 4 };
+function worthSending(m, last, puck) {
   if (!last) return true;
+  var k = puck || PUCK;
   var p = last.msg, age = Date.now() - last.at;
   if (m.navText !== p.navText || m.navDist !== p.navDist || m.navRemain !== p.navRemain || m.navMan !== p.navMan ||
       m.navThen !== p.navThen || m.navFlags !== p.navFlags || m.navImg !== p.navImg ||
       Math.floor(m.navEta / 60) !== Math.floor(p.navEta / 60)) return true;
   var dPuck = Math.abs(m.navX - p.navX) + Math.abs(m.navY - p.navY), dHead = angle(m.navHead, p.navHead);
-  if (dPuck >= 3 || dHead >= 10) return true;
+  if (dPuck >= k.px || dHead >= k.head) return true;
   if (dPuck === 0 && dHead === 0 && m.navSpeed === p.navSpeed) return age >= 30000;   // now and then all the same
-  return age >= 4000;
+  return age >= k.sec * 1000;
 }
 
 function zoomFor() {
@@ -295,7 +297,10 @@ function pictureOk(sh, pk, L, z, heading, speed, lat, tune) {
   return m.top + L.hide > lead && m.left > sideNeed && m.right > sideNeed && m.bottom >= 0;
 }
 
-var TUNE = { ahead: 150, side: 48, turn: 30, lead: 12 };
+var TUNE = { ahead: 150, side: 48, turn: 30, lead: 12, vecSec: 6, vecM: 100 };
+
+// The battery profile changed while driving (power.js drive()).
+function setTune(t) { if (st) { st.o.tune = t.tune; st.o.puck = t.puck; } }
 
 function maybeMap() {
   var h = here();
@@ -369,7 +374,8 @@ function sendPicture(pic, id, done, fail) {
 var VEC_RADIUS = 450;
 function vectorMap(h) {
   var moved = st.vecPos ? mgeo.haversine(st.vecPos, h.pos) : Infinity;
-  if (Date.now() - st.vecAt < 6000 || (moved < 100 && angle(st.vecHead, h.heading) < 20)) return;
+  var tune = Object.assign({}, TUNE, st.o.tune || {});
+  if (Date.now() - st.vecAt < tune.vecSec * 1000 || (moved < tune.vecM && angle(st.vecHead, h.heading) < 20)) return;
   st.vecAt = Date.now();
   st.vecPos = h.pos;
   st.vecHead = h.heading;
@@ -404,5 +410,5 @@ function clearDest() {
   sendState(freeState());
 }
 
-module.exports = { worthSending: worthSending, pictureOk: pictureOk, margins: margins, pictureSizes: pictureSizes, start: start, stop: stop, active: active, setDest: setDest, clearDest: clearDest, feed: feed, status: status, dest: dest,
+module.exports = { setTune: setTune, worthSending: worthSending, pictureOk: pictureOk, margins: margins, pictureSizes: pictureSizes, start: start, stop: stop, active: active, setDest: setDest, clearDest: clearDest, feed: feed, status: status, dest: dest,
                    layout: layout, _st: function () { return st; } };
