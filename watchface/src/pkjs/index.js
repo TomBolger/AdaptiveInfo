@@ -121,7 +121,8 @@ function sendLayout(layout, force) {
   var key = JSON.stringify(layout);
   if (!force && key === S.lastLayout) return;
   S.lastLayout = key;
-  var msgs = [{ cmd: P.CMD.BEGIN, ctx: layout.ctx, count: layout.cards.length, railColor: layout.railColor, calm: layout.calm ? 1 : 0 }];
+  var msgs = [{ cmd: P.CMD.BEGIN, ctx: layout.ctx, count: layout.cards.length, railColor: layout.railColor, calm: layout.calm ? 1 : 0,
+               driveOff: layout.driveOff ? 1 : 0 }];
   layout.cards.forEach(function (c) {
     msgs.push({ cmd: P.CMD.CARD, cid: c.id, kind: c.kind, size: c.size, col: c.col, row: c.row, icon: c.icon,
                 color: c.color, value: c.value, title: c.title, body: c.body, items: c.items, photo: c.photo || 0 });
@@ -274,6 +275,16 @@ function decide() {
     sig.enabled = Object.assign({}, s.contexts, { drive: false });
     sig.arrived = true;
   }
+  // "Exit driving mode?": no driving view for the rest of this trip, unless you ask for it again
+  // ("Driving mode?", offered while it looks like you're driving). The trip is over once you've
+  // stayed put for a quarter of an hour.
+  if (S.driveOff && dwellMin() >= 15 && !(S.speed > 1)) S.driveOff = null;
+  S.driveWanted = false;
+  if (S.driveOff) {
+    S.driveWanted = context.candidates(sig).some(function (c) { return c[0] === CTX.DRIVE; });
+    sig.enabled = Object.assign({}, sig.enabled, { drive: false });
+    sig.noDrive = true;
+  }
   var before = S.decision.ctx;
   S.decision = context.step(S.ctxState, sig);
   if (S.decision.ctx !== before) onContextChange(before, S.decision.ctx);
@@ -286,7 +297,7 @@ function onContextChange(from, to) {
   else if (drive.active()) { drive.stop(); S.lastImg = ''; S.lastMap = ''; }
   if (to === CTX.RUN && !S.run) S.run = { startedAt: now(), distM: 0, trail: S.pos ? [{ lat: S.pos.lat, lon: S.pos.lon }] : [], startSteps: S.steps };
   if (to !== CTX.RUN && from === CTX.RUN) { S.run = null; S.route = null; S.routeTried = false; }
-  if (from === CTX.DRIVE && to !== CTX.DRIVE && S.pos) {
+  if (from === CTX.DRIVE && to !== CTX.DRIVE && S.pos && !S.driveOff) {   // parked (not: you left driving mode on the way)
     store.setJson(PARKED, { pos: { lat: S.pos.lat, lon: S.pos.lon }, at: now() });
     var arrivedAt = S.driveTo && geo.distance(S.driveTo, S.pos) < 300 ? S.driveTo.name : '';
     trips.record({ lat: S.pos.lat, lon: S.pos.lon }, now(), arrivedAt);   // learn where you drive to
@@ -686,15 +697,31 @@ function knownPlaces() {
                             places: saved, heading: S.heading });
 }
 
+// The calendar event you're most likely driving to: one with a place, starting within the hour
+// (soonest first), or else one going on now.
+function eventNow() {
+  var t = now(), list = calendar.upcoming(t, 60 * 60000).filter(function (e) { return e.location; });
+  return list.filter(function (e) { return e.start >= t; })[0] || list[0] || null;
+}
+
 function screen() {
-  var driving = drive.active(), d = driving ? drive.dest() : null;
+  var driving = drive.active(), d = driving ? drive.dest() : null, im = units.imperial();
   var ev = calendar.upcoming(now(), 6 * 3600000).filter(function (e) { return e.start > now(); })[0];
+  var en = eventNow(), day = new Date(now());
+  var endOfDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+  S.askEvent = en;
   return {
     time: new Date().toString().slice(0, 21), ctx: P.CTX_NAMES[S.decision.ctx], why: S.decision.reason,
+    hour: day.getHours(), weekday: day.getDay() >= 1 && day.getDay() <= 5,
     driving: driving, dest: d ? { name: d.name, guess: !!d.guess, why: d.why || '' } : null,
     cards: driving ? [] : screenCards(),
-    places: knownPlaces().slice(0, driving ? 6 : 4),
-    next: ev ? composer.fmt.clock(ev.start, units.imperial()) + ' ' + ev.title + (ev.location ? ' at ' + ev.location : '') : '',
+    places: knownPlaces().filter(function (p) { return p.name !== 'unnamed stop'; }).slice(0, driving ? 8 : 4),
+    next: ev ? composer.fmt.clock(ev.start, im) + ' ' + ev.title + (ev.location ? ' at ' + ev.location : '') : '',
+    event: en ? { title: en.title, location: en.location, now: en.start <= now(),
+                  when: en.start <= now() ? 'on now' : composer.fmt.clock(en.start, im) } : null,
+    today: calendar.upcoming(now(), endOfDay - now()).slice(0, 5).map(function (e) {
+      return composer.fmt.clock(e.start, im) + '-' + composer.fmt.clock(e.end, im) + ' ' + e.title + (e.location ? ' @ ' + e.location : '');
+    }),
     hidden: hiddenNow().map(function (h) { return h.title; })
   };
 }
@@ -728,6 +755,17 @@ var SETTABLE = {
 function act(a, cards) {
   var s = settings(), patch = {};
   if ('go' in a) {
+    if (a.go === '@event') {   // "Going to <your calendar event>?": yes
+      var e = S.askEvent;
+      if (!e) return '';
+      var title = e.title.slice(0, 30);
+      if (S.driveEvent && S.driveEvent.id === e.id && S.driveEvent.pos) return goTo({ name: S.driveEvent.name, lat: S.driveEvent.pos.lat, lon: S.driveEvent.pos.lon });
+      destination({ to: e.location }).then(function (d) {
+        S.driveEvent = { id: e.id, name: d.name || title, pos: d.pos };
+        chats.note('chat', goTo({ name: title, lat: d.pos.lat, lon: d.pos.lon }));
+      }).catch(function (err) { chats.note('chat', 'Couldn\'t find ' + e.location + ': ' + err.message); });
+      return 'Finding ' + title + '.';
+    }
     if (!a.go) {
       if (drive.active()) { driveTo(null); return 'No route: just the map.'; }
       S.nextDest = { none: true, until: now() + 2 * 3600000 };
@@ -922,6 +960,7 @@ function render(force) {
   };
   S.lastData = data;
   var layout = dismissedFilter(composer.compose(data), ctx);
+  layout.driveOff = !!S.driveWanted;   // the shake menu offers "Driving mode?"
   ratings.saw(layout.cards, now());
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
   if (hasMap) sendMap(m.bytes, force);
@@ -1023,6 +1062,21 @@ function onEvent(evt, arg, payload) {
     case P.EVT.CANCEL:
       talk.cancel();
       break;
+    case P.EVT.DRIVE_OFF:   // "Exit driving mode?"
+      S.driveOff = { at: now() };
+      chats.note('drive', 'You turned driving mode off from the shake menu.');
+      decide();
+      render(true);
+      break;
+    case P.EVT.DRIVE_ON: {   // "Driving mode?"
+      S.driveOff = null;
+      var was = S.decision.ctx;
+      context.force(S.ctxState, CTX.DRIVE, now());
+      S.decision = Object.assign({}, S.decision, { ctx: CTX.DRIVE, reason: 'you asked for driving mode' });
+      if (was !== CTX.DRIVE) onContextChange(was, CTX.DRIVE);
+      render(true);
+      break;
+    }
     case P.EVT.NODEST:   // "Stop directions?"
       driveTo(null);
       chats.note('drive', 'You stopped the directions from the shake menu.');

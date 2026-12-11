@@ -6,7 +6,8 @@
 // short arming delay) for "yes", wait for "no". Doing nothing is always safe.
 //
 // With cards up: New cards? / Chat with the agent? / Dismiss cards?. With none: Show cards? /
-// Chat?. Over a full-screen view (driving): Chat? first, and Stop directions? while routed.
+// Chat?. Driving: Exit driving mode? first, then Chat? and Stop directions? while routed. After
+// you've left driving mode, while the phone still thinks you're driving: Driving mode? first.
 // "Chat" hands the menu to the agent: it asks a few yes/no questions of its own (CMD_ASK), each
 // answered the same way, while bouncing dots show it thinking, and ends with what it did.
 // The pop-up sits in the middle with its timer ring round it; the face shows around the edge.
@@ -21,12 +22,13 @@
 #define POP_MS 220
 
 typedef enum { M_IDLE, M_PROMPT, M_WAIT, M_QUESTION, M_SAY } MenuState;
-typedef enum { A_NEW, A_DISMISS, A_SHOW, A_CHAT, A_NODEST, A_VOICE } Action;
+typedef enum { A_NEW, A_DISMISS, A_SHOW, A_CHAT, A_NODEST, A_VOICE, A_DRIVE_OFF, A_DRIVE_ON } Action;
 
 typedef struct { Action action; uint8_t icon; const char *text; } Prompt;
 
 static MenuState s_state;
-static Prompt s_prompts[4];
+#define MAX_PROMPTS 5
+static Prompt s_prompts[MAX_PROMPTS];
 static int s_count, s_index;
 static uint32_t s_shown_at, s_last_tap, s_woke_at;
 static AppTimer *s_timer, *s_wake_timer;
@@ -118,6 +120,8 @@ static bool voice_ok(void) {
 static void open_menu(void) {
   s_count = 0;
   bool full = full_view();
+  if (g.ctx == CTX_DRIVE) s_prompts[s_count++] = (Prompt){ A_DRIVE_OFF, ICON_CAR, "Exit driving mode?" };
+  else if (g.drive_wanted) s_prompts[s_count++] = (Prompt){ A_DRIVE_ON, ICON_CAR, "Driving mode?" };
   if (full) {
     s_prompts[s_count++] = (Prompt){ A_CHAT, ICON_SPARK, "Chat with the agent?" };
     if (routed()) s_prompts[s_count++] = (Prompt){ A_NODEST, ICON_CAR, "Stop directions?" };
@@ -129,7 +133,7 @@ static void open_menu(void) {
     s_prompts[s_count++] = (Prompt){ A_SHOW, ICON_SPARK, "Show cards?" };
     s_prompts[s_count++] = (Prompt){ A_CHAT, ICON_SPARK, "Chat with the agent?" };
   }
-  if (voice_ok() && s_count < 4) s_prompts[s_count++] = (Prompt){ A_VOICE, ICON_SPARK, "Speak to the agent?" };
+  if (voice_ok() && s_count < MAX_PROMPTS) s_prompts[s_count++] = (Prompt){ A_VOICE, ICON_SPARK, "Speak to the agent?" };
   comm_send_event(EVT_MENU, full ? 1 : 0);   // the phone gets its questions ready meanwhile
   show(0);
 }
@@ -163,6 +167,8 @@ static void confirm(void) {
     case A_DISMISS: close_menu(); ui_dismiss_all(); comm_send_event(EVT_DISMISS, 0); break;
     case A_SHOW: close_menu(); ui_restore(); comm_send_event(EVT_RESTORE, 0); break;
     case A_NODEST: close_menu(); comm_send_event(EVT_NODEST, 0); break;
+    case A_DRIVE_OFF: close_menu(); comm_send_event(EVT_DRIVE_OFF, 0); break;
+    case A_DRIVE_ON: close_menu(); g.drive_wanted = false; comm_send_event(EVT_DRIVE_ON, 0); break;
     case A_CHAT: comm_send_event(EVT_ASK, 0); enter(M_WAIT); break;
     case A_VOICE:
 #if defined(PBL_MICROPHONE)

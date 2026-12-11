@@ -48,6 +48,9 @@ function describe(sc) {
     }).join('; ') + '.');
   }
   if (sc.next) lines.push('Next on my calendar: ' + sc.next + '.');
+  if (sc.today && sc.today.length) lines.push('The rest of my day: ' + sc.today.join('; ') + '.');
+  if (sc.driving && sc.event) lines.push('Already asked: "Going to ' + sc.event.title + '?" (my calendar event at ' + sc.event.location +
+    ', ' + sc.event.when + '). I said no, so don\'t ask about it again; ask about where else I might be going.');
   if (sc.hidden && sc.hidden.length) lines.push('Hidden for now: ' + sc.hidden.join(', ') + '.');
   var n = notes.prompt().trim();
   if (n) lines.push(n);
@@ -63,6 +66,10 @@ var TREE_SYSTEM = [
   'You run the shake menu of a smartwatch face that picks cards for its wearer and guesses where they drive.',
   'The wearer can only answer yes (a shake) or no (doing nothing), so you ask yes/no questions and then act.',
   'Ask the fewest questions that would make the face more useful right now: where I am driving, or whether a card on screen is useful.',
+  'Driving with no confirmed destination: ask about the places I am most likely going, most likely first, up to 3 in a row (a "no" moves on to the next guess;',
+  'give up only after your guesses). Pick from my places, my calendar, my notes and where I often go at this time; places ahead of me first.',
+  'Home and Work are not automatic: ask about Work only when it fits (a weekday morning or a work event, and I am not coming from there),',
+  'Home only when it fits (evening, the end of my day, nothing else on my calendar); never both by reflex. Never the place I just left.',
   'Reply with JSON only: one tree. A node is {"q":"question","icon":"<' + ICONS.join('|') + '>","yes":<node>,"no":<node>};',
   'an end is {"do":[actions],"say":"what you did"}; a node may also carry "do", done on reaching it, before its question.',
   'Rules: at most ' + MAX_QUESTIONS + ' questions on any path, usually 1 or 2. Each question at most 40 characters, plain words, answerable by yes or no,',
@@ -99,12 +106,22 @@ function clean(node, depth) {
   return out;
 }
 
+// Home and Work only when the time suits them (the rules' version of what the agent is told).
+function fits(p, sc) {
+  if (sc.hour == null) return true;
+  if (p.name === 'Work') return sc.weekday && sc.hour >= 6 && sc.hour < 14;
+  if (p.name === 'Home') return sc.hour >= 15 || sc.hour < 6 || !sc.weekday;
+  return true;
+}
+
 // No AI, or it's slow: ask about the guess and the likely places, or about the cards.
 function ruleTree(sc) {
   var qs = [], end;
   if (sc.driving) {
-    if (sc.dest && sc.dest.guess) qs.push({ q: 'Going to ' + sc.dest.name + '?', icon: 'car', go: sc.dest.name });
-    (sc.places || []).filter(function (p) { return p.ahead !== false && (!sc.dest || p.name !== sc.dest.name); })
+    var asked = sc.event ? sc.event.title : null;
+    if (sc.dest && sc.dest.guess && sc.dest.name !== asked) qs.push({ q: 'Going to ' + sc.dest.name + '?', icon: 'car', go: sc.dest.name });
+    (sc.places || []).filter(function (p) { return p.ahead !== false && (!sc.dest || p.name !== sc.dest.name) && fits(p, sc); })
+      .sort(function (a, b) { return (b.nearNow ? 1 : 0) - (a.nearNow ? 1 : 0); })
       .slice(0, MAX_QUESTIONS - qs.length).forEach(function (p) { qs.push({ q: 'Going to ' + p.name + '?', icon: p.name === 'Home' ? 'home' : 'car', go: p.name }); });
     if (!qs.length && sc.dest) qs.push({ q: 'Keep the route to ' + sc.dest.name + '?', icon: 'car', go: sc.dest.name });
     if (!qs.length) return { say: 'No guesses: just the map' };
@@ -124,7 +141,7 @@ function ruleTree(sc) {
 }
 
 function signature(sc) {
-  return JSON.stringify([sc.ctx, sc.driving, sc.dest && sc.dest.name, sc.cards.map(function (c) { return c.title; })]);
+  return JSON.stringify([sc.ctx, sc.driving, sc.dest && sc.dest.name, sc.event && sc.event.title, sc.cards.map(function (c) { return c.title; })]);
 }
 
 function deadline(p, ms) {
@@ -137,12 +154,20 @@ function deadline(p, ms) {
 var prepared = null;   // { sig, at, promise, used, source, error }
 var conv = null;       // the conversation on the watch now: { token, chatId, nodes, did }
 
+// While driving, a calendar event with a place that's on now or within the hour is always the
+// first question; whatever the agent (or the rules) ask comes after a "no".
+function withEvent(sc, tree) {
+  if (!sc.driving || !sc.event) return tree;
+  var t = sc.event.title.length > 26 ? sc.event.title.slice(0, 25) + '…' : sc.event.title;
+  return { q: 'Going to ' + t + '?', icon: 'calendar', yes: { do: [{ go: '@event' }] }, no: tree };
+}
+
 // The menu opened: get the questions ready while it shows "New cards?".
 function prepare() {
   var sc = env.screen(), sig = signature(sc);
   if (prepared && prepared.sig === sig && !prepared.used && Date.now() - prepared.at < 10 * 60000) return prepared.promise;
   // Card numbers mean the cards as they were when you opened the menu, even after one is hidden.
-  var p = { sig: sig, at: Date.now(), used: false, source: 'rules', cards: sc.cards }, rules = ruleTree(sc);
+  var p = { sig: sig, at: Date.now(), used: false, source: 'rules', cards: sc.cards }, rules = withEvent(sc, ruleTree(sc));
   if (!agent.ready()) p.promise = Promise.resolve(rules);
   else {
     p.promise = deadline(agent.turn(TREE_SYSTEM, [{ role: 'user', parts: [{ text: describe(sc) }] }], [],
@@ -151,7 +176,7 @@ function prepare() {
         var obj = agent.extractJson(agent.textOf(c.parts));
         if (!obj || !(obj.q || obj.do || obj.say)) throw new Error('no questions in the answer');
         p.source = agent.name();
-        return clean(obj, 0);
+        return withEvent(sc, clean(obj, 0));
       })
       .catch(function (e) { p.error = e.message; return rules; });
   }
@@ -316,4 +341,4 @@ function status() {
 }
 
 module.exports = { init: init, prepare: prepare, begin: begin, answer: answer, cancel: cancel, chat: chat, voice: voice,
-                   status: status, describe: describe, ruleTree: ruleTree, clean: clean, TREE_SYSTEM: TREE_SYSTEM };
+                   status: status, describe: describe, ruleTree: ruleTree, withEvent: withEvent, clean: clean, TREE_SYSTEM: TREE_SYSTEM };

@@ -117,3 +117,24 @@ test('the settings chat uses tools, then says what it changed', async () => {
   await talk.chat('thanks', { chatId: r.chatId });
   assert.equal(bodies[2].messages.length, 3);
 });
+
+test('shake menu while driving: the calendar event first, then places that fit the time', () => {
+  const places = [{ name: 'Home', ahead: true, km: 3 }, { name: 'Work', ahead: true, km: 5 }, { name: 'Gym', ahead: true, km: 2, nearNow: true }];
+  // a weekday evening: no Work, the gym (often around now) before Home
+  const ev = { driving: true, hour: 18, weekday: true, places: places, cards: [] };
+  let t = talk.ruleTree(ev);
+  assert.equal(t.q, 'Going to Gym?');
+  assert.equal(t.no.q, 'Going to Home?');
+  assert.ok(!JSON.stringify(t).includes('Work'));
+  // a weekday morning: Work, not Home
+  t = talk.ruleTree(Object.assign({}, ev, { hour: 8 }));
+  assert.ok(JSON.stringify(t).includes('Work') && !JSON.stringify(t).includes('Home'));
+  // an event with a place in the next hour always comes first
+  const sc = Object.assign({}, ev, { event: { title: 'Dentist', location: '12 Main St', when: '6:30' } });
+  t = talk.withEvent(sc, talk.ruleTree(sc));
+  assert.equal(t.q, 'Going to Dentist?');
+  assert.deepEqual(t.yes.do, [{ go: '@event' }]);
+  assert.equal(t.no.q, 'Going to Gym?');
+  // not driving: no event question
+  assert.equal(talk.withEvent(Object.assign({}, sc, { driving: false }), { say: 'x' }).say, 'x');
+});

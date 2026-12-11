@@ -39,7 +39,7 @@ function candidates(sig) {
 function needed(from, to, sig) {
   if (to === CTX.SLEEP || from === CTX.IDLE) return 1;
   if (to === CTX.DRIVE && sig && sig.speed > 13) return 1;   // nearly 50 km/h: you're not walking
-  if (from === CTX.DRIVE && sig && sig.arrived) return 1;   // you're there: straight back to cards
+  if (from === CTX.DRIVE && sig && (sig.arrived || sig.noDrive)) return 1;   // you're there, or said so: straight back to cards
   if (from === CTX.DRIVE) return 3;          // red lights, traffic
   if (to === CTX.RUN || to === CTX.DRIVE) return 2;
   return 2;
@@ -88,6 +88,14 @@ function distanceApprox(a, b) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
+// Straight to ctx now (you asked for it from the shake menu); the signals carry on from there.
+function force(state, ctx, now) {
+  state.ctx = ctx;
+  state.since = now;
+  state.candidate = null; state.streak = 0;
+  state.override = null;
+}
+
 function setOverride(state, ctx, now, pos, minutes) {
   state.override = { ctx: ctx, until: now + (minutes || 45) * 60000, pos: pos || null };
   state.ctx = ctx;
@@ -95,4 +103,4 @@ function setOverride(state, ctx, now, pos, minutes) {
   state.candidate = null; state.streak = 0;
 }
 
-module.exports = { newState: newState, step: step, candidates: candidates, setOverride: setOverride, ACT_RUN: ACT_RUN, ACT_WALK: ACT_WALK, ACT_SLEEP: ACT_SLEEP };
+module.exports = { newState: newState, step: step, force: force, candidates: candidates, setOverride: setOverride, ACT_RUN: ACT_RUN, ACT_WALK: ACT_WALK, ACT_SLEEP: ACT_SLEEP };

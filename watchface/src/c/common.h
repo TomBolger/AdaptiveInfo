@@ -39,6 +39,8 @@ enum {
   EVT_VOICE = 11,   // voice: what you said (dictation)
   EVT_CANCEL = 12,  // the conversation was closed before the agent answered
   EVT_AREA = 13,    // the trip card's open area: evtArg x | y<<8 | w<<16 | h<<24 in the card, `area` w | h<<10 of the card
+  EVT_DRIVE_OFF = 14,   // "Exit driving mode?": no driving view until you ask for it again
+  EVT_DRIVE_ON = 15,    // "Driving mode?": back to the driving view
 };
 
 // Contexts (rail colour/behaviour hints; keep in sync with src/pkjs/protocol.js)
@@ -131,7 +133,8 @@ typedef struct {
   int pending_count;
   uint8_t ctx, pending_ctx;
   uint8_t rail_color, pending_rail_color;
-  bool calm, pending_calm;        // the calm main screen: one card under a bigger clock
+  bool calm, pending_calm;
+  bool drive_wanted;              // you turned driving mode off, and the phone thinks you're driving        // the calm main screen: one card under a bigger clock
   int16_t calm_top;               // ... the top of that card
   bool dismissed;
   uint32_t dismissed_at;          // ms; layouts already on their way then are ignored

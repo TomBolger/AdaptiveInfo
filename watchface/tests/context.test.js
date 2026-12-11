@@ -67,3 +67,14 @@ test('arriving ends the drive at once, even rolling into the car park', () => {
   s.ctx = P.CTX.DRIVE;
   assert.notStrictEqual(context.step(s, base({ speed: 4, enabled: { drive: false }, arrived: true })).ctx, P.CTX.DRIVE);
 });
+
+test('context: "Exit driving mode?" leaves at once; force goes straight back', () => {
+  const st = context.newState();
+  const sig = { now: Date.now(), speed: 20, cadence: 0, enabled: {} };
+  context.step(st, sig);
+  assert.equal(context.step(st, sig).ctx, P.CTX.DRIVE);
+  const off = Object.assign({}, sig, { enabled: { drive: false }, noDrive: true });
+  assert.notEqual(context.step(st, off).ctx, P.CTX.DRIVE);       // one beat, not three
+  context.force(st, P.CTX.DRIVE, Date.now());
+  assert.equal(context.step(st, sig).ctx, P.CTX.DRIVE);
+});

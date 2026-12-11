@@ -49,6 +49,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       g.pending_ctx = i32(it, MESSAGE_KEY_ctx, 0);
       g.pending_rail_color = i32(it, MESSAGE_KEY_railColor, g.rail_color);
       g.pending_calm = i32(it, MESSAGE_KEY_calm, 0) != 0;
+      g.drive_wanted = i32(it, MESSAGE_KEY_driveOff, 0) != 0;
       g.pending_count = 0;
       break;
     case CMD_CARD: {

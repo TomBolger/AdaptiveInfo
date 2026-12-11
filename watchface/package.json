@@ -221,6 +221,7 @@
       "photo",
       "imgSlot",
       "imgFmt",
+      "driveOff",
       "imgLen"
     ],
     "resources": {
