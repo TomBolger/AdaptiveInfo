@@ -95,7 +95,7 @@ function fetchTile(o, c) {
 }
 
 // Cut a w x h picture centred on world point c, turned so `heading` points up (PebbleMaps' render).
-function render(t, c, w, h, heading) {
+function render(t, c, w, h, heading, rle) {
   var out = new Uint8Array(w * h);
   var bg = mapimage.background(t.style);
   var a = geo.rad(heading || 0), cs = Math.cos(a), sn = Math.sin(a);
@@ -110,7 +110,7 @@ function render(t, c, w, h, heading) {
       sy += sn;
     }
   }
-  return mapimage.packBase(out, w, h, t.style);
+  return rle ? mapimage.packRle(out, w, h, t.style) : mapimage.packBase(out, w, h, t.style);
 }
 
 // The view's world centre for you at pos (PebbleMaps' render maths), and the big picture to fetch
@@ -144,7 +144,7 @@ function prefetch(o, px) {
 // Resolves { img, c (world centre), zoom, heading, w, h }.
 function view(o) {
   var c = viewCentre(o, geo.project(o.pos[0], o.pos[1], o.zoom));
-  var done = function (t) { return { img: render(t, c, o.w, o.h, o.heading), c: c, zoom: o.zoom, heading: o.heading, w: o.w, h: o.h }; };
+  var done = function (t) { return { img: render(t, c, o.w, o.h, o.heading, o.rle), c: c, zoom: o.zoom, heading: o.heading, w: o.w, h: o.h }; };
   for (var i = 0; i < tiles.length; i++) {
     if (tiles[i].key === o.key && tiles[i].zoom === o.zoom && covers(tiles[i], c, o.w, o.h)) return Promise.resolve(done(tiles[i]));
   }

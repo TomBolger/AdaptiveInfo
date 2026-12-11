@@ -364,3 +364,35 @@ test('driving: the watch only hears what changed', () => {
   assert.equal(drive.worthSending(Object.assign({}, base, { navSpeed: '31 mph' }), { msg: base, at: Date.now() - 5000 }), true);
   assert.equal(drive.worthSending(Object.assign({}, base), { msg: base, at: Date.now() - 31000 }), true);
 });
+
+test('driving map: run-length pictures round-trip and shrink a flat map', () => {
+  const mi = require('../src/pkjs/mapimage');
+  const w = 300, h = 200, px = new Uint8Array(w * h).fill(0x3F);
+  for (let y = 0; y < h; y++) { px[y * w + 150] = 0x15; px[y * w + 151] = 0x15; px[y * w + (y % w)] = 0x00; }
+  for (let x = 40; x < 56; x++) px[100 * w + x] = x & 1 ? 0x30 : 0x0C;   // a noisy stretch: literals
+  const r = mi.packRle(px, w, h, 'light'), raw = mi.packBase(px, w, h, 'light');
+  assert.ok(r.data.length < raw.data.length / 4, r.data.length + ' vs ' + raw.data.length);
+  const back = mi.unpackRle(r.data, w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = raw.data[y * raw.stride + (x >> 1)];
+    assert.equal(back[y * w + x], x & 1 ? v & 15 : v >> 4);
+  }
+});
+
+test('driving map: you stay put and the next picture comes before the edge', () => {
+  const drive = require('../src/pkjs/drive');
+  const L = drive.layout('gabbro');
+  const tune = { ahead: 150, side: 48, turn: 30, lead: 12 };
+  const sh = { zoom: 16, heading: 90, w: L.w + 96, h: L.h + 150, side: 48, ahead: 150 };
+  const at = (dy, dx) => ({ x: L.puckX + 48 + (dx || 0), y: L.puckY + 150 - dy });
+  assert.equal(drive.pictureOk(sh, at(0), L, 16, 90, 13, 37.8, tune), true);     // just arrived
+  assert.equal(drive.pictureOk(sh, at(60), L, 16, 90, 13, 37.8, tune), true);    // 60 px on: plenty left
+  assert.equal(drive.pictureOk(sh, at(150), L, 16, 90, 13, 37.8, tune), false);  // under the banner's reach at speed: next
+  assert.equal(drive.pictureOk(sh, at(150), L, 16, 90, 0, 37.8, tune), true);    // ... but stopped there, fine
+  assert.equal(drive.pictureOk(sh, at(20, 40), L, 16, 90, 13, 37.8, tune), false); // drifted to the side
+  assert.equal(drive.pictureOk(sh, at(20), L, 16, 125, 13, 37.8, tune), false);  // turned
+  assert.equal(drive.pictureOk(sh, at(20), L, 15, 90, 13, 37.8, tune), false);   // zoomed out
+  const s = drive.pictureSizes(150, 48);
+  assert.deepEqual(s[0], { ahead: 150, side: 48 });
+  assert.ok(s[s.length - 1].ahead < 30);
+});

@@ -195,7 +195,61 @@ function packBase(px, w, h, style) {
   return { width: w, height: h, stride: stride, palette: PALETTES[key].map(function (c) { return 0xC0 | c; }), data: data };
 }
 
+// The driving map, run-length coded: maps are mostly flat colour, so this is a quarter or less of
+// packBase's size, and the watch keeps it like this (two of them fit where one 4-bit picture did)
+// and decodes it straight onto the screen. Row by row; a row's codes never run into the next:
+//   0x00-0xDF  a run of (b >> 4) + 1 pixels (1-14) of colour b & 15
+//   0xE0-0xEF  (b & 15) + 1 literal pixels follow, two to a byte, high nibble first
+//   0xF0-0xFF  a run of 15 + the next byte (15-270) pixels of colour b & 15
+function packRle(px, w, h, style) {
+  var key = PALETTES[style] ? style : 'light';
+  var map = palMaps[key] || (palMaps[key] = paletteMap(key));
+  var out = [], lit = [];
+  var flush = function () {
+    while (lit.length) {
+      var n = Math.min(16, lit.length), part = lit.splice(0, n);
+      out.push(0xE0 | (n - 1));
+      for (var i = 0; i < n; i += 2) out.push(part[i] << 4 | (i + 1 < n ? part[i + 1] : 0));
+    }
+  };
+  for (var y = 0; y < h; y++) {
+    var row = y * w, x = 0;
+    while (x < w) {
+      var c = map[px[row + x]], L = 1;
+      while (x + L < w && L < 270 && map[px[row + x + L]] === c) L++;
+      if (L >= 3) {
+        flush();
+        if (L <= 14) out.push((L - 1) << 4 | c);
+        else out.push(0xF0 | c, L - 15);
+      } else {
+        for (var k = 0; k < L; k++) lit.push(c);
+      }
+      x += L;
+    }
+    flush();
+  }
+  return { width: w, height: h, palette: PALETTES[key].map(function (c) { return 0xC0 | c; }), data: new Uint8Array(out), rle: true };
+}
+
+// The watch's decoder, for tests: 4-bit indices, w * h.
+function unpackRle(data, w, h) {
+  var px = new Uint8Array(w * h), i = 0;
+  for (var y = 0; y < h; y++) {
+    var x = 0;
+    while (x < w) {
+      var b = data[i++], n, c;
+      if (b < 0xE0) { n = (b >> 4) + 1; c = b & 15; for (var k = 0; k < n; k++) px[y * w + x++] = c; }
+      else if (b < 0xF0) {
+        n = (b & 15) + 1;
+        for (var j = 0; j < n; j++) { var v = data[i + (j >> 1)]; px[y * w + x++] = j & 1 ? v & 15 : v >> 4; }
+        i += (n + 1) >> 1;
+      } else { n = 15 + data[i++]; c = b & 15; for (var m = 0; m < n; m++) px[y * w + x++] = c; }
+    }
+  }
+  return px;
+}
+
 function background(style) { return (PALETTES[style] || PALETTES.light)[0]; }
 
-module.exports = { decodePNG: decodePNG, pebbleColor: pebbleColor, pack: pack, toBase: toBase, packBase: packBase,
+module.exports = { decodePNG: decodePNG, pebbleColor: pebbleColor, pack: pack, toBase: toBase, packBase: packBase, packRle: packRle, unpackRle: unpackRle,
                    background: background, PALETTES: PALETTES };

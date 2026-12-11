@@ -142,6 +142,7 @@ typedef struct {
   uint16_t map_stage_len;
   GBitmap *img;                   // a map picture (Google Static Maps): the trip card's or the driving view's
   uint16_t img_id;                // which picture it is (the driving view's puck positions name one)
+  struct Rle *rle;                // the driving map: run-length coded (img.c), moved under the puck
   GBitmap *photo;                 // a photo for a rich card the agent built (a Google Maps place's)
   uint16_t photo_id;              // ... the card it belongs to
   // the driving view
@@ -273,6 +274,9 @@ void ui_map_lines(GContext *ctx, GRect clip, int cx, int cy, int S);
 void img_chunk(DictionaryIterator *it);
 void img_deinit(void);
 void img_nav_named(uint16_t id);
+// The driving map picture, kept run-length coded (see packRle in src/pkjs/mapimage.js).
+typedef struct Rle { uint16_t w, h, id; uint8_t pal[16]; uint32_t len, got; uint8_t data[]; } Rle;
+void img_draw_rle(GContext *ctx, const Rle *r, GPoint off);
 void menu_init(void);
 void menu_deinit(void);
 void menu_draw(GContext *ctx);

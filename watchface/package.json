@@ -219,7 +219,9 @@
       "voice",
       "voiceOn",
       "photo",
-      "imgSlot"
+      "imgSlot",
+      "imgFmt",
+      "imgLen"
     ],
     "resources": {
       "media": [

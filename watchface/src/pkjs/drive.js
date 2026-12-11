@@ -18,12 +18,14 @@ var watchId = null, gpsTimer = null;
 
 function log(s) { console.log('[ai] drive: ' + s); }
 
-// Picture size and where you sit on it, per watch. The watch draws the picture from the screen's
-// top-left corner, so it always covers the screen, and moves you on it (nav.c puck_at()): you start
-// centred on the map left of the rail, low down, with the road ahead above you.
+// The screen, and where you sit on it (nav.c puck_at()): centred on the map left of the rail, low
+// down, with the road ahead above you. You stay there; the map moves under you. Each picture
+// reaches past the screen ahead and to the sides (pictureSizes), and the next is sent well
+// before you get near its edge.
 function layout(platform) {
-  if (platform === 'emery') return { w: 200, h: 228, puckX: 82, puckY: 168, maxDx: 26, bottom: 182 };
-  return { w: 260, h: 240, puckX: 113, puckY: 186, maxDx: 32, bottom: 204 };
+  // hide: rows at the top under the banner, cols: columns at each side the screen doesn't show there.
+  if (platform === 'emery') return { w: 200, h: 228, puckX: 82, puckY: 168, hide: 30, cols: 0 };
+  return { w: 260, h: 240, puckX: 113, puckY: 186, hide: 56, cols: 12 };
 }
 
 // Turn alerts buzz once: a state sent again (a new map picture, GPS lost) never carries them.
@@ -66,7 +68,10 @@ function stop() {
   watchId = null;
   if (gpsTimer) clearInterval(gpsTimer);
   gpsTimer = null;
-  if (st) log('stop');
+  if (st) {
+    log('stop');
+    if (st.o.mapsKey) sender.send({ cmd: P.CMD.IMG, imgSeq: 0, imgTotal: 0, imgFmt: 1 }, 'img');   // the watch can free its map
+  }
   st = null;
 }
 
@@ -257,36 +262,81 @@ function zoomFor() {
 
 function angle(a, b) { return Math.abs(((a - b + 540) % 360) - 180); }
 
-var NEXT_Y = 0.3;   // the puck this high up the picture (of its height) means it's time for the next
+// How a picture is sized: `ahead` rows beyond the top of the screen and `side` columns either side,
+// biggest first. Run-length coded, a plain map is a few KB, but a busy one with many labels can be
+// several times that: the first size that fits the watch's room for it is the one sent.
+var PIC_BUDGET = 20000;
+function pictureSizes(ahead, side) {
+  return [[1, 1], [0.66, 0.66], [0.4, 0.4], [0.15, 0.15]].map(function (k) {
+    return { ahead: Math.round(ahead * k[0]), side: Math.round(side * k[1]) };
+  });
+}
+
+// How much of a picture is left around the screen, in pixels: ahead, behind and either side.
+function margins(sh, pk, L) {
+  return { top: pk.y - L.puckY, bottom: (sh.h - pk.y) - (L.h - L.puckY),
+           left: pk.x - L.puckX, right: (sh.w - pk.x) - (L.w - L.puckX) };
+}
+
+// Map pixels a second at this speed and zoom (Google's 256-pixel tiles).
+function pxPerSec(speed, lat, zoom) {
+  var mpp = 156543.03 * Math.cos(lat * Math.PI / 180) / Math.pow(2, zoom);
+  return (speed || 0) / mpp;
+}
+
+// Is the picture on the watch still good: right zoom, near enough heading-up, and with more map
+// left ahead and to the sides than you'll cover before a new one could get there (`lead` seconds).
+function pictureOk(sh, pk, L, z, heading, speed, lat, tune) {
+  if (!sh || sh.zoom !== z || angle(sh.heading, heading) >= tune.turn) return false;
+  var m = margins(sh, pk, L), lead = pxPerSec(speed, lat, z) * tune.lead + 6;
+  // The banner covers the top of the screen, so what's under it may run out first; at the sides,
+  // you drift less than you move ahead, and a few columns there are off the round screen anyway.
+  var sideNeed = Math.min(lead, sh.side * 0.5) - L.cols;
+  return m.top + L.hide > lead && m.left > sideNeed && m.right > sideNeed && m.bottom >= 0;
+}
+
+var TUNE = { ahead: 150, side: 48, turn: 30, lead: 12 };
 
 function maybeMap() {
   var h = here();
   if (!h) return;
   if (!st.o.mapsKey) return vectorMap(h);
   if (st.rendering && Date.now() - st.rendering < 20000) return;
-  var z = zoomFor(), L = st.lay, sh = st.shown, dest = st.o.dest;
-  var o = {
-    pos: h.pos, heading: h.heading, zoom: z, w: L.w, h: L.h, puckX: L.puckX, puckY: L.puckY,
+  var tune = Object.assign({}, TUNE, st.o.tune || {});
+  var z = zoomFor(), L = st.lay, sh = st.shown, dest = st.o.dest, speed = st.fix && st.fix.speed || 0;
+  var base = {
+    pos: h.pos, heading: h.heading, zoom: z,
     style: st.o.style, mapsKey: st.o.mapsKey,
     key: st.o.style + '|' + (st.nav ? st.routeAt : 'free'),
     route: st.nav ? st.nav.route.points : null, slow: st.nav ? st.slow : [],
     dest: dest ? [dest.lat, dest.lon] : null
   };
+  var sized = function (sz) {
+    return Object.assign({}, base, { w: L.w + 2 * sz.side, h: L.h + sz.ahead, puckX: L.puckX + sz.side, puckY: L.puckY + sz.ahead,
+                                     ahead: sz.ahead, side: sz.side, rle: true });
+  };
+  var sizes = pictureSizes(tune.ahead, tune.side);
   if (sh) {
     var pk = navmap.puckIn(sh, h.pos, h.heading);
-    // You move on the picture until you're two thirds of the way up it, off to the side, or turned.
-    // (Each new picture is ~30 KB over Bluetooth: the fewer, the better for the watch's battery.)
-    var ok = sh.zoom === z && angle(sh.heading, h.heading) < 30 && pk.y > L.h * NEXT_Y && pk.y < L.bottom &&
-             Math.abs(pk.x - L.puckX) < L.maxDx;
-    if (ok) {
-      // Meanwhile, download what the next view will be cut from (where you'll be when it's due).
-      if (pk.y < L.puckY - 10) navmap.prefetch(o, pk.y - L.h * NEXT_Y);
+    if (pictureOk(sh, pk, L, z, h.heading, speed, h.pos[0], tune)) {
+      // Meanwhile, download what the next picture will be cut from, for where you'll be then.
+      var m = margins(sh, pk, L), lead = pxPerSec(speed, h.pos[0], z) * tune.lead;
+      if (m.top < lead * 2.5 + 40) navmap.prefetch(sized(sizes[0]), Math.max(0, m.top - lead));
       return;
     }
   }
   st.rendering = Date.now();
   var mine = st;
-  navmap.view(o).then(function (v) {
+  // Biggest picture that fits; the map Google sent is kept, so trying smaller ones costs nothing.
+  var attempt = function (i) {
+    return navmap.view(sized(sizes[i])).then(function (v) {
+      if (v.img.data.length > PIC_BUDGET && i + 1 < sizes.length) return attempt(i + 1);
+      v.ahead = sizes[i].ahead;
+      v.side = sizes[i].side;
+      return v;
+    });
+  };
+  attempt(0).then(function (v) {
     if (st !== mine) return;
     v.id = (st.imgId % 30000) + 1;
     st.imgId++;
@@ -308,8 +358,8 @@ function maybeMap() {
 function sendPicture(pic, id, done, fail) {
   var CH = 1000, n = Math.ceil(pic.data.length / CH), msgs = [];
   for (var i = 0; i < n; i++) {
-    var m = { cmd: P.CMD.IMG, imgSeq: i, imgTotal: n, imgData: Array.prototype.slice.call(pic.data.subarray(i * CH, (i + 1) * CH)) };
-    if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; m.imgId = id; }
+    var m = { cmd: P.CMD.IMG, imgSeq: i, imgTotal: n, imgFmt: pic.rle ? 1 : 0, imgData: Array.prototype.slice.call(pic.data.subarray(i * CH, (i + 1) * CH)) };
+    if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; m.imgId = id; m.imgLen = pic.data.length; }
     msgs.push(m);
   }
   sender.sendAll(msgs, 'img', done, fail);
@@ -354,5 +404,5 @@ function clearDest() {
   sendState(freeState());
 }
 
-module.exports = { worthSending: worthSending, start: start, stop: stop, active: active, setDest: setDest, clearDest: clearDest, feed: feed, status: status, dest: dest,
+module.exports = { worthSending: worthSending, pictureOk: pictureOk, margins: margins, pictureSizes: pictureSizes, start: start, stop: stop, active: active, setDest: setDest, clearDest: clearDest, feed: feed, status: status, dest: dest,
                    layout: layout, _st: function () { return st; } };

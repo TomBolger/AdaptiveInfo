@@ -280,13 +280,10 @@ static void draw_map(GContext *ctx, GColor bg) {
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, scr, 0, GCornerNone);
   GPoint pk = puck_at();
-  if (g.img && g.nav.img && g.img_id == g.nav.img && g.nav.x >= 0) {
-    // The picture stays put, covering the screen from its top-left corner, and you move on it
-    // until the phone sends the next one (moving the picture instead left gaps at the sides).
-    GSize is = gbitmap_get_bounds(g.img).size;
-    graphics_context_set_compositing_mode(ctx, GCompOpAssign);
-    graphics_draw_bitmap_in_rect(ctx, g.img, GRect(0, 0, is.w, is.h));
-    pk = GPoint(g.nav.x, g.nav.y);
+  if (g.rle && g.nav.img && g.rle->id == g.nav.img && g.nav.x >= 0) {
+    // You stay put and the map moves under you. The picture reaches well past the screen ahead
+    // and to the sides, and the phone sends the next one long before you get near its edge.
+    img_draw_rle(ctx, g.rle, GPoint(pk.x - g.nav.x, pk.y - g.nav.y));
   } else if (g.map_len) {
     // OpenStreetMap roads, turned heading-up around you (no Maps key)
     graphics_context_set_antialiased(ctx, true);
