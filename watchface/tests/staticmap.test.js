@@ -47,17 +47,37 @@ test('a Static Maps PNG becomes a 16-colour watch picture', () => {
   assert.equal(at(0, 2), 0x2a);   // light grey road
 });
 
-test('the picture URL fits the route and draws it by traffic', () => {
-  const pts = [{ lat: 40.70, lon: -74.00 }, { lat: 40.71, lon: -73.99 }, { lat: 40.72, lon: -73.98 }];
-  const u = staticmap.url({ w: 208, h: 88, style: 'dark', key: 'KEY', pts, segs: [{ level: 0, pts: pts.slice(0, 2) }, { level: 2, pts: pts.slice(1) }] });
-  assert.match(u, /^https:\/\/maps\.googleapis\.com\/maps\/api\/staticmap\?center=40\.71/);
-  assert.match(u, /size=208x88&scale=1&format=png/);
-  const paths = u.split('&').filter(q => q.startsWith('path='));
-  assert.equal(paths.length, 2);
-  assert.match(decodeURIComponent(paths[1]), /^path=color:0xff0000ff\|weight:4\|enc:/);
-  assert.equal(u.split('&').filter(q => q.startsWith('markers=')).length, 2);
-  assert.match(u, /key=KEY$/);
-  assert.ok(u.length < 16000);
+test('the picture is cut so the route fills the box the watch fitted it to', () => {
+  const pts = [{ lat: 40.70, lon: -74.00 }, { lat: 40.71, lon: -73.99 }, { lat: 40.735, lon: -73.985 }];
+  const area = { x: 96, y: 10, w: 90, h: 68, W: 200, H: 88 };
+  const t = staticmap.tripUrl({ area, style: 'dark', key: 'KEY', pts });
+  const plan = t.plan;
+  assert.ok(plan.k >= 1 && plan.k < 2);
+  assert.match(t.url, new RegExp('zoom=' + plan.zoom + '&size=' + plan.w + 'x' + plan.h + '&scale=1&format=png'));
+  assert.ok(!/path=|markers=/.test(t.url));   // the watch draws the route and its ends
+  assert.match(t.url, /key=KEY$/);
+  // where each end of the route lands on the shrunk card-sized picture
+  const c = staticmap.project(plan.center[0], plan.center[1], plan.zoom);
+  const at = p => { const q = staticmap.project(p.lat, p.lon, plan.zoom); return [(q[0] - c[0] + plan.w / 2) / plan.k, (q[1] - c[1] + plan.h / 2) / plan.k]; };
+  const xs = pts.map(at);
+  const x0 = Math.min(...xs.map(q => q[0])), x1 = Math.max(...xs.map(q => q[0]));
+  const y0 = Math.min(...xs.map(q => q[1])), y1 = Math.max(...xs.map(q => q[1]));
+  // north-south: it fills the box's height, centred across its width
+  assert.ok(Math.abs(y0 - area.y) < 0.5 && Math.abs(y1 - (area.y + area.h)) < 0.5, y0 + ' ' + y1);
+  assert.ok(Math.abs((x0 + x1) / 2 - (area.x + area.w / 2)) < 0.5);
+  assert.ok(x1 - x0 <= area.w);
+});
+
+test('a picture shrinks to the card, keeping its colours', () => {
+  const rgb = new Uint8Array(4 * 2 * 3);
+  for (let i = 0; i < 8; i++) rgb.set(i % 4 < 2 ? [255, 0, 0] : [0, 0, 255], i * 3);
+  const s = staticmap.shrink({ width: 4, height: 2, rgb }, 2, 1);
+  assert.deepEqual(Array.from(s.rgb), [255, 0, 0, 0, 0, 255]);
+});
+
+test('the picture key is the one the watch computes', () => {
+  // draw_trip in ui.c: ((rect * 31 + frame) * 2654435761 >> 17) | 0x8000, all uint32
+  assert.equal(staticmap.areaKey({ x: 96, y: 10, w: 90, h: 68, W: 200, H: 88 }), 34809);
 });
 
 test('the trip card shows the picture when there is one', () => {

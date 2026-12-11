@@ -481,18 +481,19 @@ static bool lay_value(GContext *ctx, const Slot *s, const char *v, Face f, bool 
 
 // The battery beside the clock: a long bar along the bottom row, from the clock out to the
 // glass, its cap at the glass end, filled to the charge (red at 20% or less); a bolt in it while
-// charging. The percentage sits over the bar, against the glass.
+// charging. The percentage sits over the bar, against the glass: "87%", or where that's too wide
+// (Time 2's narrow gap by the clock) "87", or none, the bar alone.
 #define BAR_H 9
-static bool lay_battery(GContext *ctx, const Slot *s, Face f, bool draw) {
+static bool lay_battery(GContext *ctx, const Slot *s, Face f, int pct, bool draw) {
   BatteryChargeState b = battery_state_service_peek();
-  char v[8];
-  snprintf(v, sizeof v, "%d%%", b.charge_percent);
+  char v[8] = "";
+  if (pct) snprintf(v, sizeof v, pct == 2 ? "%d%%" : "%d", b.charge_percent);
   int top = s->bottom - BAR_H, l, r;
   room(top, s->bottom, &l, &r);
   int len = (s->left ? s->edge - l : r - s->edge) + 1;   // to the glass at the bar's top row
-  int vw = text_px(v, f), vtop = top - 2 - f.h, vl, vr;   // just over the bar
+  int vw = v[0] ? text_px(v, f) : 0, vtop = top - 2 - f.h, vl, vr;   // just over the bar
   room(vtop, vtop + f.h, &vl, &vr);
-  if (len < 24 || (s->left ? s->edge + 3 - vl : vr - s->edge + 3) < vw) return false;   // may reach a little towards the clock
+  if (len < (pct ? 24 : 16) || (s->left ? s->edge + 3 - vl : vr - s->edge + 3) < vw) return false;   // may reach a little towards the clock
   if (!draw) return true;
   int x0 = s->left ? s->edge - len + 1 : s->edge;   // the bar's leftmost column
   GColor fg = s->col;
@@ -517,7 +518,7 @@ static bool lay_battery(GContext *ctx, const Slot *s, Face f, bool draw) {
     gpath_draw_filled(ctx, &bolt);
   }
   // the percentage, against the glass
-  draw_text_at(ctx, s, v, f, s->left ? vl : vr - vw, vtop);
+  if (vw) draw_text_at(ctx, s, v, f, s->left ? vl : vr - vw, vtop);
   return true;
 }
 
@@ -526,14 +527,19 @@ static void compact(GContext *ctx, int type, const Slot *s) {
   if (!parts(type, &w)) return;
   const char *v = w.text[0] ? w.text : w.word;
   if (type == W_BATTERY) {
-    if (lay_battery(ctx, s, F14, false)) { lay_battery(ctx, s, F14, true); return; }
+    for (int pct = 2; pct >= 0; pct--)
+      if (lay_battery(ctx, s, F14, pct, false)) { lay_battery(ctx, s, F14, pct, true); return; }
     if (lay_value(ctx, s, v, F14, false)) lay_value(ctx, s, v, F14, true);
     return;
   }
-  if (type == W_DATE) {   // the calendar page with the weekday beside or over it
-    for (int z = 0; z < 2; z++)
+  if (type == W_DATE) {   // the calendar page with the weekday beside it: a smaller page before no weekday
+    if (w.word[0] && w.word[1]) {   // two letters fit by the clock every day ("Th", "We")
+      if (w.word[1] >= 'A' && w.word[1] <= 'Z') w.word[1] += 32;
+      w.word[2] = 0;
+    }
+    for (int z = 0; z < 3; z++)
       if (lay_row(ctx, s, TS_DATE, w.text, w.word, SIZES[z], F14, false)) { lay_row(ctx, s, TS_DATE, w.text, w.word, SIZES[z], F14, true); return; }
-    for (int z = 0; z < 2; z++)
+    for (int z = 0; z < 3; z++)
       if (lay_stack(ctx, s, TS_DATE, w.text, w.word, SIZES[z], F14, false)) { lay_stack(ctx, s, TS_DATE, w.text, w.word, SIZES[z], F14, true); return; }
     for (int z = 0; z < 3; z++)
       if (lay_row(ctx, s, TS_DATE, w.text, "", SIZES[z], F14, false)) { lay_row(ctx, s, TS_DATE, w.text, "", SIZES[z], F14, true); return; }

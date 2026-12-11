@@ -38,6 +38,7 @@ enum {
   EVT_NODEST = 10,  // "Stop directions?": drive on with just the map
   EVT_VOICE = 11,   // voice: what you said (dictation)
   EVT_CANCEL = 12,  // the conversation was closed before the agent answered
+  EVT_AREA = 13,    // the trip card's open area: evtArg x | y<<8 | w<<16 | h<<24 in the card, `area` w | h<<10 of the card
 };
 
 // Contexts (rail colour/behaviour hints; keep in sync with src/pkjs/protocol.js)
@@ -282,4 +283,5 @@ void menu_ask(DictionaryIterator *it);
 void comm_init(void);
 void comm_send_heartbeat(void);
 void comm_send_event(int evt, int arg);
+void comm_send_area(int rect, int frame);
 void comm_send_voice(const char *text);

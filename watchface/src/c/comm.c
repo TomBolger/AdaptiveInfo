@@ -2,6 +2,7 @@
 
 static uint32_t s_seq;
 static int s_pending_evt, s_pending_arg;
+static int s_area;   // the trip card's size, sent with EVT_AREA
 static AppTimer *s_retry;
 
 static void copy_str(char *dst, int n, Tuple *t) {
@@ -143,6 +144,7 @@ static bool send_event_now(int evt, int arg) {
   dict_write_int32(out, MESSAGE_KEY_evt, evt);
   dict_write_int32(out, MESSAGE_KEY_evtArg, arg);
   dict_write_int32(out, MESSAGE_KEY_dism, g.dismissed ? 1 : 0);
+  if (evt == EVT_AREA) dict_write_int32(out, MESSAGE_KEY_area, s_area);
   return app_message_outbox_send() == APP_MSG_OK;
 }
 
@@ -158,6 +160,12 @@ void comm_send_event(int evt, int arg) {
   s_pending_evt = evt;
   s_pending_arg = arg;
   if (!s_retry) s_retry = app_timer_register(500, retry, NULL);
+}
+
+// Where the trip card has room for its route, so the phone fits Google's picture to the same box.
+void comm_send_area(int rect, int frame) {
+  s_area = frame;
+  comm_send_event(EVT_AREA, rect);
 }
 
 void comm_send_voice(const char *text) {

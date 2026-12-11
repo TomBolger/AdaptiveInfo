@@ -135,15 +135,14 @@ function chunks(bytes, size) {
   return out;
 }
 
-// Centre and radius that fit a route into a wide, short card (pills top and bottom).
+// Centre and radius that fill the 256 square with a route (its longer side edge to edge). The
+// watch fits it from there into whatever room the trip card's words leave (draw_trip in ui.c).
 function fit(pts) {
   var la0 = Infinity, la1 = -Infinity, lo0 = Infinity, lo1 = -Infinity;
   pts.forEach(function (p) { la0 = Math.min(la0, p.lat); la1 = Math.max(la1, p.lat); lo0 = Math.min(lo0, p.lon); lo1 = Math.max(lo1, p.lon); });
   var center = { lat: (la0 + la1) / 2, lon: (lo0 + lo1) / 2 };
   var halfX = (lo1 - lo0) / 2 * Math.cos(center.lat * Math.PI / 180) * 111320, halfY = (la1 - la0) / 2 * 110540;
-  // The trip card is a wide band between its two pills (the event and leave-by time on top, the
-  // drive time below): about 30 px tall in a ~190 px wide map, so north-south fits 6.4x tighter.
-  return { center: center, radius: Math.max(300, halfX * 1.35, halfY * 6.4) };
+  return { center: center, radius: Math.max(100, halfX * 1.02, halfY * 1.02) };
 }
 
 module.exports = {

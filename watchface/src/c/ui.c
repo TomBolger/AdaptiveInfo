@@ -217,7 +217,241 @@ void ui_map_lines(GContext *ctx, GRect clip, int cx, int cy, int S) {
   }
 }
 
+// A map card's edge: the background over what spilled outside its shape, then the outline only
+// (the map is the fill).
+static void map_outline(GContext *ctx, GRect rc) {
+  mask_shape(ctx, rc);
+  if (geo.round) {
+    for (int y = rc.origin.y < 0 ? 0 : rc.origin.y; y < rc.origin.y + rc.size.h; y++) {
+      int16_t l0, r0, l2, r2;
+      if (!geom_span(rc, y, 0, &l0, &r0)) continue;
+      graphics_context_set_fill_color(ctx, ui_fg());
+      if (y < rc.origin.y + STROKE || y >= rc.origin.y + rc.size.h - STROKE || !geom_span(rc, y, STROKE, &l2, &r2)) {
+        graphics_fill_rect(ctx, GRect(l0, y, r0 - l0 + 1, 1), 0, GCornerNone);
+      } else {
+        graphics_fill_rect(ctx, GRect(l0, y, l2 - l0, 1), 0, GCornerNone);
+        graphics_fill_rect(ctx, GRect(r2 + 1, y, r0 - r2, 1), 0, GCornerNone);
+      }
+    }
+  } else {
+    graphics_context_set_stroke_color(ctx, ui_fg());
+    graphics_context_set_stroke_width(ctx, STROKE);
+    graphics_draw_round_rect(ctx, grect_inset(rc, GEdgeInsets(1)), 7);
+  }
+}
+
+// The trip card. Its words go where the route's shape leaves room: an east-west route gets the
+// long band between a pill across the top (where, when to leave) and one across the bottom (how
+// long, traffic); anything squarer or north-south gets those as two-line boxes down the left, and
+// the route the tall space to their right. The route is fitted to whichever space draws it
+// bigger, its ends kept clear of the words, and the phone is told that space so Google's picture
+// is cut to match.
+#define TRIP_END_R 7      // the destination marker's radius: the route's ends stay this far inside
+#define TRIP_LINE 14      // a line of GOTHIC_14_BOLD in a two-line box
+#define TRIP_BOX_H (2 * TRIP_LINE + 5)
+
+// "School · leave 8:05" -> "School", "leave 8:05" (at the last " · "); no dot: all in a.
+static void split_dot(const char *s, char *a, char *b, int n) {
+  const char *dot = NULL;
+  for (const char *p = s; *p; p++) if (p[0] == ' ' && (uint8_t)p[1] == 0xC2 && (uint8_t)p[2] == 0xB7 && p[3] == ' ') dot = p;
+  if (!dot) { snprintf(a, n, "%s", s); b[0] = 0; return; }
+  int k = dot - s < n - 1 ? dot - s : n - 1;
+  memcpy(a, s, k);
+  a[k] = 0;
+  snprintf(b, n, "%s", dot + 4);
+}
+
+static int text_w(const char *s) {
+  if (!s[0]) return 0;
+  return graphics_text_layout_get_content_size(s, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GRect(0, 0, 200, 18),
+                                               GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft).w;
+}
+
+// A two-line box (one line if b is empty) at the left of rows y.., in fill. Returns its right edge.
+static int trip_box(GContext *ctx, GRect rc, int y, const char *a, const char *b, GColor fill, bool draw) {
+  int lines = b[0] ? 2 : 1, h = lines == 2 ? TRIP_BOX_H : 20;
+  GRect row = geom_content(rc, y, h, 2);
+  int wa = text_w(a), wb = text_w(b), w = (wa > wb ? wa : wb) + 12;
+  if (w > row.size.w) w = row.size.w;
+  if (draw) {
+    graphics_context_set_fill_color(ctx, fill);
+    graphics_fill_rect(ctx, GRect(row.origin.x, y, w, h), 8, GCornersAll);
+    text(ctx, a, FONT_KEY_GOTHIC_14_BOLD, GRect(row.origin.x + 6, y + 1, w - 10, 18), GTextAlignmentLeft, GColorWhite);
+    if (lines == 2) text(ctx, b, FONT_KEY_GOTHIC_14_BOLD, GRect(row.origin.x + 6, y + 1 + TRIP_LINE, w - 10, 18), GTextAlignmentLeft, GColorWhite);
+  }
+  return row.origin.x + w;
+}
+
+// The route's extent in map units (the phone sends it fitted to the 256 square).
+static bool route_bounds(int *x0, int *y0, int *x1, int *y1) {
+  *x0 = *y0 = 255; *x1 = *y1 = 0;
+  bool any = false;
+  for (int i = 0; i + 1 < g.map_len;) {
+    int st = g.map[i], n = g.map[i + 1];
+    const uint8_t *p = &g.map[i + 2];
+    if (i + 2 + n * 2 > g.map_len) break;
+    i += 2 + n * 2;
+    if (st < MS_TRAFFIC_OK) continue;
+    for (int k = 0; k < n; k++) {
+      int x = p[k * 2], y = p[k * 2 + 1];
+      if (x < *x0) *x0 = x;
+      if (x > *x1) *x1 = x;
+      if (y < *y0) *y0 = y;
+      if (y > *y1) *y1 = y;
+      any = true;
+    }
+  }
+  return any;
+}
+
+// How many 1/1024 pixels per map unit fit a w x h route into box.
+static int fit_scale(GRect box, int w, int h) {
+  if (box.size.w <= 0 || box.size.h <= 0) return 0;
+  int sx = w > 0 ? box.size.w * 1024 / w : 1 << 20, sy = h > 0 ? box.size.h * 1024 / h : 1 << 20;
+  return sx < sy ? sx : sy;
+}
+
+// The right edge of a one-line pill's box at rows y.. (as pill() draws it).
+static int pill_right(GRect rc, int y, const char *s) {
+  GRect row = geom_content(rc, y, 20, 2);
+  int w = text_w(s) + 12;
+  return row.origin.x + (w < row.size.w ? w : row.size.w);
+}
+
+// Words at the card's left: rows y..y+h-1, out to x = right (0: none).
+typedef struct { int y, h, right; } Words;
+
+// The biggest the route (w x h map units) can be drawn in the card clear of its two blocks of
+// words, its ends inside by the marker. Tries every few rows top and bottom: on round the card
+// narrows away from the middle, so a shorter box is often wider. Returns the box; *scale as
+// fit_scale.
+static GRect best_room(GRect rc, int w, int h, const Words *words, int *scale) {
+  GRect best = GRectZero;
+  int bs = 0, lo = rc.origin.y + STROKE, hi = rc.origin.y + rc.size.h - STROKE, m = TRIP_END_R + 1;
+  for (int y0 = lo; y0 < hi; y0 += 3) {
+    for (int y1 = hi; y1 - y0 > 2 * m + 6; y1 -= 3) {
+      GRect row = geom_content(rc, y0, y1 - y0, 0);
+      int l = row.origin.x, r = row.origin.x + row.size.w;
+      for (int i = 0; i < 2; i++) {
+        const Words *wd = &words[i];
+        if (wd->right > 0 && wd->y < y1 && wd->y + wd->h > y0 && wd->right + 2 > l) l = wd->right + 2;
+      }
+      GRect cand = grect_inset(GRect(l, y0, r - l, y1 - y0), GEdgeInsets(m));
+      int sc = fit_scale(cand, w, h);
+      if (sc > bs) { bs = sc; best = cand; }
+    }
+  }
+  *scale = bs;
+  return best;
+}
+
+static uint32_t s_area_sent, s_frame_sent;
+static void send_area(void *ctx) { comm_send_area((int)s_area_sent, (int)s_frame_sent); }
+
+static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
+  GColor accent = color8(c->color);
+  char t1[TITLE_LEN], t2[TITLE_LEN], b1[BODY_LEN], b2[BODY_LEN];
+  split_dot(c->title, t1, t2, sizeof t1);
+  split_dot(c->body, b1, b2, sizeof b1);
+  int top = rc.origin.y + STROKE + 3, bottom = rc.origin.y + rc.size.h - STROKE - 3;
+  int bx0, by0, bx1, by1;
+  bool have = route_bounds(&bx0, &by0, &bx1, &by1);
+  int bw = bx1 - bx0, bh = by1 - by0;
+  // The words either way: one-line pills across the top and bottom, or two-line boxes.
+  int h2t = t2[0] ? TRIP_BOX_H : 20, h2b = b2[0] ? TRIP_BOX_H : 20;
+  Words one[2] = {
+    { top, 20, c->title[0] ? pill_right(rc, top, c->title) : 0 },
+    { bottom - 20, 20, c->body[0] ? pill_right(rc, bottom - 20, c->body) : 0 } };
+  Words two[2] = {
+    { top, h2t, t1[0] ? trip_box(ctx, rc, top, t1, t2, accent, false) : 0 },
+    { bottom - h2b, h2b, b1[0] ? trip_box(ctx, rc, bottom - h2b, b1, b2, GColorBlack, false) : 0 } };
+  int s1 = 0, s2 = 0;
+  GRect box1 = have ? best_room(rc, bw, bh, one, &s1) : GRectZero;
+  GRect box2 = have ? best_room(rc, bw, bh, two, &s2) : GRectZero;
+  bool side = s2 > s1;   // whichever draws the route bigger
+  GRect box = side ? box2 : box1;
+  int s = side ? s2 : s1;
+  if (s > 4 * 1024) s = 4 * 1024;   // a route this short is a few units: don't blow it up past its detail
+  int ox = box.origin.x + (box.size.w - bw * s / 1024) / 2, oy = box.origin.y + (box.size.h - bh * s / 1024) / 2;
+#define TX(u) (ox + ((u) - bx0) * s / 1024)
+#define TY(v) (oy + ((v) - by0) * s / 1024)
+
+  // Tell the phone (once per change) where the route goes, in the card's own pixels.
+  uint32_t rect = (uint32_t)(box.origin.x - rc.origin.x) | (uint32_t)(box.origin.y - rc.origin.y) << 8 |
+                  (uint32_t)box.size.w << 16 | (uint32_t)box.size.h << 24;
+  uint32_t frame = (uint32_t)rc.size.w | (uint32_t)rc.size.h << 10;
+  if (have && box.size.w > 0 && box.size.h > 0 && (rect != s_area_sent || frame != s_frame_sent)) {
+    s_area_sent = rect;
+    s_frame_sent = frame;
+    app_timer_register(0, send_area, NULL);
+  }
+  int key = (int)((((rect * 31u) + frame) * 2654435761u) >> 17) | 0x8000;
+
+  GRect clip = rc;
+  if (clip.origin.x < 0) { clip.size.w += clip.origin.x; clip.origin.x = 0; }
+  if (clip.origin.x + clip.size.w > geo.screen.size.w) clip.size.w = geo.screen.size.w - clip.origin.x;
+  if (clip.size.w <= 0) return;
+  bool picture = g.img && g.img_id == key;
+  graphics_context_set_fill_color(ctx, dark() ? GColorBlack : GColorLightGray);
+  graphics_fill_rect(ctx, clip, 0, GCornerNone);
+  if (picture) {   // Google's map, cut by the phone to this card
+    GSize is = gbitmap_get_bounds(g.img).size;
+    int x0 = clip.origin.x, y0 = clip.origin.y > 0 ? clip.origin.y : 0;
+    int x1 = rc.origin.x + is.w < clip.origin.x + clip.size.w ? rc.origin.x + is.w : clip.origin.x + clip.size.w;
+    int y1 = rc.origin.y + is.h < clip.origin.y + clip.size.h ? rc.origin.y + is.h : clip.origin.y + clip.size.h;
+    if (x1 > x0 && y1 > y0) {
+      GBitmap *part = gbitmap_create_as_sub_bitmap(g.img, GRect(x0 - rc.origin.x, y0 - rc.origin.y, x1 - x0, y1 - y0));
+      if (part) {
+        graphics_context_set_compositing_mode(ctx, GCompOpAssign);
+        graphics_draw_bitmap_in_rect(ctx, part, GRect(x0, y0, x1 - x0, y1 - y0));
+        gbitmap_destroy(part);
+      }
+    }
+  }
+  // The route, by traffic, and its ends.
+  graphics_context_set_antialiased(ctx, true);
+  bool first = true;
+  GPoint a = GPointZero, b = GPointZero;
+  for (int i = 0; have && i + 1 < g.map_len;) {
+    int st = g.map[i], n = g.map[i + 1];
+    const uint8_t *p = &g.map[i + 2];
+    if (i + 2 + n * 2 > g.map_len) break;
+    i += 2 + n * 2;
+    if (st < MS_TRAFFIC_OK || n < 1) continue;
+    map_style(ctx, st);
+    for (int k = 0; k + 1 < n; k++) {
+      int x0 = TX(p[k * 2]), y0 = TY(p[k * 2 + 1]), x1 = TX(p[k * 2 + 2]), y1 = TY(p[k * 2 + 3]);
+      if (clip_line(clip, &x0, &y0, &x1, &y1)) graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x1, y1));
+    }
+    if (first) a = GPoint(TX(p[0]), TY(p[1]));
+    b = GPoint(TX(p[n * 2 - 2]), TY(p[n * 2 - 1]));
+    first = false;
+  }
+#undef TX
+#undef TY
+  if (!first) {
+    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_fill_circle(ctx, a, 5);
+    graphics_context_set_fill_color(ctx, GColorBlack);
+    graphics_fill_circle(ctx, a, 3);
+    graphics_fill_circle(ctx, b, TRIP_END_R);
+    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_fill_circle(ctx, b, 4);
+    graphics_context_set_fill_color(ctx, accent);
+    graphics_fill_circle(ctx, b, 2);
+  }
+  map_outline(ctx, rc);
+  if (side) {
+    trip_box(ctx, rc, top, t1, t2, accent, true);
+    if (b1[0]) trip_box(ctx, rc, bottom - h2b, b1, b2, GColorBlack, true);
+  } else {
+    if (c->title[0]) pill(ctx, c->title, geom_content(rc, top, 20, 2), accent, false);
+    if (c->body[0]) pill(ctx, c->body, geom_content(rc, bottom - 20, 20, 2), GColorBlack, false);
+  }
+}
+
 static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
+  if (!full && (c->value == -2 || c->value == -3)) { draw_trip(ctx, rc, c); return; }
   bool snow = false;
   for (int i = 0; i + 1 < g.map_len;) {
     int st = g.map[i], n = g.map[i + 1];
@@ -306,27 +540,7 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
     graphics_fill_circle(ctx, GPoint(cx, cy), 5);
   }
   }
-  if (!full) {
-    mask_shape(ctx, rc);
-    // The outline only: the map is the fill.
-    if (geo.round) {
-      for (int y = rc.origin.y < 0 ? 0 : rc.origin.y; y < rc.origin.y + rc.size.h; y++) {
-        int16_t l0, r0, l2, r2;
-        if (!geom_span(rc, y, 0, &l0, &r0)) continue;
-        graphics_context_set_fill_color(ctx, ui_fg());
-        if (y < rc.origin.y + STROKE || y >= rc.origin.y + rc.size.h - STROKE || !geom_span(rc, y, STROKE, &l2, &r2)) {
-          graphics_fill_rect(ctx, GRect(l0, y, r0 - l0 + 1, 1), 0, GCornerNone);
-        } else {
-          graphics_fill_rect(ctx, GRect(l0, y, l2 - l0, 1), 0, GCornerNone);
-          graphics_fill_rect(ctx, GRect(r2 + 1, y, r0 - r2, 1), 0, GCornerNone);
-        }
-      }
-    } else {
-      graphics_context_set_stroke_color(ctx, ui_fg());
-      graphics_context_set_stroke_width(ctx, STROKE);
-      graphics_draw_round_rect(ctx, grect_inset(rc, GEdgeInsets(1)), 7);
-    }
-  }
+  if (!full) map_outline(ctx, rc);
   if (c->title[0]) {
     GRect box = full ? geom_content(geo.screen, geo.round ? 34 : 6, 20, 4)
                      : geom_content(rc, rc.origin.y + STROKE + 3, 20, 2);

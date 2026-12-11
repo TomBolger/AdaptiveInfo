@@ -237,7 +237,9 @@ function tripCard(trip, map, now, twelve) {
   var delay = Math.round((r.durationS - r.typicalS) / 60);
   var leave = trip.leave;
   if (trip.arrive) leave = Math.min(leave, trip.arrive - r.durationS * 1000 - 5 * 60000);
-  var when = leave - now < 2 * 60000 ? 'leave now' : 'leave ' + clock(leave, twelve);
+  // within the next few hours, so no am/pm: every pixel of the card's words is map taken away
+  var at = clock(leave, twelve).replace(/[ap]m$/, '');
+  var when = leave - now < 2 * 60000 ? 'leave now' : 'leave ' + (at.indexOf(':') < 0 ? at + ':00' : at);
   var body = min + ' min' + (!r.traffic ? '' : delay >= 2 ? ' · +' + delay + ' traffic' : ' · clear');
   // Time to go is the most useful thing on the watch: the sooner, the more so. It's a picture, so
   // it never goes below two rows and takes a third whenever one is free.

@@ -469,13 +469,10 @@ function planTrip() {
   });
 }
 
-// With your Maps key, the trip card shows Google's map with the route on it (as PebbleMaps does).
-function picSize() {
-  var info = typeof Pebble !== 'undefined' && Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
-  // The trip card (two rows); the route goes in the band between its pills (pad, in staticmap.url).
-  return info && info.platform === 'emery' ? { w: 156, h: 84, pad: { top: 29, bottom: 29, left: 10, right: 10 } }
-                                           : { w: 208, h: 88, pad: { top: 29, bottom: 29, left: 16, right: 16 } };
-}
+// With your Maps key, the trip card shows Google's map under the route (as PebbleMaps does), cut to
+// the room the watch found for the route on the card (EVT_AREA), which it keeps for next time.
+var AREA = 'trip.area';
+function tripArea() { return S.area || (S.area = store.getJson(AREA, null)); }
 
 function darkFace() {
   var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(settings().bgColor || '#FFFFFF');
@@ -487,10 +484,19 @@ function darkFace() {
 function tripPicture(trip) {
   var key = settings().mapsKey;
   if (!key) { trip.pic = null; return; }
-  var sz = picSize();
-  return staticmap.picture({ w: sz.w, h: sz.h, pad: sz.pad, style: darkFace() ? 'dark' : 'light', key: key, pts: trip.route.pts, segs: trip.route.segs })
-    .then(function (p) { p.at = now(); trip.pic = p; S.picError = null; },
-          function (e) { S.picError = e.message; log('map picture: ' + e.message); });
+  var area = tripArea();
+  if (!area) return;   // the watch says where, the first time it shows the card
+  var id = staticmap.areaKey(area);
+  if (trip.pic && trip.pic.id === id && trip.pic.route === trip.route) return;
+  var job = trip.picJob;
+  if (job && job.id === id && job.route === trip.route) return job.p;   // already on its way
+  job = trip.picJob = { id: id, route: trip.route };
+  job.p = staticmap.picture({ area: area, style: darkFace() ? 'dark' : 'light', key: key, pts: trip.route.pts })
+    .then(function (p) {
+      if (trip.picJob !== job) return;   // the card moved meanwhile: a newer one is coming
+      p.at = now(); p.route = trip.route; trip.pic = p; S.picError = null;
+    }, function (e) { S.picError = e.message; log('map picture: ' + e.message); });
+  return job.p;
 }
 
 function sendImg(pic, force) {
@@ -501,7 +507,7 @@ function sendImg(pic, force) {
   var CH = 1000, n = Math.ceil(pic.data.length / CH), msgs = [];
   for (var i = 0; i < n; i++) {
     var m = { cmd: P.CMD.IMG, imgSeq: i, imgTotal: n, imgData: Array.prototype.slice.call(pic.data.subarray(i * CH, (i + 1) * CH)) };
-    if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; }
+    if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; if (pic.id) m.imgId = pic.id; }
     msgs.push(m);
   }
   sender.sendAll(msgs, 'img');
@@ -828,7 +834,7 @@ function tripMap(trip) {
   var f = maps.fit(trip.route.pts);
   var style = [P.MS.TRAFFIC_OK, P.MS.TRAFFIC_SLOW, P.MS.TRAFFIC_JAM];
   var layers = trip.route.segs.map(function (sg) { return { style: style[sg.level] || P.MS.TRAFFIC_OK, pts: sg.pts }; });
-  // the card is wider than tall: leave room for the pills top and bottom
+  // the route fills the square; the watch fits it around the card's words
   var bytes = maps.encode(f.center, f.radius, layers, { tolerance: 0.8 });
   return { bytes: bytes, card: { title: '', body: '', heading: null, overview: true, picture: !!trip.pic }, pic: trip.pic };
 }
@@ -950,6 +956,18 @@ function beat(force) {
 
 function onEvent(evt, arg, payload) {
   switch (evt) {
+    case P.EVT.AREA: {   // where the trip card has room for its route: cut the map picture to it
+      var area = { x: arg & 255, y: (arg >>> 8) & 255, w: (arg >>> 16) & 255, h: (arg >>> 24) & 255,
+                   W: (payload.area || 0) & 1023, H: ((payload.area || 0) >>> 10) & 1023 };
+      if (!area.w || !area.h || !area.W || !area.H) break;
+      S.area = area;
+      store.setJson(AREA, area);
+      if (S.trip && S.trip.route && !settings().demo) {
+        var p = tripPicture(S.trip);
+        if (p) p.then(function () { render(true); });
+      }
+      break;
+    }
     case P.EVT.MENU:     // the shake menu opened: get the agent's questions ready meanwhile
       talk.prepare();
       break;
