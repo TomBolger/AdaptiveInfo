@@ -19,7 +19,8 @@ var SYSTEM = [
   'next that matters, the way a thoughtful assistant would: e.g. "leaves work at 3:00 to pick up their daughter at',
   'school", even if it is not on the calendar but follows from their routine. Ignore long background blocks such as a',
   'work shift; never repeat the calendar back. Reply with JSON only:',
-  '{"trip":{"to":"<saved place name or full address>","label":"<=14 chars, e.g. School>","leave":"HH:MM 24h local","why":"<=40 chars"}|null,',
+  '{"trip":{"to":"<saved place name or full address>","label":"<=14 chars, e.g. School>","leave":"HH:MM 24h local","why":"<=40 chars",',
+  '"event":"<the calendar event title this trip is for, exactly as given, or empty>"}|null,',
   '"insight":{"title":"<=24 chars","body":"<=100 chars","icon":"spark|calendar|car|home|briefcase|clock|alert|walk|sun|rain"}|null}.',
   'Only propose a trip that will start within the next 3 hours. Use null when unsure; never invent places.'
 ].join(' ');
@@ -112,7 +113,7 @@ function clean(o, now) {
     if (t.getTime() < now - 30 * 60000) t.setDate(t.getDate() + 1);
     if (t.getTime() - now <= 3 * 3600000)
       out.trip = { to: String(o.trip.to).slice(0, 120), label: String(o.trip.label || o.trip.to).slice(0, 14),
-                   leave: t.getTime(), why: String(o.trip.why || '').slice(0, 40) };
+                   leave: t.getTime(), why: String(o.trip.why || '').slice(0, 40), event: String(o.trip.event || '').slice(0, 120) };
   }
   if (o && o.insight && o.insight.title && o.insight.body)
     out.insight = { title: String(o.insight.title).slice(0, 31), body: String(o.insight.body).slice(0, 127), icon: String(o.insight.icon || 'spark') };

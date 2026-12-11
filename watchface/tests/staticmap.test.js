@@ -87,17 +87,38 @@ test('the trip card shows the picture when there is one', () => {
   assert.equal(map.value, -3);
 });
 
-test('at the desk your calendar is one card, beside the trip', () => {
+test('at the desk your calendar is one card, without the event the trip card already shows', () => {
   const now = Date.now(), scenes = [...Array(demo.count).keys()].map(i => demo.scene(i, now));
   const d = scenes.find(s => s.name === 'School run').data;
   const h = 3600000;
-  d.events = [{ title: 'Standup', start: now + 0.3 * h, end: now + 0.5 * h }, { title: 'Design review', start: now + 1 * h, end: now + 1.5 * h },
-              { title: 'Pick up Sam', start: now + 2 * h, end: now + 2.5 * h }];
-  const cards = C.compose(d).cards;
-  const cal = cards.filter(c => c.icon === 2 || c.rate === 'next' || c.rate === 'agenda' || c.rate === 'free');
-  assert.equal(cal.length, 1);
-  assert.equal(cal[0].kind, 2);                    // a list
-  assert.equal(cal[0].items.split('\n').length, 3);
-  assert.match(cal[0].title, /^Next · /);
-  assert.ok(cards.some(c => c.kind === 3));        // the trip's map
+  const pickup = { title: 'Pick up Sam', location: 'Roosevelt Elementary School, Spokane', start: d.trip.leave + 0.25 * h, end: d.trip.leave + 0.5 * h };
+  const cal = ds => C.compose(ds).cards.filter(c => c.rate === 'next' || c.rate === 'agenda' || c.rate === 'free');
+  // three events, one of them the trip's: the other two as one list
+  d.events = [{ title: 'Standup', start: now + 0.3 * h, end: now + 0.5 * h }, pickup,
+              { title: 'Design review', start: now + 3 * h, end: now + 3.5 * h }];
+  let c = cal(d);
+  assert.equal(c.length, 1);
+  assert.equal(c[0].kind, 2);
+  assert.deepEqual(c[0].items.split('\n').map(x => x.split('\t')[0]), ['Standup', 'Design review']);
+  assert.ok(C.compose(d).cards.some(x => x.kind === 3));
+  // only the trip's event: no calendar card at all
+  d.events = [pickup];
+  assert.equal(cal(d).length, 0);
+  // one other: a one-row card for it
+  d.events = [pickup, { title: 'Design review', start: now + 3 * h, end: now + 3.5 * h }];
+  c = cal(d);
+  assert.equal(c.length, 1);
+  assert.match(c[0].body, /Design review/);
+});
+
+test('the trip card\'s event: named by the planner, else by place and time', () => {
+  const h = 3600000, leave = 1e12;
+  const trip = { to: 'Roosevelt Elementary, Spokane, WA', leave, route: { durationS: 600 } };
+  const call = { title: 'Call with Bo', start: leave + 0.2 * h };                                       // no place: not a destination
+  const pick = { title: 'Pickup', location: 'Roosevelt Elementary School', start: leave + 0.3 * h };
+  const later = { title: 'Dinner', location: 'Roosevelt Elementary', start: leave + 4 * h };
+  assert.equal(C.tripEvent(trip, [call, pick, later]), pick);
+  assert.equal(C.tripEvent(Object.assign({ event: 'Dinner' }, trip), [call, pick, later]), later);
+  assert.equal(C.tripEvent(trip, [call]), null);
+  assert.equal(C.tripEvent(Object.assign({}, trip, { to: 'Somewhere else' }), [call, { title: 'Dentist', location: 'Main St', start: leave + 0.3 * h }]).title, 'Dentist');
 });

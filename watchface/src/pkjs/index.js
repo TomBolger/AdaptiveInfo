@@ -429,7 +429,7 @@ function planEvents() {
 // Without an AI key: the next event within 3 hours that has a location is the trip.
 function ruleTrip(events) {
   var e = events.filter(function (x) { return x.location && x.start > now() && x.start - now() < 3 * 3600000; })[0];
-  return e ? { to: e.location, label: e.title.slice(0, 14), leave: e.start - 20 * 60000, arrive: e.start, why: e.title } : null;
+  return e ? { to: e.location, label: e.title.slice(0, 14), leave: e.start - 20 * 60000, arrive: e.start, why: e.title, event: e.title } : null;
 }
 
 function destination(trip) {
@@ -462,7 +462,7 @@ function planTrip() {
       return directions.drive(S.pos, dest.pos, t.leave, s.mapsKey).then(function (r) {
         succeeded('trip');
         var pic = S.trip && S.trip.to === t.to ? S.trip.pic : null;
-        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, dest: dest, route: r, at: now(), pic: pic };
+        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, event: t.event, dest: dest, route: r, at: now(), pic: pic };
         log('trip to ' + dest.name + ': ' + Math.round(r.durationS / 60) + ' min (' + r.source + ')');
         return tripPicture(S.trip);
       });

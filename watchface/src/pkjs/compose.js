@@ -164,6 +164,26 @@ function nextEventCard(events, now, twelve) {
                 body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: eventScore(e, now) });
 }
 
+// The calendar event a trip card is taking you to, so the calendar card doesn't say it again:
+// the one the planner named; else one at the trip's place starting around when you'd arrive;
+// else the first one with a place that starts between leaving and half an hour after you'd get
+// there (a call with no place isn't somewhere you drive to).
+function tripEvent(trip, events) {
+  if (!trip || !events || !events.length) return null;
+  var norm = function (t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+  var name = function (t) { return norm(String(t || '').split(',')[0]); };
+  var want = norm(trip.event), to = name(trip.to);
+  var arrive = trip.arrive || trip.leave + (trip.route && trip.route.durationS ? trip.route.durationS * 1000 : 0);
+  var near = function (e) { return e.start >= trip.leave - 15 * 60000 && e.start <= arrive + 30 * 60000; };
+  var hit = want && events.filter(function (e) { return norm(e.title) === want; })[0];
+  if (hit) return hit;
+  hit = to && events.filter(function (e) {
+    var at = name(e.location);
+    return near(e) && at && (at.indexOf(to) >= 0 || to.indexOf(at) >= 0);
+  })[0];
+  return hit || events.filter(function (e) { return near(e) && e.location; })[0] || null;
+}
+
 // Your calendar at the desk, in one card: the next event alone, or, with more to come, the next
 // one's countdown over the list of them all (two in two rows, up to four in three), so there's
 // never a next-event card and a half-empty "later today" card side by side.
@@ -316,7 +336,11 @@ function build(d) {
       var eod = new Date(now); eod.setHours(23, 59, 59, 999);
       var real = upcoming.filter(function (e) { return e.end - e.start < 4 * 3600000 && e.start <= eod.getTime(); });
       var trip = tripCard(d.trip, d.map, now, twelve);
-      add(real.length ? calendarCard(real, now, twelve) : noMeetings(d.workEnd, now, twelve));
+      // The trip card already shows the event it takes you to: the calendar card leaves it out.
+      var going = trip && tripEvent(d.trip, real);
+      var rest = real.filter(function (e) { return e !== going; });
+      if (rest.length) add(calendarCard(rest, now, twelve));
+      else if (!going) add(noMeetings(d.workEnd, now, twelve));
       add(trip);
       if (d.trip) add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp));
       add(insightCard(d.insight));
@@ -409,7 +433,8 @@ function build(d) {
       // change your plans.
       var wx = weatherCard(d.weather, SIZE.S, now, twelve);
       if (wx && (idle === 'weather' || idle === 'both' || picks.length || wx.prio >= 7)) add(wx);
-      var soon = upcoming.filter(function (e) { return e.start - now < 3 * 3600000; });
+      var homeGoing = homeTrip && tripEvent(d.trip, upcoming);   // on the trip card already
+      var soon = upcoming.filter(function (e) { return e !== homeGoing && e.start - now < 3 * 3600000; });
       var nx = nextEventCard(soon, now, twelve);
       if (nx && (idle === 'next' || idle === 'both' || nx.prio >= 9)) add(nx);
       break;
@@ -483,7 +508,10 @@ function pinnedExtras(d, cards, upcoming) {
   function has(key) { return cards.some(function (c) { return c.rate === key; }); }
   function want(key) { return ratings.pinned(R, key) && !has(key); }
   if (want('weather')) out.push(weatherCard(d.weather, SIZE.S, now, twelve));
-  if (want('next')) out.push(nextEventCard(upcoming, now, twelve));
+  if (want('next')) {
+    var shown = has('trip') ? tripEvent(d.trip, upcoming) : null;
+    out.push(nextEventCard(upcoming.filter(function (e) { return e !== shown; }), now, twelve));
+  }
   if (want('trip')) out.push(tripCard(d.trip, d.map, now, twelve));
   if (want('tripWeather') && d.trip) out.push(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, d.imperial));
   if (want('insight')) out.push(insightCard(d.insight));
@@ -624,5 +652,5 @@ function compose(d) {
   return { ctx: d.ctx, railColor: P.CTX_COLOR[d.ctx] || COLOR.cerulean, calm: quiet, cards: cards };
 }
 
-module.exports = { compose: compose, build: build, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
+module.exports = { compose: compose, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
                    CALM_BELOW: CALM_BELOW, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };
