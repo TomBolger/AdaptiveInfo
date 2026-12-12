@@ -375,6 +375,9 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     <input type="password" id="geminiKey" placeholder="AIza…" autocomplete="off">
   </div>
   <div class="stack">
+    <div class="row"><label for="composer">Your AI lays out the screen</label><input type="checkbox" id="composer"></div>
+    <p class="hint">It picks the cards, their order and size, and can word them better or add one from what your assistant knows.
+      About one call when what's on offer changes, after you dismiss a card, or each hour. Off: the face's rules do it.</p>
     <div class="row"><label for="agentDailyLimit">Max AI calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
     <span><button class="ghost" id="testAgent">Test the AI</button> <span id="agentStatus" class="hint"></span></span>
   </div>
@@ -408,7 +411,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'checkinMin', 'relayUrl', 'relayShare'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'checkinMin', 'relayUrl', 'relayShare', 'composer'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }

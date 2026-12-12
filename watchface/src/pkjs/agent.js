@@ -24,7 +24,7 @@ function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMont
 function budgetLeft() {
   var u = store.getJson(USAGE_KEY, { day: '', n: 0 });
   if (u.day !== today()) u = { day: today(), n: 0 };
-  return (store.get().agentDailyLimit || 60) - u.n;
+  return (store.get().agentDailyLimit || 120) - u.n;
 }
 
 function spend() {

@@ -1,0 +1,75 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const A = require('../src/pkjs/composer');
+const C = require('../src/pkjs/compose');
+const P = require('../src/pkjs/protocol');
+const S = P.SIZE;
+
+const NOW = new Date(2026, 11, 12, 9, 0).getTime(), H = 3600000;
+function desk(extra) {
+  return Object.assign({ ctx: P.CTX.DESK, now: NOW, ratings: {}, weather: null,
+    events: [{ id: 'a', title: 'Design review', start: NOW + 2 * H, end: NOW + 3 * H, location: 'Room 4B' },
+             { id: 'b', title: 'Lunch with Sam', start: NOW + 3.5 * H, end: NOW + 4.5 * H, location: '' }],
+    knowledge: [{ about: 'package:rei', title: 'REI package today', detail: 'Arrives by 8pm', importance: 3, until: NOW + 10 * H }],
+    insight: { title: 'Focus block', body: 'Two clear hours before the review: good time for the budget doc', icon: 'clock' } }, extra || {});
+}
+
+test('the plan names cards by what they are about, and the prompt offers them', () => {
+  const cands = C.build(desk());
+  const text = A.prompt({ now: NOW, situation: { ctx: 'desk' }, cands });
+  cands.forEach(c => assert.ok(text.indexOf(JSON.stringify(A.ref(c))) >= 0, 'offered ' + A.ref(c)));
+  assert.ok(/words: yours/.test(text) && /live/.test(text));
+});
+
+test('a plan picks, orders and sizes; live cards keep their words', () => {
+  const cands = C.build(desk());
+  const cal = cands.find(c => c.rate === 'next'), pkg = cands.find(c => c.about === 'package:rei');
+  const plan = A.clean({ situation: 'Morning at the desk', color: 'purple', cards: [
+    { ref: A.ref(pkg), size: 'S', title: 'REI box today', body: 'By 8pm: someone home?' },
+    { ref: A.ref(cal), size: 'L', title: 'Hacked' },
+    { ref: 'nonsense', size: 'M' }] }, cands, NOW);
+  assert.strictEqual(plan.cards.length, 2);
+  const layout = C.arrange(Object.assign(desk(), { plan }), cands);
+  assert.deepStrictEqual(layout.cards.map(c => c.rate).sort(), ['know.package', 'next']);
+  const k = layout.cards.find(c => c.rate === 'know.package'), n = layout.cards.find(c => c.rate === 'next');
+  assert.strictEqual(k.title, 'REI box today');
+  assert.notStrictEqual(n.title, 'Hacked');
+  assert.strictEqual(n.size, S.L);
+  assert.strictEqual(layout.railColor, P.COLOR.purple);
+});
+
+test('the plan holds while values change, and an urgent new card joins it', () => {
+  const cands = C.build(desk());
+  const cal = cands.find(c => c.rate === 'next');
+  const plan = A.clean({ cards: [{ ref: A.ref(cal), size: 'M' }] }, cands, NOW);
+  // 50 minutes later: the countdown changed; a new alert arrived
+  const later = C.build(desk({ now: NOW + 50 * 60000 }));
+  later.push(C.card({ id: 41, size: S.S, title: 'Tornado warning', body: 'Take shelter', prio: 10 }));
+  later[later.length - 1].rate = 'sig.alert';
+  const out = A.apply(plan, later, C.card);
+  assert.ok(out.some(c => c.rate === 'next'));
+  assert.ok(out.some(c => c.title === 'Tornado warning'));
+});
+
+test('one full-screen card is alone', () => {
+  const cands = C.build(desk());
+  const plan = A.clean({ cards: [{ ref: A.ref(cands[0]), size: 'FULL' }, { ref: A.ref(cands[1]), size: 'S' }] }, cands, NOW);
+  const layout = C.arrange(Object.assign(desk(), { plan }), cands);
+  assert.strictEqual(layout.cards.length, 1);
+  assert.strictEqual(layout.cards[0].size, S.FULL);
+});
+
+test('its own cards carry what they are about, so dismissing one works', () => {
+  const cands = C.build(desk());
+  const plan = A.clean({ cards: [{ own: { title: 'Leave by 10:40', body: 'Review is across town', icon: 'car', about: 'event:design-review' }, size: 'S' }] }, cands, NOW);
+  const out = A.apply(plan, cands, C.card);
+  assert.strictEqual(out[0].key, 'own:event:design-review');
+  assert.strictEqual(out[0].id, A.ID_OWN);
+});
+
+test('the signature ignores live values but not what is on offer', () => {
+  const a = A.signature(2, C.build(desk())), b = A.signature(2, C.build(desk({ now: NOW + 5 * 60000 })));
+  assert.strictEqual(a, b);
+  const c = A.signature(2, C.build(desk({ knowledge: [] })));
+  assert.notStrictEqual(a, c);
+});

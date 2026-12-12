@@ -1,0 +1,80 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const K = require('../src/pkjs/pack');
+const P = require('../src/pkjs/protocol');
+const S = P.SIZE;
+
+function cellsOf(placed) {
+  const grid = [[0, 0], [0, 0], [0, 0], [0, 0]];
+  placed.forEach(c => {
+    const u = K.UNITS[c.size];
+    for (let y = c.row; y < c.row + u[1]; y++) for (let x = c.col; x < c.col + u[0]; x++) {
+      assert.strictEqual(grid[y][x], 0, 'cards overlap at ' + x + ',' + y);
+      grid[y][x] = c.id;
+    }
+  });
+  return grid;
+}
+const emptyRows = g => g.filter(r => !r[0] && !r[1]).length;
+const text = (id, prio, body, size) => ({ id, prio, kind: P.KIND.TEXT, size: size || S.S, title: 'T', body });
+
+test('three short cards leave no empty row', () => {
+  const placed = K.pack([text(1, 7, 'Rain at 3pm, take a coat'), text(2, 6, 'Lunch with Sam at noon'),
+                         text(3, 5, 'Package arrives today by 8pm from REI')]);
+  assert.strictEqual(placed.length, 3);
+  assert.strictEqual(emptyRows(cellsOf(placed)), 0);
+});
+
+test('two short cards grow to fill the screen rather than leave it half empty', () => {
+  const placed = K.pack([text(1, 7, 'Rain at 3pm'), text(2, 6, 'Lunch at noon')]);
+  assert.strictEqual(emptyRows(cellsOf(placed)), 0);
+});
+
+test('the most useful card reads first', () => {
+  const placed = K.pack([{ id: 12, prio: 10, kind: P.KIND.MAP, size: S.M, minSize: S.M }, text(2, 8, 'Design review at 3, room 4B'),
+                         { id: 1, prio: 6, kind: P.KIND.METRICS, size: S.S, items: 'a\t1' }]);
+  assert.strictEqual(placed[0].id, 12);
+  assert.ok(placed.find(c => c.id === 12).size === S.M || placed.find(c => c.id === 12).size === S.L);
+});
+
+test('a list gets a row for each of its items', () => {
+  const placed = K.pack([{ id: 3, prio: 8, kind: P.KIND.LIST, size: S.S, items: 'Standup\t9:00\nReview\t15:00' }, text(4, 5, 'Mom birthday tomorrow')]);
+  const list = placed.find(c => c.id === 3);
+  assert.ok(list.size === S.M || list.size === S.L || list.size === S.Q);
+});
+
+test('the least useful card is left off when there is no room', () => {
+  const long = n => 'x'.repeat(n);
+  const placed = K.pack([text(1, 9, long(140), S.L), text(2, 8, long(70), S.M), text(3, 7, long(70), S.M), text(4, 1, long(70), S.M)]);
+  assert.ok(!placed.some(c => c.id === 4));
+  cellsOf(placed);
+});
+
+test('cards stay where they were when nothing better comes up', () => {
+  const a = () => [text(1, 6, 'Lunch at noon with Sam'), text(2, 6, 'Rain later this afternoon')];
+  const first = K.pack(a());
+  const prev = K.positions(first);
+  const again = K.pack(a(), { prev });
+  assert.deepStrictEqual(K.positions(again), prev);
+});
+
+test('a screen-filling card takes the whole screen', () => {
+  const placed = K.pack([{ id: 15, prio: 10, kind: P.KIND.NAV, size: S.FULL }, text(2, 9, 'x')]);
+  assert.deepStrictEqual(placed.map(c => c.id), [15]);
+});
+
+test('a size the composer asked for is kept when it fits', () => {
+  const placed = K.pack([Object.assign(text(1, 7, 'Ski day: first chair at 8:30'), { asked: S.L }), text(2, 6, 'Chains required on 410')]);
+  assert.strictEqual(placed.find(c => c.id === 1).size, S.L);
+});
+
+const C = require('../src/pkjs/compose');
+test('an insight about a meeting and the calendar card make one card, not two', () => {
+  const now = new Date(2026, 11, 11, 10, 0).getTime(), H = 3600000;
+  const d = { ctx: P.CTX.DESK, now, ratings: {}, events: [
+    { id: 'a', title: 'Design review', start: now + 3.75 * H, end: now + 4.75 * H, location: 'Room 4B' }],
+    insight: { title: 'Prep for review', body: 'Design review at 1:45: bring the printed deck', icon: 'calendar' } };
+  const cards = C.build(d);
+  const about = cards.filter(c => (c.keys || [c.key]).indexOf('event:design-review') >= 0);
+  assert.strictEqual(about.length, 1, cards.map(c => c.title).join(' | '));
+});

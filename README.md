@@ -37,7 +37,20 @@ server. Bring your own API keys.
 - The watch sends a heartbeat every minute (steps, Pebble Health activity, battery). That wakes the
   phone-side JavaScript, which gets a location fix when useful, refreshes what's stale, and runs a
   rules engine to pick a context (desk, run, walk, drive, ski, venue, sleep, home, idle).
-- Cards for that context are composed and packed into a 2×4 grid (sizes T, Q, S, M, L, V3, V4, FULL).
+- The face's sources offer **candidate cards**: your calendar, the trip to your next place, the
+  weather, alerts, what your assistant learned (the relay, below), ideas from check-ins.
+- With an AI key, **your AI lays out the screen** (the composer): which cards, in what order, how big,
+  sometimes better words, and a card or two of its own from the facts it was given. Nothing is fixed:
+  two cards, five, or one across the whole screen, as the moment calls for, and it names the situation
+  itself ("Ski day at Crystal") instead of picking from a list. It plans again when what's on offer
+  changes, when you dismiss a card (keeping the spirit of the rest), when you ask for new cards, or
+  after an hour; in between, the plan holds while countdowns, traffic and temperatures update every
+  minute. Without a key (or with *Your AI lays out the screen* off), the face's rules rank the cards.
+- **One card per thing.** Cards know what they're about (this meeting, this package), so the calendar
+  and an idea about the same meeting are one card, not two.
+- The **packer** tries every arrangement of the 2×4 grid (sizes T, Q, S, M, L, V3, V4, FULL) and keeps
+  the one that shows the most of the most useful cards, most useful first, with no empty row while a
+  card has more to say, and cards staying where they were when nothing better comes up.
   The watch animates the difference: cards stretch out of the rail, move with a spring, and zip away
   with speed lines.
 - Your AI key writes card content when the context changes (what to order, today's mountain news),
@@ -48,8 +61,8 @@ server. Bring your own API keys.
 - **What ChatGPT knows about you.** An API key doesn't carry the app's memory. Under *About you*,
   *Bring over what ChatGPT already knows about you* gives a prompt to paste into the ChatGPT app; paste
   its answer back into *About you* (up to 4000 characters) and every AI the face uses gets it.
-  ChatGPT's and Claude's own app plugins (connectors, MCP) need a hosted server for the app to call,
-  and the face has none by design, so this copy-and-paste is the way in.
+  For more than a one-off copy, connect your assistant to the relay (*Your assistant* in settings):
+  it keeps what it knows about your day up to date on a schedule.
 - At your desk or at home, a **planner** works out what's next from your calendar, your places and
   your "About you" text: e.g. *leave at 2:50 for school*. The face then shows the route on a little
   Google map (with your Maps key; a drawn route without one) coloured by traffic, the drive time, and the weather for the hour you'll be out. The model only

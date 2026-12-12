@@ -37,11 +37,11 @@ test('fullscreen map is alone', () => {
 });
 
 test('packer shrinks cards that do not fit', () => {
-  const mk = (id, size, prio) => ({ id, size, prio, kind: 0, title: '', body: '', items: '' });
+  const mk = (id, size, prio) => ({ id, size, prio, kind: 0, title: '', body: 'x'.repeat(60), items: '' });
   const placed = C.pack([mk(1, P.SIZE.L, 9), mk(2, P.SIZE.L, 8)]);
   assert.strictEqual(placed.length, 2);
   overlaps(placed);
-  assert.strictEqual(placed.find(c => c.id === 2).size, P.SIZE.S);
+  assert.ok(placed.every(c => c.size !== P.SIZE.L), 'two large cards can\'t both stay large');
 });
 
 test('formatting', () => {

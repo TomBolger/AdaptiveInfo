@@ -49,7 +49,8 @@ var DEFAULTS = {
   claudeQuickModel: 'claude-haiku-5-5',  // the shake menu's questions: fast; '' = the main model
   openaiQuickModel: '',    // e.g. a mini model; '' = the main model at low effort
   voiceOn: false,          // "Speak to the agent?" in the shake menu (dictation, experimental)
-  agentDailyLimit: 60,
+  agentDailyLimit: 120,
+  composer: true,          // your AI lays out the screen (composer.js); off: the rules do
   graphhopperKey: '',
   mapsKey: '',             // Google Maps Platform (Routes + Geocoding): traffic on trip cards
   places: '',              // 'Name: address' per line

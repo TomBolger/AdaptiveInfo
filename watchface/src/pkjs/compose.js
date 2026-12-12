@@ -2,6 +2,8 @@
 // The AI agent may add cards, but never positions: the packer owns geometry.
 var text = require('./text');
 var P = require('./protocol');
+var packer = require('./pack');
+var composer = require('./composer');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
 var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
@@ -175,8 +177,9 @@ function nextEventCard(events, now, twelve) {
 
 // What a card is about, so "Dismiss" takes away that one thing (this event, this item) rather than
 // every card of its type, and for how long: until the event or the item is over.
+function eventKey(e) { return 'event:' + String(e.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40); }
 function about(c, e) {
-  c.key = 'event:' + String(e.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+  c.key = eventKey(e);
   c.keyUntil = e.end;
   c.name = e.title;
   return c;
@@ -215,6 +218,7 @@ function calendarCard(events, now, twelve) {
                  prio: Math.max(7, eventScore(e, now)), fallback: SIZE.M });
   c.also = ['agenda'];
   about(c, e);
+  c.keys = list.map(eventKey);
   c.name = 'the calendar';
   return c;
 }
@@ -391,6 +395,7 @@ function build(d) {
       var trip = tripCard(d.trip, d.map, now, twelve);
       // The trip card already shows the event it takes you to: the calendar card leaves it out.
       var going = trip && tripEvent(d.trip, real);
+      if (going) tripAbout(trip, going);
       var rest = real.filter(function (e) { return e !== going; });
       if (rest.length) add(calendarCard(rest, now, twelve));
       else if (!going && !Object.keys(joined).length) add(noMeetings(d.workEnd, now, twelve));
@@ -487,6 +492,7 @@ function build(d) {
       var wx = weatherCard(d.weather, SIZE.S, now, twelve);
       if (wx && (idle === 'weather' || idle === 'both' || picks.length || wx.prio >= 7)) add(wx);
       var homeGoing = homeTrip && tripEvent(d.trip, upcoming);   // on the trip card already
+      if (homeGoing) tripAbout(homeTrip, homeGoing);
       var soon = upcoming.filter(function (e) { return e !== homeGoing && e.start - now < 3 * 3600000; });
       var nx = nextEventCard(soon, now, twelve);
       if (nx && (idle === 'next' || idle === 'both' || nx.prio >= 9)) add(nx);
@@ -511,7 +517,41 @@ function build(d) {
   // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
   var hidden = d.hidden || [];
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });
-  return oneOfEach(mergeRelated(ratings.apply(cards, R)));
+  return dedupe(oneOfEach(mergeRelated(ratings.apply(cards, R))), d.events || [], now);
+}
+
+function tripAbout(c, e) {
+  var name = c.title.split(' · ')[0];
+  about(c, e);
+  c.name = 'the trip to ' + name;
+}
+
+// ---- one card per thing --------------------------------------------------------------------
+// Cards say what they're about (c.key, or c.keys for a list of events). A card that doesn't, but
+// names an event coming up ("Design review at 3: bring the deck"), is about that event. Of the
+// cards about one thing, the most useful stays: the calendar and an idea about the same meeting
+// are one card, not two.
+function norm(t) { return ' ' + String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '; }
+function mentions(c, e) {
+  var title = norm(e.title).trim();
+  if (title.length < 5) return false;
+  return norm(c.title + ' ' + c.body + ' ' + c.items).indexOf(' ' + title + ' ') >= 0;
+}
+
+function dedupe(cards, events, now) {
+  var soon = events.filter(function (e) { return e.end > now && e.start - now < 24 * 3600000; });
+  cards.forEach(function (c) {
+    if (c.key || c.keys || c.kind === KIND.NAV || c.kind === KIND.MAP) return;
+    var e = soon.filter(function (x) { return mentions(c, x); })[0];
+    if (e) { c.key = eventKey(e); if (!c.keyUntil) c.keyUntil = e.end; }
+  });
+  var taken = {};
+  return cards.slice().sort(function (a, b) { return b.prio - a.prio; }).filter(function (c) {
+    var ks = c.keys || (c.key ? [c.key] : []);
+    if (ks.some(function (k) { return taken[k]; })) return false;
+    ks.forEach(function (k) { taken[k] = true; });
+    return true;
+  });
 }
 
 // ---- cards about the same thing become one ----------------------------------------------------
@@ -604,108 +644,31 @@ function calm(cards) {
   return [best];
 }
 
-// ---- packing -------------------------------------------------------------------------
-var UNITS = {};
-UNITS[SIZE.T] = [1, 1]; UNITS[SIZE.Q] = [1, 2]; UNITS[SIZE.S] = [2, 1]; UNITS[SIZE.M] = [2, 2];
-UNITS[SIZE.L] = [2, 3]; UNITS[SIZE.V3] = [1, 3]; UNITS[SIZE.V4] = [1, 4];
-var SHRINK = {};
-SHRINK[SIZE.L] = [SIZE.M, SIZE.S]; SHRINK[SIZE.M] = [SIZE.S]; SHRINK[SIZE.V4] = [SIZE.V3, SIZE.Q, SIZE.T];
-SHRINK[SIZE.V3] = [SIZE.Q, SIZE.T]; SHRINK[SIZE.Q] = [SIZE.T]; SHRINK[SIZE.S] = [SIZE.T];
-
-function pack(cards) {
-  var sorted = cards.slice().sort(function (a, b) { return b.prio - a.prio; });
-  var full = sorted.filter(function (c) { return c.size === SIZE.FULL; })[0];
-  if (full) { full.col = 0; full.row = 0; return [full]; }
-  var grid = [[0, 0], [0, 0], [0, 0], [0, 0]];
-  function fits(cols, rows, c, r) {
-    if (c + cols > 2 || r + rows > 4) return false;
-    for (var y = r; y < r + rows; y++) for (var x = c; x < c + cols; x++) if (grid[y][x]) return false;
-    return true;
-  }
-  function take(cols, rows, c, r) { for (var y = r; y < r + rows; y++) for (var x = c; x < c + cols; x++) grid[y][x] = 1; }
-  var placed = [];
-  sorted.forEach(function (c) {
-    var sizes = [c.size].concat(SHRINK[c.size] || []);
-    if (c.minSize != null) sizes = sizes.slice(0, sizes.indexOf(c.minSize) + 1 || sizes.length);
-    for (var i = 0; i < sizes.length; i++) {
-      var u = UNITS[sizes[i]];
-      for (var r = 0; r < 4; r++) for (var col = 0; col < 2; col++) {
-        if (fits(u[0], u[1], col, r)) {
-          take(u[0], u[1], col, r);
-          c.size = sizes[i]; c.col = col; c.row = r;
-          placed.push(c);
-          return;
-        }
-      }
-    }
-  });
-  grow(placed, grid);
-  // Show in reading order (top to bottom), which is also the rail icon order.
-  placed.sort(function (a, b) { return a.row - b.row || a.col - b.col; });
-  return placed;
-}
-
-// About how many characters of body each size shows (Gothic 18 on the round face's mandorla).
-var ROOM = {};
-ROOM[SIZE.T] = 10; ROOM[SIZE.Q] = 30; ROOM[SIZE.S] = 24; ROOM[SIZE.M] = 75; ROOM[SIZE.L] = 150; ROOM[SIZE.V3] = 50; ROOM[SIZE.V4] = 70;
-
-function demand(c) {
-  if (c.kind === KIND.MAP) return c.value === -2 || c.value === -3 ? (c.size === SIZE.M ? 1.5 : 0) : 0;   // a route picture likes room
-  if (c.kind === KIND.METRICS) return 0;
-  if (c.kind === KIND.HOURLY) return c.size === SIZE.S ? 2 : c.size === SIZE.M ? 1.2 : 0;   // more room, more hours
-  var n = String(c.body || '').length + String(c.items || '').length;
-  return n / (ROOM[c.size] || 24);
-}
-
-// Bigger shapes a card can take, and which way: [size, cols, rows, dCol, dRow] (d: where it starts).
-var GROW = {};
-GROW[SIZE.S] = [[SIZE.M, 2, 2, 0, 0], [SIZE.M, 2, 2, 0, -1]];
-GROW[SIZE.M] = [[SIZE.L, 2, 3, 0, 0], [SIZE.L, 2, 3, 0, -1]];
-GROW[SIZE.T] = [[SIZE.Q, 1, 2, 0, 0], [SIZE.Q, 1, 2, 0, -1], [SIZE.S, 2, 1, 0, 0], [SIZE.S, 2, 1, -1, 0]];
-GROW[SIZE.Q] = [[SIZE.M, 2, 2, 0, 0], [SIZE.M, 2, 2, -1, 0], [SIZE.V3, 1, 3, 0, 0], [SIZE.V3, 1, 3, 0, -1]];
-GROW[SIZE.V3] = [[SIZE.L, 2, 3, 0, 0], [SIZE.L, 2, 3, -1, 0], [SIZE.V4, 1, 4, 0, -1], [SIZE.V4, 1, 4, 0, 0]];
-
-// Fill blank space: cards that have more to say than fits take the empty cells next to them, the
-// most cut-off first. Cards that already fit stay as they are (a big empty card helps no one).
-function grow(placed, grid) {
-  function cellsFree(c0, r0, cols, rows, self) {
-    if (c0 < 0 || r0 < 0 || c0 + cols > 2 || r0 + rows > 4) return false;
-    for (var y = r0; y < r0 + rows; y++) for (var x = c0; x < c0 + cols; x++) {
-      var mine = x >= self.col && x < self.col + UNITS[self.size][0] && y >= self.row && y < self.row + UNITS[self.size][1];
-      if (grid[y][x] && !mine) return false;
-    }
-    return true;
-  }
-  function set(c, v) { var u = UNITS[c.size]; for (var y = c.row; y < c.row + u[1]; y++) for (var x = c.col; x < c.col + u[0]; x++) grid[y][x] = v; }
-  for (var round = 0; round < 6; round++) {
-    var order = placed.slice().sort(function (a, b) { return demand(b) - demand(a) || b.prio - a.prio; });
-    var grew = false;
-    for (var i = 0; i < order.length && !grew; i++) {
-      var c = order[i], opts = demand(c) > 1 ? GROW[c.size] || [] : [];
-      for (var k = 0; k < opts.length; k++) {
-        var o = opts[k], col = c.col + o[3], row = c.row + o[4];
-        if (!cellsFree(col, row, o[1], o[2], c)) continue;
-        set(c, 0);
-        c.size = o[0]; c.col = col; c.row = row;
-        set(c, 1);
-        grew = true;
-        break;
-      }
-    }
-    if (!grew) break;
-  }
-}
+// ---- packing: pack.js ------------------------------------------------------------------
+var UNITS = packer.UNITS;
+function pack(cards, prev) { return packer.pack(cards, { prev: prev }); }
 
 var MAIN = [CTX.IDLE, CTX.HOME];
 
-function compose(d) {
-  var built = build(d);
-  var top = built.reduce(function (m, c) { return c.pin ? m : Math.max(m, c.prio); }, 0);
-  var pins = built.filter(function (c) { return c.pin; }).length;
-  var quiet = MAIN.indexOf(d.ctx) >= 0 && built.length > 0 && top < CALM_BELOW && pins <= 1;
-  var cards = quiet ? calm(built) : pack(built);
-  return { ctx: d.ctx, railColor: P.CTX_COLOR[d.ctx] || COLOR.cerulean, calm: quiet, cards: cards };
+function compose(d) { return arrange(d, build(d)); }
+
+// The candidates on the screen: as the composer planned (composer.js), else ranked by the rules.
+function arrange(d, built) {
+  var plan = d.plan && d.ctx !== CTX.DRIVE && d.ctx !== CTX.SLEEP ? d.plan : null;
+  var cards = plan ? composer.apply(plan, built, card) : built;
+  var hidden = d.hidden || [];
+  if (plan) cards = cards.filter(function (c) { return !c.key || hidden.indexOf(c.key) < 0; });   // its own cards, dismissed
+  var rail = (plan && composer.railColor(plan)) || P.CTX_COLOR[d.ctx] || COLOR.cerulean;
+  if (!cards.length) return { ctx: d.ctx, railColor: rail, calm: false, cards: [] };
+  var quiet;
+  if (plan) quiet = plan.calm && cards.length === 1 && cards[0].size !== SIZE.FULL;
+  else {
+    var top = cards.reduce(function (m, c) { return c.pin ? m : Math.max(m, c.prio); }, 0);
+    var pins = cards.filter(function (c) { return c.pin; }).length;
+    quiet = MAIN.indexOf(d.ctx) >= 0 && top < CALM_BELOW && pins <= 1;
+  }
+  return { ctx: d.ctx, railColor: rail, calm: !!quiet, cards: quiet ? calm(cards) : pack(cards, d.prev), situation: plan ? plan.situation : '' };
 }
 
-module.exports = { setCountdown: setCountdown, compose: compose, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
+module.exports = { setCountdown: setCountdown, compose: compose, arrange: arrange, card: card, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
                    CALM_BELOW: CALM_BELOW, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };

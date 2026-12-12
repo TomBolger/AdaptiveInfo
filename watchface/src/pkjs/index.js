@@ -13,6 +13,8 @@ var osm = require('./osm');
 var maps = require('./maps');
 var context = require('./context');
 var composer = require('./compose');
+var screenPlan = require('./composer');
+var packer = require('./pack');
 var agent = require('./agent');
 var route = require('./route');
 var directions = require('./directions');
@@ -981,8 +983,13 @@ function render(force) {
     hidden: hiddenNow().map(function (h) { return h.key; }),
     knowledge: knowledge.active(knowledge.kb(), now())
   };
+  data.prev = S.prevPos;
+  data.plan = S.plan2 && S.plan2.plan;
   S.lastData = data;
-  var layout = dismissedFilter(composer.compose(data), ctx);
+  var cands = composer.build(data);
+  var layout = dismissedFilter(composer.arrange(data, cands), ctx);
+  S.prevPos = packer.positions(layout.cards);
+  maybePlan(data, cands);
   layout.driveOff = !!S.driveWanted;   // the shake menu offers "Driving mode?"
   ratings.saw(layout.cards, now());
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
@@ -1000,10 +1007,10 @@ function syncRelay(force) {
   if (!knowledge.on()) return Promise.resolve(false);
   var cards = [];
   try { cards = (JSON.parse(S.lastLayout || '{}').cards || []).map(function (c) { return { title: c.title, body: c.body, about: c.about || '' }; }); } catch (e) {}
-  var ctx = S.decision.ctx;
+  var ctx = S.decision.ctx, named = S.plan2 && S.plan2.plan && S.plan2.plan.situation;
   var snap = { place: placeNow() || (ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ''),
-               moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still', situation: P.CTX_NAMES[ctx] || '' };
-  return knowledge.sync({ cards: cards, situation: P.CTX_NAMES[ctx] || '' }, snap, force).then(function (changed) {
+               moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still', situation: named || P.CTX_NAMES[ctx] || '' };
+  return knowledge.sync({ cards: cards, situation: named || P.CTX_NAMES[ctx] || '' }, snap, force).then(function (changed) {
     if (changed) render();
     return changed;
   });
@@ -1013,6 +1020,61 @@ function syncRelay(force) {
 // context, or a kind of card that wasn't up when you dismissed (an event coming up, a trip, the
 // driving view). New picks from the agent alone don't count.
 function isFeed(id) { return id >= composer.ID.FEED && id < composer.ID.FEED + 10; }
+
+// ---- the composer: your AI lays out the screen (composer.js) ------------------------------------
+// Asked again when what's on offer changes, after a dismiss or "Fetch new cards?", or after an
+// hour; never more than every 10 minutes otherwise. Between plans each render applies the last one
+// to fresh values. No AI key, or the composer off in settings: the rules lay out the screen.
+var PLAN_GAP = 10 * 60000, PLAN_AGE = 60 * 60000;
+function planState() { return S.plan2 || (S.plan2 = { plan: null, sig: '', busy: false, lastTry: 0, why: null }); }
+
+function screenNow() {
+  try {
+    return (JSON.parse(S.lastLayout || '{}').cards || []).map(function (c) {
+      return { title: c.name || c.title, size: screenPlan.SIZE_NAME[c.size] || 'S' };
+    });
+  } catch (e) { return []; }
+}
+
+function maybePlan(data, cands) {
+  var st = planState(), s = settings();
+  if (!agent.ready() || s.composer === false) { st.plan = null; return; }
+  if (data.ctx === CTX.DRIVE || data.ctx === CTX.SLEEP || !cands.length || st.busy) return;
+  var sig = screenPlan.signature(data.ctx, cands), t = now(), why = st.why;
+  var stale = !st.plan || st.sig !== sig || t - st.plan.at > PLAN_AGE;
+  if (!why && (!stale || t - st.lastTry < PLAN_GAP)) return;
+  if (!why && agent.budgetLeft() <= 5) return;   // leave some for the shake menu
+  st.busy = true;
+  st.lastTry = t;
+  st.why = null;
+  var R = s.ratings || {}, likes = [], dislikes = [];
+  Object.keys(R).forEach(function (k) {
+    var v = ratings.score(R, k), lab = ratings.labelOf(k);
+    if (!lab || !v) return;
+    (v > 0 ? likes : dislikes).push(lab);
+  });
+  var kb = knowledge.kb();
+  var aboutMe = notes.all().map(function (n) { return n.text; }).concat((kb.notes || []).map(function (n) { return n.text; }));
+  if (s.profile) aboutMe.unshift(String(s.profile).slice(0, 400));
+  var w = S.weather;
+  var input = {
+    now: t, cands: cands, about: aboutMe.slice(0, 30), likes: likes.slice(0, 12), dislikes: dislikes.slice(0, 12),
+    situation: { ctx: P.CTX_NAMES[data.ctx], place: placeNow() || (data.ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ''),
+                 moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still',
+                 weather: w ? w.temp + '° ' + w.text : '' },
+    previous: why ? why.previous : screenNow(), dismissed: why && why.dismissed, fresh: !!(why && why.fresh)
+  };
+  agent.ask(screenPlan.SYSTEM, screenPlan.prompt(input), { quick: true }).then(function (json) {
+    var plan = screenPlan.clean(json, cands, now());
+    if (!plan) { log('composer: no usable plan'); return; }
+    st.plan = plan;
+    st.sig = sig;
+    log('composer: ' + (plan.situation || '') + ' · ' + plan.cards.map(function (p) {
+      return (p.own ? 'own:' + p.own.title : p.ref) + '@' + (screenPlan.SIZE_NAME[p.size] || '?');
+    }).join(', '));
+    render();
+  }).catch(function (e) { log('composer: ' + e.message); }).then(function () { st.busy = false; });
+}
 
 function dismissedFilter(layout, ctx) {
   if (S.showAll !== null && S.showAll !== ctx) S.showAll = null;
@@ -1082,6 +1144,7 @@ function dismissOne(id) {
   list.push({ key: key, title: c.name || c.title, until: until });
   store.setJson(HIDDEN, list);
   S.lastDismissed = { id: id, rate: c.rate || '', key: key, title: c.name || c.title, at: now() };
+  planState().why = { dismissed: c.name || c.title, previous: screenNow() };   // the composer lays out the rest
   chats.note('chat', 'You dismissed "' + (c.name || c.title) + '" from the shake menu.');
   render(true);
 }
@@ -1162,6 +1225,7 @@ function onEvent(evt, arg, payload) {
       S.venueCheckPos = null;
       S.agent = { key: null, cards: [], error: null };
       store.setJson('ai.plan', null);
+      planState().why = { fresh: true, previous: screenNow() };
       feed.forget(true);
       if (S.trip) S.trip.at = 0;
       if (settings().demo) { S.demoIndex++; showDemo(true); } else { beat(true); maybeFeed(true); }
