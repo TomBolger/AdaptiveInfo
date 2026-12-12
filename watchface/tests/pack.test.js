@@ -78,3 +78,26 @@ test('an insight about a meeting and the calendar card make one card, not two', 
   const about = cards.filter(c => (c.keys || [c.key]).indexOf('event:design-review') >= 0);
   assert.strictEqual(about.length, 1, cards.map(c => c.title).join(' | '));
 });
+
+test('a sentence never lands in a half-width card, even when the composer asks', () => {
+  const s = 'Two clear hours before the review: good time for the budget doc';
+  for (const z of [S.Q, S.T]) assert.ok(K.fit(text(1, 5, s), z) < 0.1);
+  const placed = K.pack([Object.assign(text(1, 8, s), { asked: S.Q }), Object.assign(text(2, 7, 'Lunch with Sam at noon today'), { asked: S.Q })]);
+  placed.forEach(c => assert.ok([S.S, S.M, S.L].indexOf(c.size) >= 0, 'card ' + c.id + ' at ' + c.size));
+});
+
+test('a value with a label fits a half-width card, and shows its short form there', () => {
+  const wx = Object.assign(text(1, 6, 'H 7° L 1° · wind 20'), { title: '4° Cloudy', glance: { value: '4°', label: 'Cloudy' }, asked: S.Q });
+  const ev = Object.assign(text(2, 7, 'Design review · Room 4B'), { title: 'Next · in 2h', glance: { value: '2h', label: 'Design review' }, asked: S.Q });
+  const placed = K.pack([wx, ev, text(3, 5, 'Arrives by 8pm · needs a signature', S.M)]).map(K.shortForm);
+  const w = placed.find(c => c.id === 1);
+  assert.strictEqual(w.size, S.Q);
+  assert.strictEqual(w.body, '4°');
+  assert.strictEqual(w.title, 'Cloudy');
+  assert.strictEqual(emptyRows(cellsOf(placed)), 0);
+});
+
+test('a narrow column only for short words', () => {
+  assert.ok(K.fit(text(1, 5, 'Bring the printed deck and the budget numbers for Q3'), S.V3) < 0.7);
+  assert.ok(K.fit(Object.assign(text(1, 5, 'Milk, eggs, bread'), { title: 'Shopping' }), S.V3) >= 0.85);
+});

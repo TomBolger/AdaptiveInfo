@@ -29,15 +29,21 @@ var SYSTEM = [
   'and lay it out: pick the cards, order them (most useful first), and give each a size. You may reword a card marked',
   '"words: yours" to make it more useful, and add up to ' + MAX_OWN + ' cards of your own from the facts given (never invent facts).',
   'Situations are personal: work out what is going on from the facts (a ski day, a school run, a flight), not from a fixed list.',
-  'The screen is a grid 2 columns wide and 4 rows tall. Sizes: S 2x1 (about 24 characters), M 2x2 (about 75), L 2x3',
-  '(about 150), Q 1x2, T 1x1 (a number or a word), V3 1x3, V4 1x4, FULL the whole screen (one card alone, only when one',
-  'thing matters far more than anything else). Fill the screen without leaving empty rows; a few good cards beat many.',
+  'The screen is small and round: a grid 2 columns wide and 4 rows tall, each cell about 95x46 pixels. What each size shows:',
+  'S (2x1): a title and one line of about 22 characters. M (2x2): a title and about 3 lines of 21 characters. L (2x3): a',
+  'title and about 6 lines. FULL: the whole screen, one card alone, only when one thing matters far more than anything else.',
+  'Half-width sizes are tiny: Q (1x2) shows an icon, ONE big value of at most 7 characters ("4°", "8:40", "45m", "12k") and',
+  'a 2-line label under it; T (1x1) shows only one value of at most 8 characters; V3 (1x3) and V4 (1x4) are columns 10',
+  'characters wide (about 4 and 6 short lines). Use a half-width size only for a card that is a value with a label (give',
+  'its "value"), or a few short words, and only when the card beside it also needs little room. Sentences go in S, M or L.',
+  'Fill the screen without leaving empty rows; a few good cards beat many.',
   'Never show the same thing twice (an event and a note about it are one card: keep the better one). Leave out what does',
   'not matter now. Cards marked "live" keep their own words (they update every minute); you choose only whether, where and',
   'how big. Titles at most 24 characters, bodies at most 120, no emoji, no markdown.',
   'Reply with JSON only: {"situation":"<=24 chars, what is going on, e.g. Ski day at Crystal","color":"<one of ' + COLORS.join('|') + '>",',
   '"calm":false,"cards":[{"ref":"<a candidate ref>","size":"S|M|L|Q|T|V3|V4|FULL","title":"<optional, words: yours only>",',
-  '"body":"<optional, words: yours only>"},{"own":{"title":"...","body":"...","icon":"<one of ' + ICONS.join('|') + '>",',
+  '"body":"<optional, words: yours only>","value":"<optional, at most 7 characters, for Q or T>"},{"own":{"title":"...","body":"...",',
+  '"value":"<optional, for Q or T>","icon":"<one of ' + ICONS.join('|') + '>",',
   '"about":"<what it is about, e.g. event:dentist or package:rei>"},"size":"S"}]}. At most ' + MAX_CARDS + ' cards.',
   '"calm":true means nothing needs attention: then give one card and the face shows it small under a big clock.'
 ].join(' ');
@@ -78,7 +84,8 @@ function prompt(input) {
   input.cands.forEach(function (c) {
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
     L.push('- ref ' + JSON.stringify(ref(c)) + ': ' + trim(words, 200) + ' (usefulness ' + Math.round(c.prio * 10) / 10 + '/10, ' +
-           (own(c) ? 'words: yours' : 'live') + (c.kind === KIND.MAP ? ', a map: needs M or L' : '') + ')');
+           (own(c) ? 'words: yours' : 'live') + (c.kind === KIND.MAP ? ', a map: needs M or L' : '') +
+           (c.glance ? ', short form for Q/T: "' + c.glance.value + '" ' + c.glance.label : '') + ')');
   });
   if (input.previous && input.previous.length)
     L.push('The screen until now: ' + input.previous.map(function (p) { return p.title + ' (' + p.size + ')'; }).join(', ') + '.');
@@ -88,6 +95,8 @@ function prompt(input) {
   if (input.fresh) L.push('They asked for different cards: prefer good cards that were not on the screen until now.');
   return L.join('\n');
 }
+
+function short(v) { v = String(v == null ? '' : v).trim(); return v && v.length <= 8 ? v : ''; }
 
 function sizeOf(v) { var z = SIZES[String(v || '').toUpperCase()]; return z == null ? null : z; }
 
@@ -101,7 +110,7 @@ function clean(o, cands, now) {
     if (!x || cards.length >= MAX_CARDS) return;
     if (x.own && x.own.title && owns < MAX_OWN) {
       owns++;
-      cards.push({ own: { title: trim(x.own.title, 31), body: trim(x.own.body, 127),
+      cards.push({ own: { title: trim(x.own.title, 31), body: trim(x.own.body, 127), value: short(x.own.value || x.value),
                           icon: ICONS.indexOf(String(x.own.icon || '').toLowerCase()) >= 0 ? String(x.own.icon).toLowerCase() : 'spark',
                           about: trim(x.own.about, 60) }, size: sizeOf(x.size) });
       return;
@@ -110,6 +119,7 @@ function clean(o, cands, now) {
     if (!refs[r] || seen[r]) return;
     seen[r] = true;
     var p = { ref: r, size: sizeOf(x.size) };
+    if (short(x.value)) p.value = short(x.value);
     if (own(refs[r])) {
       if (x.title) p.title = trim(x.title, 31);
       if (x.body) p.body = trim(x.body, 127);
@@ -141,6 +151,7 @@ function apply(plan, cands, card) {
                  icon: P.ICON[o.icon.toUpperCase()] || P.ICON.SPARK, color: P.COLOR.purple, title: o.title, body: o.body, prio: rank });
       c.rate = 'composer';
       if (o.about) { c.key = 'own:' + o.about; c.name = o.title; }
+      if (o.value) c.glance = { value: o.value, label: o.title };
       if (p.size === SIZE.FULL) c.size = SIZE.FULL;
     } else {
       if (!byRef[p.ref]) return;
@@ -148,6 +159,7 @@ function apply(plan, cands, card) {
       c.prio = Math.max(c.prio >= 9 ? c.prio : 0, rank);
       if (p.title) c.title = p.title;
       if (p.body) c.body = p.body;
+      if (p.value) c.glance = { value: p.value, label: (c.glance && c.glance.label) || c.name || c.title };
     }
     if (p.size === SIZE.FULL) c.size = SIZE.FULL;
     else if (p.size != null) c.asked = p.size;

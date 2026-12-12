@@ -35,6 +35,13 @@ function until(ms, now) {
   return 'in ' + h + 'h' + (r ? ' ' + r + 'm' : '');
 }
 
+// The same, short enough for a half-width card's big value: "now", "45m", "2h 15".
+function untilShort(ms, now) {
+  var t = until(ms, now);
+  if (t === 'now') return t;
+  return t.replace(/^in /, '').replace(' min', 'm').replace(/h (\d+)m$/, 'h $1');
+}
+
 function dist(m, imperial) {
   if (imperial) { var mi = m / 1609.34; return (mi < 10 ? mi.toFixed(2) : mi.toFixed(1)) + ' mi'; }
   return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(2) + ' km';
@@ -153,17 +160,20 @@ function weatherCard(w, size, now, twelve) {
   var hrs = w.hours && w.hours.length >= 3 ? hourItems(w, now || Date.now(), twelve) : null;
   var note = weatherNote(w, now || Date.now(), twelve);
   if (hrs && hrs.length >= 3)
-    return card({ rate: 'weather', id: ID.WEATHER, kind: KIND.HOURLY, size: size === SIZE.M || size === SIZE.L ? size : SIZE.S, icon: w.icon,
+    return glanceOf(card({ rate: 'weather', id: ID.WEATHER, kind: KIND.HOURLY, size: size === SIZE.M || size === SIZE.L ? size : SIZE.S, icon: w.icon,
                   color: COLOR.cerulean, title: deg(w.temp) + ' ' + w.text, body: note, items: items(hrs), prio: score,
-                  fallback: SIZE.T });
+                  fallback: SIZE.T }), deg(w.temp), w.text);
   var extra = [];
   if (w.high != null) extra.push('H ' + w.high + '° L ' + w.low + '°');
   var pop = w.hours && w.hours[1] && w.hours[1].pop;
   if (pop != null && pop >= 20) extra.push(pop + '% rain');
   else if (w.wind) extra.push('wind ' + w.wind);
-  return card({ rate: 'weather', id: ID.WEATHER, size: SIZE.S, icon: w.icon, color: COLOR.cerulean,
-                title: deg(w.temp) + ' ' + w.text, body: extra.join(' · '), prio: score, fallback: SIZE.T });
+  return glanceOf(card({ rate: 'weather', id: ID.WEATHER, size: SIZE.S, icon: w.icon, color: COLOR.cerulean,
+                title: deg(w.temp) + ' ' + w.text, body: extra.join(' · '), prio: score, fallback: SIZE.T }), deg(w.temp), w.text);
 }
+
+// A card's short form for a half-width cell (pack.js): a value and its label.
+function glanceOf(c, value, label) { if (c && value) c.glance = { value: String(value).slice(0, 8), label: trim(label, 31) }; return c; }
 
 function nextEventCard(events, now, twelve) {
   var e = events && events[0];
@@ -172,6 +182,7 @@ function nextEventCard(events, now, twelve) {
   var title = live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now);
   var c = card({ rate: 'next', id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
                 body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: eventScore(e, now) });
+  glanceOf(c, live ? 'now' : untilShort(e.start, now), e.title);
   return about(c, e);
 }
 
@@ -667,7 +678,8 @@ function arrange(d, built) {
     var pins = cards.filter(function (c) { return c.pin; }).length;
     quiet = MAIN.indexOf(d.ctx) >= 0 && top < CALM_BELOW && pins <= 1;
   }
-  return { ctx: d.ctx, railColor: rail, calm: !!quiet, cards: quiet ? calm(cards) : pack(cards, d.prev), situation: plan ? plan.situation : '' };
+  var placed = quiet ? calm(cards) : pack(cards, d.prev).map(packer.shortForm);
+  return { ctx: d.ctx, railColor: rail, calm: !!quiet, cards: placed, situation: plan ? plan.situation : '' };
 }
 
 module.exports = { setCountdown: setCountdown, compose: compose, arrange: arrange, card: card, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,

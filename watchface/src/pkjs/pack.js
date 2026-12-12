@@ -17,15 +17,42 @@ UNITS[SIZE.T] = [1, 1]; UNITS[SIZE.Q] = [1, 2]; UNITS[SIZE.S] = [2, 1]; UNITS[SI
 UNITS[SIZE.L] = [2, 3]; UNITS[SIZE.V3] = [1, 3]; UNITS[SIZE.V4] = [1, 4];
 var COLS = 2, ROWS = 4;
 
-// About how many characters of body each size shows (Gothic 18 on the round face's mandorla).
-var ROOM = {};
-ROOM[SIZE.T] = 10; ROOM[SIZE.Q] = 30; ROOM[SIZE.S] = 24; ROOM[SIZE.M] = 75; ROOM[SIZE.L] = 150; ROOM[SIZE.V3] = 50; ROOM[SIZE.V4] = 70;
+// What each size really shows, as ui.c draws it on the round face (Gabbro: a grid cell is about
+// 95 x 46 px, a half-width column some 10 characters of Gothic 18 wide):
+//   S   a title line and one line of body (about 22 characters, scrolling past that)
+//   M   a title, then about 3 lines of 21 characters; L about 6
+//   T   one short line: a value, 8 characters or so, and nothing else
+//   Q   an icon, one big value (about 7 characters: "4°", "8:40", "12k") and a two-line label
+//   V3  a title (10 characters show, the rest scrolls), then about 4 lines of 10 characters; V4 6
+// So a half-width card is for a value with a label, or a few short words: not a sentence.
+var WIDE = 21, NARROW_W = 10;
+var LINES = {};
+LINES[SIZE.M] = 3; LINES[SIZE.L] = 6; LINES[SIZE.V3] = 4; LINES[SIZE.V4] = 6;
 
 // How many rows of a list, and how many numbers of a metrics card, each size shows.
 var LIST_ROOM = {};
-LIST_ROOM[SIZE.T] = 0.5; LIST_ROOM[SIZE.Q] = 2; LIST_ROOM[SIZE.S] = 1; LIST_ROOM[SIZE.M] = 2; LIST_ROOM[SIZE.L] = 4; LIST_ROOM[SIZE.V3] = 3; LIST_ROOM[SIZE.V4] = 4;
+LIST_ROOM[SIZE.T] = 0.3; LIST_ROOM[SIZE.Q] = 1; LIST_ROOM[SIZE.S] = 1; LIST_ROOM[SIZE.M] = 2; LIST_ROOM[SIZE.L] = 4; LIST_ROOM[SIZE.V3] = 2; LIST_ROOM[SIZE.V4] = 4;
 var METRIC_ROOM = {};
-METRIC_ROOM[SIZE.T] = 1; METRIC_ROOM[SIZE.Q] = 2; METRIC_ROOM[SIZE.S] = 2; METRIC_ROOM[SIZE.M] = 4; METRIC_ROOM[SIZE.L] = 6; METRIC_ROOM[SIZE.V3] = 3; METRIC_ROOM[SIZE.V4] = 4;
+METRIC_ROOM[SIZE.T] = 0.6; METRIC_ROOM[SIZE.Q] = 1; METRIC_ROOM[SIZE.S] = 2; METRIC_ROOM[SIZE.M] = 4; METRIC_ROOM[SIZE.L] = 6; METRIC_ROOM[SIZE.V3] = 2; METRIC_ROOM[SIZE.V4] = 3;
+
+// Lines a text takes at this many characters a line, wrapping at words.
+function wrap(t, width) {
+  var words = String(t || '').split(/\s+/).filter(Boolean), lines = 0, at = width + 1;
+  words.forEach(function (w) {
+    var n = Math.min(w.length, width);
+    if (at + 1 + n > width) { lines++; at = n; } else at += 1 + n;
+    if (w.length > width) lines += Math.ceil(w.length / width) - 1;
+  });
+  return lines;
+}
+
+// A card's short form for a half-width card: one value and a label ("4°" / "Cloudy"). Cards can
+// carry one (c.glance); a card whose body is already that short has one.
+function glance(c) {
+  if (c.glance && c.glance.value) return c.glance;
+  var b = String(c.body || '');
+  return b && b.length <= 7 ? { value: b, label: c.title || '' } : null;
+}
 
 // The sizes worth trying for a card, from the one it asks for: smaller ones it can live with,
 // and bigger ones it could use.
@@ -44,7 +71,8 @@ function cells(size) { var u = UNITS[size]; return u ? u[0] * u[1] : 8; }
 function sizesFor(c) {
   var want = UNITS[c.size] ? c.size : SIZE.M;
   var list = [want].concat(NEAR[want] || []);
-  if (c.asked != null && UNITS[c.asked]) list.unshift(c.asked);
+  // The composer's size, when it suits what the card says (a sentence in a half-width card doesn't).
+  if (c.asked != null && UNITS[c.asked] && fit(c, c.asked) >= 0.7) list.unshift(c.asked);
   if (c.kind === KIND.MAP) list = list.filter(function (z) { return z === SIZE.M || z === SIZE.L || z === SIZE.S && want === SIZE.S; });
   if (c.kind === KIND.METRICS || c.kind === KIND.HOURLY) list = list.filter(function (z) { return z !== SIZE.V3 && z !== SIZE.V4; });
   if (c.minSize != null && UNITS[c.minSize]) list = list.filter(function (z) { return cells(z) >= cells(c.minSize); });
@@ -58,12 +86,34 @@ function fit(c, z) {
   if (c.kind === KIND.MAP) return z === SIZE.L ? 1 : z === SIZE.M ? 0.85 : 0.4;
   var lines = String(c.items || '').split('\n').filter(Boolean).length;
   if (c.kind === KIND.METRICS) return Math.min(1, (METRIC_ROOM[z] || 2) / Math.max(1, lines));
-  if (c.kind === KIND.LIST) return Math.min(1, (LIST_ROOM[z] || 1) / Math.max(1, lines));
-  if (c.kind === KIND.HOURLY) return z === SIZE.L ? 1 : z === SIZE.M ? 1 : z === SIZE.S ? 0.8 : 0.4;
-  if (c.kind === KIND.RICH && c.photo) return z === SIZE.L || z === SIZE.M ? 1 : z === SIZE.S ? 0.7 : 0.4;
-  var n = String(c.body || '').length + String(c.items || '').length + Math.min(12, String(c.title || '').length / 2);
-  if (n <= 0) return 1;
-  return Math.min(1, (ROOM[z] || 24) / n);
+  if (c.kind === KIND.LIST) return Math.min(1, (LIST_ROOM[z] || 1) / Math.max(1, lines)) * (ONE_COL.indexOf(z) >= 0 ? 0.85 : 1);
+  var g = glance(c);
+  if (c.kind === KIND.HOURLY) return z === SIZE.L || z === SIZE.M ? 1 : z === SIZE.S ? 0.8 : g && z === SIZE.Q ? 0.75 : 0.2;
+  if (c.kind === KIND.RICH && c.photo) return z === SIZE.L || z === SIZE.M ? 1 : z === SIZE.S ? 0.7 : 0.3;
+  var title = String(c.title || ''), body = String(c.body || '');
+  if (z === SIZE.T) {
+    if (g && g.value.length <= 8) return 0.7;   // the value alone: its label is lost
+    var shown = body || title;
+    return !(body && title) && shown.length <= 9 ? 0.9 : 0.05;
+  }
+  if (z === SIZE.Q) {
+    if (!g || g.value.length > 7) return 0.05;   // a sentence cut to its first few letters
+    return wrap(g.label, 13) <= 2 ? 1 : 0.85;
+  }
+  if (z === SIZE.S) {
+    if (!body) return title.length <= 22 ? 1 : 22 / title.length;
+    return (body.length <= 22 ? 1 : Math.max(0.3, 22 / body.length)) * (title.length <= 28 ? 1 : 0.9);
+  }
+  var narrow = z === SIZE.V3 || z === SIZE.V4, cap = LINES[z] || 3;
+  var need = wrap(body, narrow ? NARROW_W : WIDE);
+  if (!need) return title.length <= (narrow ? NARROW_W + 1 : 22) ? 1 : 0.8;
+  var f = Math.min(1, cap / need);
+  if (narrow) {
+    f *= 0.9;
+    if (title.length > NARROW_W + 1) f *= 0.75;   // the title scrolls in a column
+    if (body.split(/\s+/).some(function (w) { return w.length > NARROW_W; })) f *= 0.8;
+  } else if (title.length > 22) f *= 0.9;
+  return f;
 }
 
 // The smallest size at which the card says all it has to say (or as much as it ever will).
@@ -76,7 +126,7 @@ function enough(c, list) {
   return best;
 }
 
-var EMPTY_CELL = 1.2, EMPTY_ROW = 2.5, OVERSIZE = 0.15, INVERT = 0.35, STAY = 0.4, ASKED = 0.25, OWN = 0.1, NARROW = 0.08;
+var EMPTY_CELL = 1.2, EMPTY_ROW = 2.5, OVERSIZE = 0.15, INVERT = 0.35, STAY = 0.4, ASKED = 0.25, OWN = 0.1;
 var ONE_COL = [SIZE.T, SIZE.Q, SIZE.V3, SIZE.V4];
 
 // cards: { id, size, prio, kind, body, items, minSize?, fixed?, asked? }; opts.prev: { id: {col,row,size} }.
@@ -92,11 +142,9 @@ function pack(cards, opts) {
     var sz = sizesFor(c), need = enough(c, sz), w = Math.max(0.5, c.prio + 1);
     return sz.map(function (z) {
       var v = w * (0.35 + 0.65 * fit(c, z));
-      if (c.asked != null && z === c.asked) v += ASKED * w;   // the composer's call: room on purpose
+      if (c.asked != null && z === c.asked && fit(c, z) >= 0.7) v += ASKED * w;   // the composer's call: room on purpose
       else if (cells(z) > cells(need)) v -= OVERSIZE * w * (cells(z) - cells(need)) / 2;
       if (z === c.size) v += OWN * w;   // the size its maker thought best, all else equal
-      // Words in one column of a round face wrap early: wide shapes read better.
-      if ((c.kind === KIND.TEXT || c.kind === KIND.LIST) && ONE_COL.indexOf(z) >= 0) v -= NARROW * w;
       return { z: z, u: UNITS[z], v: v };
     });
   });
@@ -177,4 +225,13 @@ function positions(cards) {
   return out;
 }
 
-module.exports = { pack: pack, positions: positions, fit: fit, sizesFor: sizesFor, UNITS: UNITS, ROOM: ROOM, ORDER: ORDER };
+// A card going into a half-width cell shows its short form there: the value in the body, the
+// label as its title (Q draws the body big and the title under it; T draws the body alone).
+function shortForm(c) {
+  if (c.size !== SIZE.Q && c.size !== SIZE.T) return c;
+  var g = c.glance && c.glance.value ? c.glance : null;
+  if (!g || c.kind === KIND.METRICS || c.kind === KIND.LIST) return c;
+  return Object.assign({}, c, { kind: KIND.TEXT, body: g.value, title: g.label || c.title, items: '' });
+}
+
+module.exports = { pack: pack, positions: positions, fit: fit, sizesFor: sizesFor, shortForm: shortForm, glance: glance, wrap: wrap, UNITS: UNITS, ORDER: ORDER };
