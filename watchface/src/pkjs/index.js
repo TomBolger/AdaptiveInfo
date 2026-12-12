@@ -130,7 +130,7 @@ function sendLayout(layout, force) {
                 color: c.color, value: c.value, title: c.title, body: c.body, items: c.items, photo: c.photo || 0 });
   });
   msgs.push({ cmd: P.CMD.COMMIT });
-  sender.sendAll(msgs, 'layout');
+  sender.sendAll(msgs, 'layout', null, retryLater('lastLayout', key));
   log('layout ' + P.CTX_NAMES[layout.ctx] + ': ' + layout.cards.map(function (c) { return c.id + '@' + c.size; }).join(' '));
 }
 
@@ -141,7 +141,17 @@ function sendMap(bytes, force) {
   var parts = maps.chunks(bytes, 900);
   sender.sendAll(parts.map(function (p, i) {
     return { cmd: P.CMD.MAP, mapSeq: i, mapTotal: parts.length, mapData: p };
-  }), 'map');
+  }), 'map', null, retryLater('lastMap', key));
+}
+
+// A send that didn't get through whole: forget it was sent, and try again in a few seconds.
+// (A newer send of the same kind replacing it is not a failure: S[field] has moved on.)
+function retryLater(field, key) {
+  return function () {
+    if (S[field] !== key) return;
+    S[field] = null;
+    setTimeout(function () { if (!S[field]) render(); }, 5000);
+  };
 }
 
 // The watch's bouncing dots while the agent is working on cards.
@@ -534,6 +544,9 @@ function tripPicture(trip) {
   if (!area) return;   // the watch says where, the first time it shows the card
   var id = staticmap.areaKey(area);
   if (trip.pic && trip.pic.id === id && trip.pic.route === trip.route) return;
+  // The card went back to a size it had (a card dismissed, then new ones): that picture's here.
+  var kept = (trip.pics || {})[id];
+  if (kept && kept.route === trip.route) { trip.pic = kept; return Promise.resolve(); }
   var job = trip.picJob;
   if (job && job.id === id && job.route === trip.route) return job.p;   // already on its way
   job = trip.picJob = { id: id, route: trip.route };
@@ -541,6 +554,10 @@ function tripPicture(trip) {
     .then(function (p) {
       if (trip.picJob !== job) return;   // the card moved meanwhile: a newer one is coming
       p.at = now(); p.route = trip.route; trip.pic = p; S.picError = null;
+      trip.pics = trip.pics || {};
+      trip.pics[id] = p;
+      var ids = Object.keys(trip.pics);
+      if (ids.length > 3) delete trip.pics[ids[0]];   // a few sizes' worth, not every one ever
     }, function (e) { S.picError = e.message; log('map picture: ' + e.message); });
   return job.p;
 }
@@ -556,7 +573,7 @@ function sendImg(pic, force) {
     if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; if (pic.id) m.imgId = pic.id; }
     msgs.push(m);
   }
-  sender.sendAll(msgs, 'img');
+  sender.sendAll(msgs, 'img', null, retryLater('lastImg', key));   // only a whole picture counts as sent
 }
 
 // A card the agent built with a photo: the photo goes to the watch's second picture slot, cut to
@@ -582,7 +599,7 @@ function sendPhoto(layout, force) {
       if (i === 0) { m.imgW = pic.width; m.imgH = pic.height; m.imgPal = pic.palette; m.imgId = c.id; }
       msgs.push(m);
     }
-    sender.sendAll(msgs, 'photo');
+    sender.sendAll(msgs, 'photo', null, retryLater('lastPhoto', key));
   }).catch(function (e) {
     log('photo: ' + e.message);
     setTimeout(function () { if (S.lastPhoto === key) S.lastPhoto = null; }, 10 * 60000);   // try again in a while

@@ -385,21 +385,32 @@ static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
   bool side = memo.side;
   GRect box = memo.box;
   int s = memo.s;
+  uint32_t rect = (uint32_t)(box.origin.x - rc.origin.x) | (uint32_t)(box.origin.y - rc.origin.y) << 8 |
+                  (uint32_t)box.size.w << 16 | (uint32_t)box.size.h << 24;
+  uint32_t frame = (uint32_t)rc.size.w | (uint32_t)rc.size.h << 10;
+  int key = (int)((((rect * 31u) + frame) * 2654435761u) >> 17) | 0x8000;
+  // The map picture was cut for one box on this card. While the card keeps its size, the route
+  // stays in that box even when the words change ("12 min" to "14 min" moves the best room a few
+  // pixels): a new box would mean a new picture, and grey until it came.
+  static struct { uint32_t rect, frame; int key; } pin;
+  if (have && g.img && g.img_id != key && g.img_id == pin.key && pin.frame == frame) {
+    rect = pin.rect;
+    key = pin.key;
+    box = GRect(rc.origin.x + (int)(rect & 255), rc.origin.y + (int)(rect >> 8 & 255), (int)(rect >> 16 & 255), (int)(rect >> 24));
+    s = fit_scale(box, bw, bh);
+  }
   if (s > 4 * 1024) s = 4 * 1024;   // a route this short is a few units: don't blow it up past its detail
   int ox = box.origin.x + (box.size.w - bw * s / 1024) / 2, oy = box.origin.y + (box.size.h - bh * s / 1024) / 2;
 #define TX(u) (ox + ((u) - bx0) * s / 1024)
 #define TY(v) (oy + ((v) - by0) * s / 1024)
 
   // Tell the phone (once per change) where the route goes, in the card's own pixels.
-  uint32_t rect = (uint32_t)(box.origin.x - rc.origin.x) | (uint32_t)(box.origin.y - rc.origin.y) << 8 |
-                  (uint32_t)box.size.w << 16 | (uint32_t)box.size.h << 24;
-  uint32_t frame = (uint32_t)rc.size.w | (uint32_t)rc.size.h << 10;
   if (have && box.size.w > 0 && box.size.h > 0 && (rect != s_area_sent || frame != s_frame_sent)) {
     s_area_sent = rect;
     s_frame_sent = frame;
+    pin.rect = rect; pin.frame = frame; pin.key = key;
     app_timer_register(0, send_area, NULL);
   }
-  int key = (int)((((rect * 31u) + frame) * 2654435761u) >> 17) | 0x8000;
 
   GRect clip = rc;
   if (clip.origin.x < 0) { clip.size.w += clip.origin.x; clip.origin.x = 0; }
