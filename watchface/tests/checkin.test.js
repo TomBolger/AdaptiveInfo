@@ -102,3 +102,51 @@ test('Google resizes the photo to a PNG the watch can decode', () => {
                'https://lh3.googleusercontent.com/place-photos/AB12=w200-h64-c-rp');
   assert.equal(gplaces.sized('https://lh3.googleusercontent.com/p/AB12', 100, 50), 'https://lh3.googleusercontent.com/p/AB12=w100-h50-c-rp');
 });
+
+test('a check-in never stays stuck: a hung answer is dropped with a reason, and a broken one says what broke', async () => {
+  const mg = require('../src/pkjs/mygemini');
+  const keep = { enabled: mg.enabled, status: mg.status, ask: mg.ask };
+  store.set({ myGemini: true, feed: true, agentProvider: 'mygemini' });
+  mg.enabled = () => true;
+  mg.status = () => ({ state: 'working' });
+  feed._stuckMs(200);
+  try {
+    const d = { now: Date.now(), ctx: 'idle', place: '', force: true, events: [], ratings: {}, candidates: [], topics: [] };
+    mg.ask = () => new Promise(() => {});   // never answers
+    const p = feed.get(d);
+    assert.ok(feed.progress().running, 'under way');
+    assert.match(feed.progress().running.step, /Gemini/);
+    const set = await p;
+    assert.match(set.error, /No answer/);
+    assert.equal(feed.progress().running, null);
+    assert.equal(feed.progress().last.ok, false);
+    // The next one isn't held up by it.
+    mg.ask = () => Promise.resolve({ text: '{"cards":[{"topic":"food","title":"Pho near you","body":"Open until 10pm.","useful":6,"where":["any"]}]}' });
+    const ok = await feed.get(Object.assign({}, d, { now: Date.now() }));
+    assert.equal(ok.error, null);
+    assert.equal(ok.cards[0].title, 'Pho near you');
+    assert.equal(feed.progress().last.ok, true);
+    // A rejected ask is the check-in's problem, shown as it is.
+    mg.ask = () => Promise.reject(new Error('Your Gemini account is signed out (paste fresh cookies in settings).'));
+    const bad = await feed.get(Object.assign({}, d, { now: Date.now() }));
+    assert.match(bad.error, /signed out/);
+    assert.equal(bad.cards[0].title, 'Pho near you', 'keeps the last good cards');
+  } finally {
+    Object.assign(mg, keep);
+    feed._stuckMs(3 * 60000);
+    store.set({ myGemini: false, agentProvider: 'auto' });
+  }
+});
+
+test('a check-in asked for by hand that cannot start says why', async () => {
+  const keep = store.get();
+  store.set({ feed: false });
+  try {
+    const set = await feed.get({ now: Date.now(), ctx: 'idle', force: true, events: [], ratings: {}, candidates: [], topics: [] });
+    assert.equal(set, null);
+    assert.equal(feed.progress().last.ok, false);
+    assert.ok(feed.progress().last.error.length > 0);
+    feed.note('Not while driving.');
+    assert.equal(feed.progress().last.error, 'Not while driving.');
+  } finally { store.set({ feed: keep.feed }); }
+});

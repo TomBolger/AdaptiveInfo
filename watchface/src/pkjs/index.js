@@ -435,9 +435,11 @@ function agentTopics(R) {
 }
 
 // Doesn't hold up the beat: a check-in can take half a minute. Its cards show when they arrive.
+// Returns why it did not ask, or nothing. Asked by hand ("Check in now"), it asks even at night.
 function maybeFeed(force) {
-  var ctx = S.decision.ctx;
-  if (ctx === CTX.SLEEP || drive.active()) return;
+  var ctx = S.decision ? S.decision.ctx : null;
+  if (drive.active()) return 'Not while driving.';
+  if (ctx === CTX.SLEEP && !force) return 'Asleep.';
   var R = settings().ratings || {};
   feed.get({ now: now(), ctx: P.CTX_NAMES[ctx], pos: S.pos, place: placeNow(), weather: S.weather, force: !!force,
              events: calendar.upcoming(now(), 12 * 3600000), ratings: R, candidates: candidates(), topics: agentTopics(R) }).then(function (set) {
@@ -1461,8 +1463,11 @@ if (typeof Pebble !== 'undefined') {
           return;
         }
         case 'checkin':    // "Check in now"
-          feed.forget(true);
-          maybeFeed(true);
+          try {
+            feed.forget(true);
+            var skipped = maybeFeed(true);
+            if (skipped) feed.note(skipped);
+          } catch (err) { feed.note('Could not start: ' + err.message); log('checkin: ' + err.message); }
           e.respond(status());
           return;
         case 'netTest':     // "Test connections"

@@ -573,28 +573,58 @@ el('modelOther').onchange = function () {
   var p = {}; p[field] = v; send({ type: 'set', patch: p });
 };
 function hm(ms) { return new Date(ms).toTimeString().slice(0, 5); }
+function secs(ms) { var n = Math.max(0, Math.round(ms / 1000)); return n < 90 ? n + ' s' : Math.round(n / 60) + ' min'; }
+var checkinPoll = null, watching = false;
 function renderCheckin(st) {
-  var f = st.feed || {}, lines = [], labels = {};
+  var f = st.feed || {}, lines = [], labels = {}, run = f.running, last = f.last || {}, g = f.gemini;
   (st.cardTypes || []).forEach(function (t) { labels[t.key] = t.label; });
   if (!st.settings.feed) lines.push('Off: the rules run the face alone.');
-  else if (!f.source) lines.push('No one to check in yet.');
+  else if (!f.source) lines.push('No one to check in yet: add a key or sign in to your Gemini account.');
   else {
-    lines.push(f.at ? 'Last check-in ' + hm(f.at) + ' (' + (f.source === 'my-gemini' ? 'your Gemini account' : st.agent.provider || 'AI') + '), next about ' +
-      hm(f.at + (f.error ? 15 : f.every) * 60000) + '. ' + f.cards + ' card' + (f.cards === 1 ? '' : 's') + ' of its own.' : 'Checks in on the next update.');
+    var who = f.source === 'my-gemini' ? 'your Gemini account' : st.agent.provider || 'AI';
+    if (run) lines.push('<b>Checking in now: ' + esc(run.step) + ' (' + secs(Date.now() - run.since) + ')…</b>');
+    var next = f.at ? ' Next about ' + hm(f.at + (f.error ? 15 : f.every) * 60000) + '.' : '';
+    if (last.at && !run && last.ok) {
+      lines.push('<b>Check-in at ' + hm(last.at) + ' worked: ' + last.cards + ' card' + (last.cards === 1 ? '' : 's') + ' of its own.</b>' + next);
+    } else {
+      if (last.at && !run) lines.push('<b>Check-in at ' + hm(last.at) + " didn't work: " + esc(last.error) + '</b>');
+      if (f.at) lines.push('Last good check-in ' + hm(f.at) + ' (' + esc(who) + '): ' + f.cards + ' card' + (f.cards === 1 ? '' : 's') + ' of its own.' + next);
+      else if (!run) lines.push(f.cards ? 'Still showing ' + f.cards + ' card' + (f.cards === 1 ? '' : 's') + ' from an earlier check-in.' : 'No check-in has finished yet.');
+    }
     if (f.why) lines.push('Its read on things: ' + esc(f.why));
     var b = Object.keys(f.boost || {});
     if (b.length) lines.push('Told the rules: ' + b.map(function (k) { var v = f.boost[k]; return esc(labels[k] || k) + ' ' + (v > 0 ? '+' + v : '−' + (-v)); }).join(', ') + '.');
     if (f.digestAt) lines.push('What your Gemini account says about your day: read ' + hm(f.digestAt) + '.');
-    if (f.error) lines.push('Last problem: ' + esc(f.error));
+    if (f.error && f.error !== last.error) lines.push('Last problem: ' + esc(f.error));
+    if (g && g.state && g.state !== 'working' && g.state !== 'off')
+      lines.push('Your Gemini account: ' + esc(g.state === 'not_signed_in' ? 'not signed in' : 'needs attention') + (g.lastError ? ': ' + esc(String(g.lastError).replace(/\.$/, '')) : '') + '.');
   }
-  el('checkinInfo').innerHTML = lines.join('<br>');
-  el('checkinNow').disabled = !st.settings.feed || !f.source;
+  el('checkinInfo').innerHTML = lines.filter(Boolean).join('<br>');
+  el('checkinNow').disabled = !st.settings.feed || !f.source || !!run;
+  el('checkinNow').textContent = run ? 'Checking in…' : 'Check in now';
+  if (run && !watching) setTimeout(watchCheckin, 0);   // opened the page mid check-in
+}
+// Asks the phone how it is going every few seconds until the check-in ends (it gives up by itself
+// after a few minutes, so this does too).
+function watchCheckin() {
+  var started = Date.now();
+  clearTimeout(checkinPoll);
+  watching = true;
+  function again(ms) { if (Date.now() - started < 5 * 60000) checkinPoll = setTimeout(poll, ms); else watching = false; }
+  function poll() {
+    send({ type: 'get' }).then(function (r) {
+      if (r && r.feed && r.feed.running) again(3000); else watching = false;
+    }, function () { again(5000); });
+  }
+  poll();
 }
 el('checkinNow').onclick = function () {
   el('checkinNow').textContent = 'Checking in…';
-  send({ type: 'checkin' }).then(function () {
-    [8000, 25000, 50000].forEach(function (ms) { setTimeout(function () { send({ type: 'get' }); }, ms); });
-    setTimeout(function () { el('checkinNow').textContent = 'Check in now'; }, 8000);
+  el('checkinNow').disabled = true;
+  send({ type: 'checkin' }).then(watchCheckin, function (e) {
+    el('checkinNow').textContent = 'Check in now';
+    el('checkinNow').disabled = false;
+    el('checkinInfo').innerHTML = "<b>Couldn't reach the phone app: " + esc(e && e.message || e) + '</b>';
   });
 };
 

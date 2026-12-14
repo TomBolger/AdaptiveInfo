@@ -237,7 +237,6 @@ function source() {
 function every() { var m = Number(store.get().checkinMin); return m >= 5 ? m : CHECKIN_MIN; }
 
 var inflight = null;
-
 // Is a check-in due? d: { now, ctx, place, force }
 function due(d, hit) {
   if (d.force || !hit || !hit.at) return true;
@@ -247,40 +246,83 @@ function due(d, hit) {
   return age >= MOVED_MIN * 60000 && ((hit.place || '') !== (d.place || '') || (d.ctx && hit.ctx && hit.ctx !== d.ctx));
 }
 
+// The check-in under way, for settings and the watchdog: when it started and what it's doing.
+var running = null;
+var STUCK_MS = 3 * 60000;   // nothing waits on a check-in longer than this: it's dropped and tried again
+var last = { at: 0, ok: null, error: '' };   // the last attempt, whatever came of it
+
+function step(what) { if (running) running.step = what; }
+
 // Resolves the current check-in {at, source, ctx, place, cards, boost, why, error}; checks in when due.
 // d: { now, ctx, pos, place, weather, events, ratings, candidates, topics, force }
+// Never stays stuck: an attempt that hasn't settled in STUCK_MS is abandoned, and whatever goes
+// wrong (the request, the answer, saving it) is recorded as the check-in's problem.
 function get(d) {
   var src = source(), hit = store.getJson(CACHE, null);
-  if (!src || store.get().feed === false) return Promise.resolve(null);
+  if (!src || store.get().feed === false) {
+    if (d && d.force) note(!src ? 'No AI to ask: add a key or sign in to your Gemini account.' : 'Check-ins are turned off.');
+    return Promise.resolve(null);
+  }
   if (hit && hit.source === src && !due(d, hit)) return Promise.resolve(hit);
-  if (inflight) return inflight;
-  var recent = (hit && hit.cards || []).map(function (c) { return c.title; });
-  var q = Object.assign({ every: every() }, d, { recent: recent });
-  var ask = src === 'my-gemini'
-    ? mygemini.ask(personalQuestion(q)).then(function (r) { return agent.extractJson(r.text); })
-    : digest(d.now).then(function (dg) {
-        var s = store.get();
-        return agent.ask(SYSTEM, situation(q) + (s.profile ? ' About me: ' + String(s.profile).slice(0, store.PROFILE_MAX) : '') + notes.prompt() +
-                         (dg ? ' What my Gemini account knows about my day: ' + dg : ''), { search: true, maxTokens: 2000 });
-      });
-  inflight = ask.then(function (obj) {
-    var cards = clean(obj, d.now);
-    cards.forEach(function (c) { ratings.topic(c.type, c.label); });
-    (obj && Array.isArray(obj.remember) ? obj.remember : []).slice(0, 2).forEach(function (n) { if (typeof n === 'string') notes.add(n); });
-    var set = { at: d.now, source: src, ctx: d.ctx || '', place: d.place || '', cards: cards.length ? cards : (hit && hit.cards) || [],
-                boost: cleanBoost(obj && obj.boost, d.candidates), why: obj && obj.why ? String(obj.why).slice(0, 200) : '',
-                error: obj ? null : 'no answer I could read' };
-    store.setJson(CACHE, set);
-    inflight = null;
-    return set;
-  }, function (e) {
-    var set = { at: d.now, source: src, ctx: d.ctx || '', place: d.place || '', cards: (hit && hit.cards) || [],
-                boost: hit && hit.boost || {}, why: hit && hit.why || '', error: e.message };
-    store.setJson(CACHE, set);
-    inflight = null;
-    return set;
+  if (inflight && running && Date.now() - running.since < STUCK_MS) return inflight;
+  if (inflight) { last = { at: Date.now(), ok: false, error: 'The last check-in never finished (' + (running && running.step || 'no answer') + '); starting again.' }; }
+  var attempt = {};
+  running = { since: Date.now(), step: src === 'my-gemini' ? 'asking your Gemini account' : 'asking ' + (agent.name() || 'your AI'), source: src, id: attempt };
+  var p = new Promise(function (resolve) {
+    var settled = false, watchdog = null;
+    function finish(obj, err) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog);
+      var set;
+      try {
+        var cards = obj ? clean(obj, d.now) : [];
+        cards.forEach(function (c) { ratings.topic(c.type, c.label); });
+        (obj && Array.isArray(obj.remember) ? obj.remember : []).slice(0, 2).forEach(function (n) { if (typeof n === 'string') notes.add(n); });
+        var problem = err ? String(err && err.message || err).slice(0, 200) : obj ? null : 'An answer I could not read (no cards in it).';
+        set = { at: d.now, source: src, ctx: d.ctx || '', place: d.place || '', cards: cards.length ? cards : (hit && hit.cards) || [],
+                boost: obj ? cleanBoost(obj.boost, d.candidates) : (hit && hit.boost) || {}, why: obj && obj.why ? String(obj.why).slice(0, 200) : (hit && hit.why) || '',
+                error: problem, fresh: cards.length };
+      } catch (e) {
+        set = { at: d.now, source: src, ctx: d.ctx || '', place: d.place || '', cards: (hit && hit.cards) || [], boost: (hit && hit.boost) || {},
+                why: (hit && hit.why) || '', error: 'Its answer broke the face: ' + String(e && e.message || e).slice(0, 160), fresh: 0 };
+      }
+      store.setJson(CACHE, set);
+      last = { at: Date.now(), ok: !set.error, error: set.error || '', cards: set.fresh };
+      if (running && running.id === attempt) running = null;
+      if (inflight === p) inflight = null;
+      resolve(set);
+    }
+    watchdog = setTimeout(function () { finish(null, new Error('No answer after ' + Math.round(STUCK_MS / 60000) + ' minutes (' + (running && running.step || '') + ').')); }, STUCK_MS);
+    var q;
+    try {
+      var recent = (hit && hit.cards || []).map(function (c) { return c.title; });
+      q = Object.assign({ every: every() }, d, { recent: recent });
+    } catch (e) { finish(null, e); return; }
+    var ask;
+    try {
+      ask = src === 'my-gemini'
+        ? mygemini.ask(personalQuestion(q)).then(function (r) { step('reading its answer'); return agent.extractJson(r.text); })
+        : digest(d.now).then(function (dg) {
+            step('asking ' + (agent.name() || 'your AI'));
+            var s = store.get();
+            return agent.ask(SYSTEM, situation(q) + (s.profile ? ' About me: ' + String(s.profile).slice(0, store.PROFILE_MAX) : '') + notes.prompt() +
+                             (dg ? ' What my Gemini account knows about my day: ' + dg : ''), { search: true, maxTokens: 2000 });
+          });
+    } catch (e) { finish(null, e); return; }
+    ask.then(function (obj) { finish(obj, null); }, function (e) { finish(null, e); });
   });
-  return inflight;
+  inflight = p;
+  return p;
+}
+
+// Where the check-in stands right now, for settings: under way (and doing what, for how long), or
+// how the last attempt went.
+// A check-in that could not start, so settings can say why instead of nothing.
+function note(error) { last = { at: Date.now(), ok: false, error: String(error || 'Did not start.') }; }
+
+function progress() {
+  return { running: running ? { since: running.since, step: running.step, source: running.source } : null, last: last };
 }
 
 // Only the face's own keys, -5..5.
@@ -335,8 +377,10 @@ function pick(set, now, n, R, ctx) {
 
 function status() {
   var hit = store.getJson(CACHE, null), dg = store.getJson(DIGEST, null);
+  var pr = progress();
   return { source: source(), at: hit ? hit.at : null, cards: hit ? hit.cards.length : 0, error: hit ? hit.error : null,
-           why: hit ? hit.why : '', boost: hit ? hit.boost || {} : {}, every: every(), digestAt: dg ? dg.at : null };
+           why: hit ? hit.why : '', boost: hit ? hit.boost || {} : {}, every: every(), digestAt: dg ? dg.at : null,
+           running: pr.running, last: pr.last, gemini: mygemini.enabled() ? mygemini.status() : null };
 }
 
 // Drops the current check-in so the next get() checks in. keepShown: still tell the agent what was
@@ -352,4 +396,4 @@ function live(set, now, R) {
 }
 
 module.exports = { get: get, pick: pick, live: live, generic: generic, clean: clean, situation: situation, personalQuestion: personalQuestion,
-                   status: status, forget: forget, boost: boost, due: due, source: source, digest: digest, SYSTEM: SYSTEM, CONTEXTS: CONTEXTS };
+                   status: status, progress: progress, note: note, _stuckMs: function (ms) { STUCK_MS = ms; }, forget: forget, boost: boost, due: due, source: source, digest: digest, SYSTEM: SYSTEM, CONTEXTS: CONTEXTS };
