@@ -50,8 +50,8 @@ function forms(c, z) {
     if (!g) return [];   // a sentence has no one-cell form
     var label = g.label || c.title || '';
     var self = c.body && String(c.body) === g.value;
-    if (z === SIZE.T) return [{ d: Object.assign({}, c, { kind: KIND.TEXT, title: '', body: (g.value + ' ' + label).trim(), items: '' }), info: self ? 0.85 : 0.65 }];
-    return [{ d: Object.assign({}, c, { kind: KIND.TEXT, title: label, body: g.value, items: '' }), info: self ? 1 : 0.75 }];
+    if (z === SIZE.T) return [{ d: Object.assign({}, c, { kind: KIND.TEXT, title: '', body: (g.value + ' ' + label).trim(), items: '' }), info: self ? 0.9 : 0.8 }];
+    return [{ d: Object.assign({}, c, { kind: KIND.TEXT, title: label, body: g.value, items: '' }), info: self ? 1 : 0.95 }];
   }
   if (c.kind === KIND.HOURLY && z !== SIZE.S) return [{ d: c, info: 1 }];
   var base = z === SIZE.S ? { kind: KIND.TEXT, items: '' } : {};
@@ -99,7 +99,12 @@ function bestAt(c, z, col, row, platform) {
   var best = { i: -1, s: 0 };
   forms(c, z).forEach(function (f, i) {
     if (f.info <= best.s) return;
-    var s = f.info * measure.card(f.d, z, col, row, platform).shown;
+    var m = measure.card(f.d, z, col, row, platform), s = f.info * m.shown;
+    // A one-cell value is only worth its cell when both halves read at a glance: "now" under a
+    // label gliding by, or a time cut short, says nothing.
+    if (z === SIZE.T || z === SIZE.Q) m.parts.forEach(function (p) {
+      if (p.fate !== 'fit' && p.fate !== 'empty') s *= p.name === 'label' ? 0.55 : 0.4;
+    });
     if (s > best.s + 1e-9) best = { i: i, s: s };
   });
   return (memo[k] = best);
@@ -176,6 +181,12 @@ function pack(cards, opts) {
       if (e === COLS) emptyRows++;
     }
     s -= emptyRows * EMPTY_ROW;
+    // A column left blank beside the cards reads as half a screen missing, like an empty row.
+    for (var cc = 0; cc < COLS; cc++) {
+      var blank = true;
+      for (var rr = 0; rr < ROWS; rr++) if (grid[rr * COLS + cc] !== -2) { blank = false; break; }
+      if (blank) s -= EMPTY_ROW;
+    }
     // The more useful card reads first: each less useful card above a more useful one costs.
     for (var i = 0; i < used.length; i++) for (var j = 0; j < used.length; j++) {
       var a = used[i], b = used[j];
