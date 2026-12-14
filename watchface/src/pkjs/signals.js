@@ -174,7 +174,7 @@ S.aurora = function (st) {
   var clear = darkClear(st, Math.max(night, st.now));
   if (clear === false) return null;
   return { title: 'Aurora possible tonight', body: 'Kp ' + Math.round(k.kp) + ' forecast. Look north after ' + clock(night, st.twelve) + ', away from lights',
-           icon: ICON.SPARK, type: 'sky', score: k.kp >= need + 1.5 ? 8 : 7 };
+           icon: ICON.SPARK, type: 'sky', score: k.kp >= need + 1.5 ? 8 : 7, about: 'sky:aurora:' + dayKey(night), until: night + 8 * 3600000 };
 };
 
 S.meteors = function (st) {
@@ -186,7 +186,8 @@ S.meteors = function (st) {
   if (clear === false && tonight) return null;
   var body = 'Up to ' + s.rate + ' an hour, best after 10pm' + (moon.bright ? '; the moon hides the faint ones' : '; dark skies');
   var score = (s.rate >= 50 ? 6 : 4) - (moon.bright ? 1 : 0) - (tonight ? 0 : 2);
-  return { title: s.name + (tonight ? ' peak tonight' : ' peak tomorrow night'), body: body, icon: ICON.MOON, type: 'sky', score: score };
+  return { title: s.name + (tonight ? ' peak tonight' : ' peak tomorrow night'), body: body, icon: ICON.MOON, type: 'sky', score: score,
+           about: 'sky:meteors:' + s.name.toLowerCase() + ':' + new Date(s.peak).getFullYear(), until: s.peak + 12 * 3600000 };
 };
 
 S.eclipse = function (st) {
@@ -195,7 +196,7 @@ S.eclipse = function (st) {
   var d = Math.round(e.days);
   return { title: e.kind + (d <= 0 ? ' today' : d === 1 ? ' tomorrow' : ' in ' + d + ' days'),
            body: e.lunar ? 'Wherever the moon is up. ' + dayName(e.at) : 'Seen from here, ' + dayName(e.at) + '. Eye protection for the sun',
-           icon: ICON.MOON, type: 'sky', score: d <= 0 ? 8 : d <= 2 ? 6 : 4 };
+           icon: ICON.MOON, type: 'sky', score: d <= 0 ? 8 : d <= 2 ? 6 : 4, about: 'sky:eclipse:' + dayKey(e.at), until: e.at + 12 * 3600000 };
 };
 
 S.moon = function (st) {
@@ -204,8 +205,9 @@ S.moon = function (st) {
   var night = new Date(st.now); night.setHours(22, 0, 0, 0);
   var clear = darkClear(st, night.getTime());
   if (clear === false) return null;
-  if (m.full) return { title: 'Full moon tonight', body: 'Rising in the east around sunset', icon: ICON.MOON, type: 'sky', score: clear ? 4 : 3 };
-  return { title: 'New moon: dark skies', body: 'A good night for stars, away from the lights', icon: ICON.MOON, type: 'sky', score: clear ? 4 : 2 };
+  var which = { about: 'sky:moon:' + dayKey(st.now), until: night.getTime() + 8 * 3600000 };
+  if (m.full) return Object.assign({ title: 'Full moon tonight', body: 'Rising in the east around sunset', icon: ICON.MOON, type: 'sky', score: clear ? 4 : 3 }, which);
+  return Object.assign({ title: 'New moon: dark skies', body: 'A good night for stars, away from the lights', icon: ICON.MOON, type: 'sky', score: clear ? 4 : 2 }, which);
 };
 
 S.golden = function (st) {
@@ -348,6 +350,9 @@ S.nearby = function (st) {
 };
 
 // All signals that have something to say now, as { key, title, body, icon, type, score }.
+// A calendar day, for saying which night a sky card is about.
+function dayKey(t) { var d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+
 function collect(st) {
   var out = [];
   KEYS.forEach(function (k) {

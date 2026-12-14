@@ -343,6 +343,7 @@ var SIGNAL_COLOR = { alert: COLOR.red, rain: COLOR.cerulean, air: COLOR.orange, 
 var KEYS = require('./signals').KEYS;
 var ratings = require('./ratings');
 var knowledge = require('./knowledge');
+var read = require('./read');
 
 function signalCards(list) {
   return (list || []).map(function (x) {
@@ -353,6 +354,7 @@ function signalCards(list) {
     c.type = x.type || '';
     c.rate = 'sig.' + x.key;
     if (x.glance) glanceOf(c, x.glance.value, x.glance.label);
+    if (x.about) { c.key = x.about; if (x.until) c.keyUntil = x.until; }   // which shower, which night
     return c;
   });
 }
@@ -530,6 +532,8 @@ function build(d) {
   // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
   var hidden = d.hidden || [];
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });
+  // Cards you've read (dismissed, or up when you fetched new ones): away while they're the same news.
+  if (d.read && d.read.length) cards = cards.filter(function (c) { return !read.has(d.read, c, now); });
   return dedupe(oneOfEach(mergeRelated(ratings.apply(cards, R))), d.events || [], now);
 }
 
@@ -670,7 +674,22 @@ function arrange(d, built) {
   var plan = d.plan && d.ctx !== CTX.DRIVE && d.ctx !== CTX.SLEEP ? d.plan : null;
   var cards = plan ? composer.apply(plan, built, card) : built;
   var hidden = d.hidden || [];
-  if (plan) cards = packer.distinct(cards.filter(function (c) { return !c.key || hidden.indexOf(c.key) < 0; }));   // its own cards, dismissed
+  if (plan) {
+    // Its own cards you've dismissed or read go too.
+    cards = packer.distinct(cards.filter(function (c) { return (!c.key || hidden.indexOf(c.key) < 0) && !(d.read && read.has(d.read, c, d.now)); }));
+    // A plan that has lost cards since it was made (one read, an event over) leaves room: the
+    // next most useful cards fill it until the composer is asked again, never a gap.
+    if (cards.length < plan.cards.length) {
+      var low = cards.reduce(function (m, c) { return Math.min(m, c.prio); }, 10);
+      var have = {};
+      cards.forEach(function (c) { have[composer.ref(c)] = true; });
+      built.filter(function (c) { return !have[composer.ref(c)]; }).sort(function (a, b) { return b.prio - a.prio; })
+        .slice(0, plan.cards.length - cards.length).forEach(function (c) {
+          cards.push(Object.assign({}, c, { prio: Math.min(c.prio, Math.max(0, low - 1)) }));
+        });
+      cards = packer.distinct(cards);
+    }
+  }
   var rail = (plan && composer.railColor(plan)) || P.CTX_COLOR[d.ctx] || COLOR.cerulean;
   if (!cards.length) return { ctx: d.ctx, railColor: rail, calm: false, cards: [] };
   var quiet;

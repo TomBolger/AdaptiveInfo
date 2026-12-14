@@ -40,6 +40,7 @@ var gplaces = require('./gplaces');
 var power = require('./power');
 var text = require('./text');
 var knowledge = require('./knowledge');
+var read = require('./read');
 
 var CTX = P.CTX;
 
@@ -697,6 +698,18 @@ function pickDriveDest() {
   });
 }
 
+// Cards you've read (read.js): dismissed, or up when you fetched new ones.
+var READ = 'ai.read';
+function readNow() {
+  var list = store.getJson(READ, []), live = read.live(list, now());
+  if (live.length !== list.length) store.setJson(READ, live);
+  return live;
+}
+function markRead(cards) { store.setJson(READ, read.mark(readNow(), cards, now())); }
+function onScreen() {
+  try { return (JSON.parse(S.lastLayout || '{}').cards || []).filter(function (c) { return c.kind !== P.KIND.NAV; }); } catch (e) { return []; }
+}
+
 // ---- the agent you talk to (talk.js): what it sees, and what it can change ----------------------------
 var HIDDEN = 'ai.hidden';
 function hiddenNow() {
@@ -983,6 +996,7 @@ function render(force) {
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
     signals: s.signals === false ? [] : signals.collect(signalState()),
     hidden: hiddenNow().map(function (h) { return h.key; }),
+    read: readNow(),
     knowledge: knowledge.active(knowledge.kb(), now())
   };
   data.prev = S.prevPos;
@@ -1066,7 +1080,8 @@ function maybePlan(data, cands) {
     twelve: !!data.twelveHour, situation: { ctx: P.CTX_NAMES[data.ctx], place: placeNow() || (data.ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ''),
                  moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still',
                  weather: w ? w.temp + '° ' + w.text : '' },
-    previous: why ? why.previous : screenNow(), dismissed: why && why.dismissed, fresh: !!(why && why.fresh)
+    previous: why ? why.previous : screenNow(), dismissed: why && why.dismissed, fresh: !!(why && why.fresh),
+    read: read.titles(readNow(), t).slice(-15)
   };
   agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 2500 }).then(function (json) {
     var plan = screenPlan.clean(json, cands, now(), platform(), input.about.concat([input.situation.weather || '']));
@@ -1132,8 +1147,9 @@ function beat(force) {
   });
 }
 
-// One card off the screen: the thing it's about (this event, this item, else this kind of card)
-// stays away until it's over, or for 3 hours. Saying so isn't saying it was useless: that's demote().
+// One card off the screen: you've read it (read.js). It stays away while it's the same news and the
+// rest are laid out again at once to use its room. Saying so isn't saying it was useless: that's
+// the thumbs-down at "Why?" (demote()).
 function layoutCard(id) {
   try { return (JSON.parse(S.lastLayout || '{}').cards || []).filter(function (c) { return c.id === id; })[0] || null; } catch (e) { return null; }
 }
@@ -1142,18 +1158,14 @@ function dismissOne(id) {
   if (settings().demo) { S.demoIndex++; showDemo(true); return; }
   var c = layoutCard(id);
   if (!c) return;
-  var key = c.key || c.rate || 'id:' + c.id;
-  var until = c.keyUntil && c.keyUntil > now() ? Math.min(c.keyUntil, now() + 24 * 3600000) : now() + 3 * 3600000;
-  var list = hiddenNow().filter(function (h) { return h.key !== key; });
-  list.push({ key: key, title: c.name || c.title, until: until });
-  store.setJson(HIDDEN, list);
-  S.lastDismissed = { id: id, rate: c.rate || '', key: key, title: c.name || c.title, at: now() };
+  markRead([c]);
+  S.lastDismissed = { id: id, rate: c.rate || '', key: read.keyOf(c), title: c.name || c.title, at: now() };
   planState().why = { dismissed: c.name || c.title, previous: screenNow() };   // the composer lays out the rest
-  chats.note('chat', 'You dismissed "' + (c.name || c.title) + '" from the shake menu.');
+  chats.note('chat', 'You marked "' + (c.name || c.title) + '" as read from the shake menu.');
   render(true);
 }
 
-// "Was it irrelevant to you?": yes. That kind of card scores lower from now on.
+// "Why?": a shake for "it was not relevant". That kind of card scores lower from now on.
 function demote(id) {
   if (settings().demo) return;
   var d = S.lastDismissed && S.lastDismissed.id === id ? S.lastDismissed : null;
@@ -1221,8 +1233,9 @@ function onEvent(evt, arg, payload) {
       if (settings().demo) showDemo(true);
       else { render(true); beat('quick'); }   // everything once, then a fresh look that sends only changes
       break;
-    case P.EVT.REFRESH:   // "Fetch new cards?": fresh data, and the agent picks other things
+    case P.EVT.REFRESH:   // "Fetch new cards?": every card up is read; fresh data, and the agent picks other things
       S.dismissed = null;
+      if (!settings().demo) markRead(onScreen());
       attempts = {};
       if (S.weather) S.weather.at = 0;
       if (S.ski) S.ski.at = 0;
@@ -1254,7 +1267,7 @@ function onEvent(evt, arg, payload) {
     case P.EVT.DISMISS_ONE:   // "Dismiss <card>?": that card goes; the rest are laid out again without it
       dismissOne(arg);
       break;
-    case P.EVT.DEMOTE:        // then "Was it irrelevant to you?": yes. Waiting leaves its score alone.
+    case P.EVT.DEMOTE:        // then "Why?": a shake says it was not relevant. Waiting leaves it read, nothing more.
       demote(arg);
       break;
   }
@@ -1417,7 +1430,7 @@ if (typeof Pebble !== 'undefined') {
           e.respond({ job: S.chatJob || null, chats: chats.all(), notes: notes.all() });
           return;
         case 'chats':
-          e.respond({ chats: chats.all(), notes: notes.all(), hidden: hiddenNow() });
+          e.respond({ chats: chats.all(), notes: notes.all(), hidden: hiddenNow().concat(readNow().map(function (x) { return { title: x.title, until: x.until }; })) });
           return;
         case 'forgetNote':
           notes.remove(Number(m.index) || String(m.text || ''));
@@ -1429,6 +1442,7 @@ if (typeof Pebble !== 'undefined') {
           return;
         case 'unhide':
           store.setJson(HIDDEN, []);
+          store.setJson(READ, []);
           render(true);
           e.respond({ hidden: [] });
           return;

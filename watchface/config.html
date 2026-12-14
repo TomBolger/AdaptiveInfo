@@ -675,7 +675,7 @@ function renderNotes(list, hidden) {
     el('notes').appendChild(row);
   });
   var h = (hidden || []).filter(function (x) { return x.until > Date.now(); });
-  el('hiddenRow').innerHTML = h.length ? '<p class="hint">Hidden for now: ' + h.map(function (x) { return esc(x.title) + ' (until ' + new Date(x.until).toTimeString().slice(0, 5) + ')'; }).join(', ') +
+  el('hiddenRow').innerHTML = h.length ? '<p class="hint">Read or hidden for now: ' + h.map(function (x) { return esc(x.title) + ' (until ' + new Date(x.until).toTimeString().slice(0, 5) + ')'; }).join(', ') +
     '</p><button class="ghost" id="unhide">Show them again</button>' : '';
   if (h.length) el('unhide').onclick = function () { Pebble.sendMessage('pkjs', { type: 'unhide' }).then(function () { loadChats(); }); };
 }

@@ -90,7 +90,7 @@ function signature(ctx, cands) {
 function hhmm(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
 
 // input: { now, situation: {ctx, place, moving, weather}, cands, about: [text], likes: [text], dislikes: [text],
-//          previous: [{ref,title,size}], dismissed: title|null, fresh: bool }
+//          previous: [{ref,title,size}], read: [title], dismissed: title|null, fresh: bool }
 function prompt(input) {
   var L = [];
   var s = input.situation || {};
@@ -111,10 +111,14 @@ function prompt(input) {
   });
   if (input.previous && input.previous.length)
     L.push('The screen until now, top first: ' + input.previous.map(function (p) { return p.title + ' (' + p.size + ')'; }).join(', ') + '.');
+  if (input.read && input.read.length)
+    L.push('Already read (they know it; the watch did its job): ' + input.read.map(function (t) { return JSON.stringify(t); }).join(', ') +
+           '. Leave these out, and do not write cards saying the same thing, unless something new has happened about one.');
   if (input.dismissed)
-    L.push('They just dismissed "' + input.dismissed + '": done with it for now. Lay out what is left in the spirit of the screen ' +
-           'until now: grow, shrink or drop cards, show fewer, or one alone, whatever reads best now.');
-  if (input.fresh) L.push('They asked for different cards: prefer good cards that were not on the screen until now.');
+    L.push('They just marked "' + input.dismissed + '" as read. They did not ask for new cards: the rest of the screen is still ' +
+           'wanted. Keep those cards, and give the space to them (bigger, more said) or to something else that matters now.');
+  if (input.fresh) L.push('They asked for new cards: everything that was on the screen is read. Show what else matters now; ' +
+                          'an empty-ish screen is fine if little does.');
   return L.join('\n');
 }
 
@@ -210,12 +214,16 @@ function apply(plan, cands, card) {
       c = card({ id: ID_OWN + ownIx++, size: SIZE.M, icon: P.ICON[o.icon.toUpperCase()] || P.ICON.SPARK, color: P.COLOR.purple,
                  title: o.title, body: o.body || o.line || '', prio: rank });
       c.rate = 'composer';
+      c.origTitle = o.title;
+      c.origPrio = 5;
       if (o.about) { c.key = 'own:' + o.about; c.name = o.title; }
       if (o.line) c.line = o.line;
       if (o.value) c.glance = { value: o.value, label: o.label || o.title };
     } else {
       if (!byRef[p.ref]) return;
       c = Object.assign({}, byRef[p.ref]);
+      c.origTitle = c.origTitle || c.title;   // what it is, whatever the plan calls it
+      c.origPrio = c.prio;                     // and how much it mattered before the plan ranked it
       c.prio = Math.max(c.prio >= 9 ? c.prio : 0, rank);
       if (p.title) c.title = p.title;
       if (p.body) c.body = p.body;

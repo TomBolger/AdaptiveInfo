@@ -7,8 +7,9 @@
 // pass only moves on to the next, or closes the menu.
 //
 // With cards up: Dismiss a card? / Chat with the agent?. "Dismiss a card?" opens its own list:
-// Fetch new cards? / Dismiss <each card>? / Clear the screen?. After a card goes: Was it
-// irrelevant to you? (yes: show that kind less; waiting: you were just done with it). With none:
+// Fetch new cards? / Dismiss <each card>? / Clear the screen?. A card dismissed is read: it stays
+// away while it's the same news, and the rest fill its room. Then "Why?": a shake says it was not
+// relevant (that kind shows less); waiting just leaves it read. With none:
 // Show cards? / Chat?. Driving: Exit driving mode? first, then Chat? and Stop directions? while
 // routed. After you've left driving mode, while the phone still thinks you're driving: Driving
 // mode? first.
@@ -20,6 +21,10 @@
 #define WAKE_MS 4000      // after the first shake, a second within this opens the menu
 #define ARM_MS 700        // a prompt ignores shakes until it has been up this long
 #define PROMPT_MS 3000    // then waits this long for a yes
+#ifdef LAB_MENU
+#undef PROMPT_MS
+#define PROMPT_MS 600000  // the lab holds the prompt up to look at it
+#endif
 #define WAIT_MS 15000     // the agent gets this long to answer
 #define SAY_MS 2600       // its last word stays up this long
 #define FRAME_MS 33       // ~30 fps so the timer ring moves a few pixels per frame
@@ -28,7 +33,8 @@
 typedef enum { M_IDLE, M_PROMPT, M_WAIT, M_QUESTION, M_SAY } MenuState;
 typedef enum { A_CARDS, A_REFRESH, A_DISMISS_ONE, A_CLEAR, A_DEMOTE, A_SHOW, A_CHAT, A_NODEST, A_VOICE, A_DRIVE_OFF, A_DRIVE_ON } Action;
 
-typedef struct { Action action; uint8_t icon; uint8_t card; const char *text; } Prompt;
+// What a shake and waiting do, when it isn't plain yes and skip ("Why?").
+typedef struct { Action action; uint8_t icon; uint8_t card; const char *text; const char *yes, *no; } Prompt;
 
 static MenuState s_state;
 #define MAX_PROMPTS (MAX_ALTS + 3)
@@ -124,7 +130,7 @@ static bool voice_ok(void) {
 }
 
 static void add(Action a, uint8_t icon, const char *text) {
-  if (s_count < MAX_PROMPTS) s_prompts[s_count++] = (Prompt){ a, icon, 0, text };
+  if (s_count < MAX_PROMPTS) s_prompts[s_count++] = (Prompt){ a, icon, 0, text, NULL, NULL };
 }
 
 static void open_menu(void) {
@@ -154,17 +160,18 @@ static void cards_menu(void) {
   for (int i = 0; i < g.alt_count && s_count < MAX_PROMPTS - 1; i++) {
     if (!ui_card_live(g.alt_ids[i])) continue;
     snprintf(s_texts[s_count], PROMPT_LEN, "Dismiss %s?", g.alts[i]);
-    s_prompts[s_count] = (Prompt){ A_DISMISS_ONE, ICON_DISMISS, g.alt_ids[i], s_texts[s_count] };
+    s_prompts[s_count] = (Prompt){ A_DISMISS_ONE, ICON_DISMISS, g.alt_ids[i], s_texts[s_count], NULL, NULL };
     s_count++;
   }
   add(A_CLEAR, ICON_DISMISS, "Clear the screen?");
   show(0);
 }
 
-// After a card goes: was it no use, or were you just done with it? Waiting means done with it.
+// After a card goes: why? It was no use (a shake), or you've read it (waiting, the usual).
 static void demote_menu(uint8_t id) {
   s_count = 0;
-  s_prompts[s_count++] = (Prompt){ A_DEMOTE, ICON_DISMISS, id, "Was it irrelevant to you?" };
+  s_prompts[s_count++] = (Prompt){ A_DEMOTE, ICON_DISMISS, id, "Why?", "Shake: \xF0\x9F\x91\x8E not relevant",
+                                   "Wait: \xF0\x9F\x91\x8D mark as read" };
   show(0);
 }
 
@@ -197,7 +204,7 @@ static void confirm(void) {
     case A_CARDS: cards_menu(); break;
     case A_REFRESH: close_menu(); comm_send_event(EVT_REFRESH, 0); break;   // the phone fetches and re-picks
     case A_DISMISS_ONE: ui_dismiss_card(card); comm_send_event(EVT_DISMISS_ONE, card); demote_menu(card); break;
-    case A_DEMOTE: comm_send_event(EVT_DEMOTE, card); say("OK, less like that"); break;
+    case A_DEMOTE: comm_send_event(EVT_DEMOTE, card); say("OK, less like that"); break;   // waiting: it's read, nothing more
     case A_CLEAR: close_menu(); ui_dismiss_all(); comm_send_event(EVT_DISMISS, 0); break;
     case A_SHOW: close_menu(); ui_restore(); comm_send_event(EVT_RESTORE, 0); break;
     case A_NODEST: close_menu(); comm_send_event(EVT_NODEST, 0); break;
@@ -358,6 +365,13 @@ static void dots(GContext *ctx, GColor col, uint32_t t) {
   }
 }
 
+// One line of what an answer does, a size smaller if it wouldn't fit on one line (Emery's narrower pop-up).
+static void hint(GContext *ctx, const char *t, GFont f, GRect r) {
+  GSize sz = graphics_text_layout_get_content_size(t, f, GRect(0, 0, r.size.w, 100), GTextOverflowModeWordWrap, GTextAlignmentCenter);
+  if (sz.h > 26) { f = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD); r.origin.y += 3; }
+  graphics_draw_text(ctx, t, f, r, GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
+
 void menu_draw(GContext *ctx) {
   if (s_state == M_IDLE) return;
   uint32_t el = since(s_shown_at);
@@ -408,9 +422,13 @@ void menu_draw(GContext *ctx) {
   // Icon, the question in big words, and what a shake does.
   icon_disc(ctx, icon, GPoint(cx, cy - 58), 18, accent);
   graphics_context_set_text_color(ctx, pop_fg);
-  int ty = cy - 34;
+  // A prompt with its own answers ("Why?") is a short word over two longer lines: those sit higher,
+  // where a round screen is wider.
+  const Prompt *p = s_state == M_PROMPT ? &s_prompts[s_index] : NULL;
+  bool own = p && p->yes;
+  int ty = cy - 34, hy = own ? cy + 12 : cy + 40;
   GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
-  GRect tr = GRect(cx - tw / 2, ty, tw, cy + 38 - ty);
+  GRect tr = GRect(cx - tw / 2, ty, tw, hy - 2 - ty);
   // Measured unclipped (as if the box were tall) so a long question steps down a size instead of losing its end.
   GRect tall = GRect(tr.origin.x, tr.origin.y, tr.size.w, 400);
   GSize sz = graphics_text_layout_get_content_size(label, big, tall, GTextOverflowModeWordWrap, GTextAlignmentCenter);
@@ -423,17 +441,25 @@ void menu_draw(GContext *ctx) {
   if (!asking) return;
   // What each answer is: shake for yes, wait for no.
   GFont hf = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-  graphics_draw_text(ctx, armed ? "Shake: yes" : "...", hf, GRect(cx - tw / 2, cy + 40, tw, 24), GTextOverflowModeFill,
-                     GTextAlignmentCenter, NULL);
-  if (armed)
-    graphics_draw_text(ctx, "Wait: skip", hf, GRect(cx - tw / 2, cy + 58, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  const char *yes = own ? p->yes : "Shake: yes", *no = own && p->no ? p->no : "Wait: skip";
+  hint(ctx, armed ? yes : "...", hf, GRect(cx - tw / 2, hy, tw, 24));
+  if (armed) hint(ctx, no, hf, GRect(cx - tw / 2, hy + (own ? 22 : 18), tw, 24));
 }
 
 // The backlight coming on (the back button, a flick of the wrist, a notification): you're looking,
 // so text too long for its card scrolls once.
 static void lit(bool on) { if (on && s_state == M_IDLE) ui_scroll_now(); }
 
-void menu_init(void) { accel_tap_service_subscribe(tap); backlight_service_subscribe(lit); }
+#ifdef LAB_MENU
+static void lab_menu(void *ctx) { demote_menu(1); s_shown_at = now_ms() - ARM_MS - 200; }
+#endif
+void menu_init(void) {
+  accel_tap_service_subscribe(tap);
+  backlight_service_subscribe(lit);
+#ifdef LAB_MENU
+  app_timer_register(1500, lab_menu, NULL);   // the lab's look at the "Why?" screen
+#endif
+}
 void menu_deinit(void) {
   accel_tap_service_unsubscribe();
   backlight_service_unsubscribe();
