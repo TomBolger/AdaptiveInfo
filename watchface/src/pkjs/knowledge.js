@@ -129,7 +129,8 @@ function question(now, snapshot, have) {
     (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep those that are still true (same "about"), mark finished ones "done": true. ' : '') +
     'Reply with only this JSON and nothing else: {"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, ' +
     'bill:electric>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
-    '"from":"<ISO time it starts to matter, or empty>","until":"<ISO time it stops mattering>","importance":<1-5>,' +
+    '"from":"<ISO time it starts to matter, or empty>","until":"<ISO time it stops mattering>",' +
+    '"time":"<ISO time it happens, when it happens at a set time (a pickup, a delivery window, a reservation), or empty>","importance":<1-5>,' +
     '"place":"<place name, or empty>","done":false}],"notes":["<a lasting fact about me useful for my watch, e.g. I ski at Crystal ' +
     'most winter Saturdays>"]}. At most 12 items and 5 notes.';
 }
@@ -158,12 +159,12 @@ function merge(prev, o, now) {
     if (about.indexOf(':') < 0) about = 'note:' + about;
     if (x.done === true) { delete items[about]; return; }
     if (retired[about]) return;
-    var from = when(x.from), until = when(x.until);
+    var from = when(x.from), until = when(x.until), time = when(x.time);
     if (until == null || until <= now) until = now + 86400000;
     until = Math.min(until, now + 7 * 86400000);
     var imp = Math.round(Number(x.importance) || 3);
     items[about] = { about: about, title: clip(x.title, 60), detail: clip(x.detail, 200), why: clip(x.why, 120),
-                     from: from, until: until, importance: Math.max(1, Math.min(5, imp)), place: clip(x.place, 80),
+                     from: from, until: until, time: time, importance: Math.max(1, Math.min(5, imp)), place: clip(x.place, 80),
                      source: 'gemini', by: 'Gemini', at: now };
     saved++;
   });

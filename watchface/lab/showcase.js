@@ -66,6 +66,12 @@ var workOnly = C.build({ ctx: P.CTX.WALK, now: now, twelveHour: true, weather: n
   .filter(function (c) { return c.rate === 'next'; })[0];
 var lone = C.arrange({ ctx: P.CTX.HOME, now: now, platform: platform, plan: { cards: [{ ref: CM.ref(workOnly) }], offered: [CM.ref(workOnly)] } }, [workOnly]);
 
+// Timed things as rows on the calendar's timeline, packed with the sky.
+var folded = C.compose({ ctx: P.CTX.DESK, now: now, platform: platform, twelveHour: true, ratings: {}, weather: weather,
+  events: [{ id: 'p', title: 'Zoe Pickup', start: now + 4 * H, end: now + 4.5 * H }, { id: 'd', title: 'Dinner', start: now + 5.5 * H, end: now + 6.5 * H }],
+  signals: [{ key: 'golden', title: 'Golden hour 2:45pm', body: 'Sunset 3:20pm', icon: P.ICON.SUNSET, type: 'sky', score: 3, at: now + 85 * M, row: 'Golden hour' },
+            { key: 'bedtime', title: 'Bed by 10:50pm', body: '8 h before Flight', icon: P.ICON.SLEEP, type: 'sleep', score: 4, at: now + 9.5 * H, row: 'Bed' }] });
+
 var screens = [
   { name: 'agenda M + sky Q + countdown Q', cards: [at(cal, SIZE.M, 0, 0), at(wx, SIZE.Q, 0, 2), at(one, SIZE.Q, 1, 2)] },
   { name: 'agenda L + approach S', cards: [at(cal, SIZE.L, 0, 0), at(one, SIZE.S, 0, 3, 1)] },
@@ -75,7 +81,8 @@ var screens = [
   { name: 'hourly M + steps S + agenda M', cards: [at(wx, SIZE.M, 0, 0), at(steps, SIZE.S, 0, 2), at(cal, SIZE.S, 0, 3)] },
   { name: 'sky S + approach S + sun S', cards: [at(wx, SIZE.S, 0, 0), at(far, SIZE.S, 0, 1), at(gold, SIZE.S, 0, 2), at(moon, SIZE.S, 0, 3)] },
   { name: 'packed: next in 5h + the sky', cards: packed },
-  { name: 'a lone card: Work, under a big clock', cards: lone.cards, calm: lone.calm }
+  { name: 'a lone card: Work, under a big clock', cards: lone.cards, calm: lone.calm },
+  { name: 'timeline: golden hour + bed as rows', cards: folded.cards }
 ];
 
 fs.mkdirSync(OUT, { recursive: true });

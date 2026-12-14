@@ -219,6 +219,7 @@ function nextEventCard(events, now, twelve) {
   if (c.body !== e.title) c.line = e.title;   // in one row, what it is; the place where there's room
   if (!dayWord(e.start, now)) glanceOf(c, live ? 'now' : untilShort(e.start, now), e.title);
   c.vz = eventViz(e, now);
+  c.events = [e];   // the timeline it can become (foldTimed)
   return about(c, e);
 }
 
@@ -292,6 +293,62 @@ function calendarCard(events, now, twelve) {
   about(c, e);
   c.keys = list.map(eventKey);
   c.name = 'the calendar';
+  c.events = list;
+  return c;
+}
+
+// ---- timed cards join the timeline ----------------------------------------------------------
+// When the calendar is on the screen anyway, a card that is really a time today (golden hour, bed,
+// a pickup your assistant knows of) becomes a row on its timeline, a line instead of a box of its
+// own. Rows still earn their room: the timeline comes in forms that leave the least useful rows
+// off (c.subsets, pack.js), so it only grows when they're worth it. An urgent one keeps its own
+// card, and the weather is never a row.
+var FOLD_BELOW = 7, MAX_ROWS = 6;
+function foldTimed(cards, now, twelve) {
+  var tl = cards.filter(function (c) { return c.rate === 'next' && c.events && c.events.length; })[0];
+  if (!tl) return cards;
+  var eod = new Date(now); eod.setHours(23, 59, 59, 999);
+  var timed = cards.filter(function (c) {
+    return c !== tl && c.at && c.at >= now - 10 * 60000 && c.at <= eod.getTime() && c.rate !== 'weather' && c.rate !== 'tripWeather' &&
+      c.rate !== 'sig.alert' && !c.pin && c.prio < FOLD_BELOW && c.kind !== KIND.NAV && c.kind !== KIND.MAP;
+  });
+  if (!timed.length) return cards;
+  var rows = tl.events.map(function (e) { return { title: e.title, start: e.start, end: e.end, prio: eventScore(e, now), event: e }; })
+    .concat(timed.map(function (c) { return { title: c.row || c.title, start: c.at, end: c.at, prio: c.prio, card: c }; }))
+    .sort(function (a, b) { return a.start - b.start; }).slice(0, MAX_ROWS);
+  var folded = timed.filter(function (c) { return rows.some(function (r) { return r.card === c; }); });
+  if (!folded.length) return cards;
+  return cards.filter(function (x) { return x !== tl && folded.indexOf(x) < 0; }).concat([timelineCard(rows, tl, folded, now, twelve)]);
+}
+
+function timelineCard(rows, tl, folded, now, twelve) {
+  var itemsOf = function (rs) {
+    return items(rs.map(function (r) { return [r.title, r.event && r.start <= now ? 'now' : clock(r.start, twelve)]; }));
+  };
+  // The countdown in the header is the next event's; with something else first, the header is the day.
+  var first = rows[0], lead = tl.events[0];
+  var c = Object.assign({}, tl, {
+    kind: KIND.LIST, size: rows.length <= 2 ? SIZE.M : SIZE.L, fallback: SIZE.M,
+    title: first.event ? tl.title : 'Today · ' + (lead.start <= now ? 'now ' + lead.title : 'next ' + untilShort(lead.start, now)),
+    items: itemsOf(rows), body: '', line: '',
+    prio: Math.max(tl.prio, Math.max.apply(null, folded.map(function (x) { return x.prio; }))),
+    keys: (tl.keys || [tl.key]).concat(folded.map(function (x) { return x.key || x.rate; })).filter(Boolean),
+    also: (tl.also || []).concat(folded.map(function (x) { return x.rate; })),
+    vz: timelineViz(rows, now), events: null, rows: rows.length
+  });
+  if (rows.length < 2) return c;
+  // Shorter timelines: the least useful rows off, one at a time (never the event it counts down to).
+  var worth = function (r) { return r.prio + 1; }, total = rows.reduce(function (s, r) { return s + worth(r); }, 0);
+  var order = rows.filter(function (r) { return r.event !== lead; }).sort(function (a, b) { return a.prio - b.prio; });
+  var subsets = [], keep = rows.slice();
+  for (var k = 0; k < order.length && keep.length > 1; k++) {
+    keep = keep.filter(function (r) { return r !== order[k]; });
+    var got = keep.reduce(function (s, r) { return s + worth(r); }, 0);
+    // Starting with the event again, it says the event's countdown again.
+    subsets.push({ items: itemsOf(keep), vz: timelineViz(keep, now), info: 0.5 + 0.5 * got / total,
+                   title: keep[0].event ? tl.title : c.title, kind: KIND.LIST });
+  }
+  c.subsets = subsets;
   return c;
 }
 
@@ -417,6 +474,7 @@ function signalCards(list) {
     if (x.glance) glanceOf(c, x.glance.value, x.glance.label);
     if (x.about) { c.key = x.about; if (x.until) c.keyUntil = x.until; }   // which shower, which night
     if (x.vz) c.vz = x.vz;
+    if (x.at) { c.at = x.at; c.row = x.row || x.title; }   // a time: a row on the timeline (fold)
     return c;
   });
 }
@@ -450,6 +508,7 @@ function knowledgeCards(list, joined, now, twelve) {
     c.keyUntil = Math.max(it.until, e ? e.end : 0);
     c.name = e ? e.title : it.title;
     if (vz) c.vz = vz;
+    if (!e && it.time && it.time > now) { c.at = it.time; c.row = it.title; }   // a set time: a row on the timeline
     return c;
   });
 }
@@ -604,7 +663,7 @@ function build(d) {
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });
   // Cards you've read (dismissed, or up when you fetched new ones): away while they're the same news.
   if (d.read && d.read.length) cards = cards.filter(function (c) { return !read.has(d.read, c, now); });
-  return dedupe(oneOfEach(mergeRelated(ratings.apply(cards, R))), d.events || [], now);
+  return foldTimed(dedupe(oneOfEach(mergeRelated(ratings.apply(cards, R))), d.events || [], now), now, twelve);
 }
 
 function tripAbout(c, e) {

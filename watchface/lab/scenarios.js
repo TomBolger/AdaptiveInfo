@@ -93,7 +93,13 @@ function moment(seed) {
     return { id: e[0], title: e[0], location: e[1], start: start, end: start + (30 + Math.floor(r() * 4) * 30) * 60000 };
   }).sort(function (a, b) { return a.start - b.start; });
   d.knowledge = some(r, KNOW, 0, 3).map(function (k) { return Object.assign({ until: now + 12 * 3600000 }, k); });
-  d.signals = some(r, SIGNALS, 0, 3);
+  // Timed ones get their time today (a row on the timeline when it's there).
+  var at = { bedtime: [22, 50, 'Bed'], tide: [16, 12, 'High tide'], golden: [16, 40, 'Golden hour'] };
+  d.signals = some(r, SIGNALS, 0, 3).map(function (x) {
+    var t = at[x.key];
+    return t ? Object.assign({}, x, { at: day + (t[0] * 60 + t[1]) * 60000, row: t[2] }) : x;
+  });
+  d.knowledge = d.knowledge.map(function (k) { return k.about === 'reservation:tavolata' ? Object.assign({ time: day + (19 * 60 + 30) * 60000 }, k) : k; });
   d.insight = pick(r, INSIGHTS);
   if (d.weather) d.weather = Object.assign({}, d.weather, { temp: Math.round(10 + r() * 70) });
   var cands = C.build(d);

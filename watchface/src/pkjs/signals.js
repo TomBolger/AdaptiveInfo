@@ -196,7 +196,8 @@ S.eclipse = function (st) {
   var d = Math.round(e.days);
   return { title: e.kind + (d <= 0 ? ' today' : d === 1 ? ' tomorrow' : ' in ' + d + ' days'),
            body: e.lunar ? 'Wherever the moon is up. ' + dayName(e.at) : 'Seen from here, ' + dayName(e.at) + '. Eye protection for the sun',
-           icon: ICON.MOON, type: 'sky', score: d <= 0 ? 8 : d <= 2 ? 6 : 4, about: 'sky:eclipse:' + dayKey(e.at), until: e.at + 12 * 3600000 };
+           icon: ICON.MOON, type: 'sky', score: d <= 0 ? 8 : d <= 2 ? 6 : 4, about: 'sky:eclipse:' + dayKey(e.at), until: e.at + 12 * 3600000,
+           at: e.at, row: e.kind };
 };
 
 S.moon = function (st) {
@@ -219,7 +220,8 @@ S.golden = function (st) {
   var clear = darkClear(st, sun.set);
   if (clear === false) return null;
   return { title: 'Golden hour ' + clock(Math.max(gold.set, st.now), st.twelve), body: 'Sunset ' + clock(sun.set, st.twelve) + (clear ? ', clear skies' : ''),
-           icon: ICON.SUNSET, type: 'sky', score: outside(st) ? 5 : 3, vz: { sun: sunHeight(sun, st.now) } };
+           icon: ICON.SUNSET, type: 'sky', score: outside(st) ? 5 : 3, vz: { sun: sunHeight(sun, st.now) },
+           at: gold.set, row: 'Golden hour' };   // a time: a row on the calendar's timeline when it's there
 };
 
 S.daylight = function (st) {
@@ -337,7 +339,7 @@ S.bedtime = function (st) {
   // A time, really: small on the screen ("10:50pm" / "Bedtime"), the reason one line under it.
   return { title: 'Bed by ' + clock(bed, st.twelve), body: '8 h before ' + e.title + ' at ' + clock(e.start, st.twelve),
            glance: { value: clock(bed, st.twelve), label: 'Bedtime' },
-           icon: ICON.SLEEP, type: 'sleep', score: bed - st.now < 3600000 ? 5 : 4,
+           icon: ICON.SLEEP, type: 'sleep', score: bed - st.now < 3600000 ? 5 : 4, at: bed, row: 'Bed',
            vz: { ring: 1 - Math.min(1, Math.max(0, bed - st.now) / (2 * 3600000)), approach: { fill: 1 - Math.min(1, Math.max(0, bed - st.now) / (3 * 3600000)) } } };
 };
 

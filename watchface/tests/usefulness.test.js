@@ -197,3 +197,37 @@ test('a block that fills the day is background; the next real event leads; a lon
   assert.notEqual(r.cards[0].size, P.SIZE.L);
   void h;
 });
+
+test('timed cards are rows on the timeline when it is there; rows earn their room; a full screen must beat the rest', () => {
+  const now = at(15), h = 3600000;
+  const golden = { key: 'golden', title: 'Golden hour 4:05pm', body: 'Sunset 4:20pm, clear skies', type: 'sky', score: 3, at: at(16, 5), row: 'Golden hour', vz: { sun: 0.3 } };
+  const pickup = { title: 'Zoe Pickup', start: at(17, 15), end: at(17, 45) };
+  const cards = C.build({ ctx: P.CTX.DESK, now, events: [pickup], signals: [golden], twelveHour: true, ratings: {} });
+  assert.ok(!cards.some(c => c.rate === 'sig.golden'), 'golden hour is a row, not a card');
+  const tl = cards.find(c => c.rate === 'next');
+  assert.equal(tl.kind, P.KIND.LIST);
+  assert.deepEqual(tl.items.split('\n').map(x => x.split('\t')), [['Golden hour', '4:05pm'], ['Zoe Pickup', '5:15pm']]);
+  assert.match(tl.title, /^Today · next/);   // golden hour comes first: the header is the day
+  assert.ok(tl.vz.timeline);
+  // A shorter form leaves golden hour off and is worth less than the whole timeline.
+  const pack = require('../src/pkjs/pack');
+  const fs = pack.forms(tl, P.SIZE.M);
+  assert.equal(fs.length, 2);
+  assert.equal(fs[1].d.items.split('\n').length, 1);
+  assert.ok(fs[1].info < 1);
+  // Without a calendar there's no timeline to join: golden hour stays a card of its own.
+  assert.ok(C.build({ ctx: P.CTX.DESK, now, events: [], signals: [golden], twelveHour: true, ratings: {} }).some(c => c.rate === 'sig.golden'));
+  // An urgent one keeps its own card.
+  const soon = Object.assign({}, golden, { score: 8 });
+  assert.ok(C.build({ ctx: P.CTX.DESK, now, events: [pickup], signals: [soon], twelveHour: true, ratings: {} }).some(c => c.rate === 'sig.golden'));
+  // A "full" card one point more useful than four others doesn't take all their room.
+  const mk = (id, prio, title) => C.card({ id, size: P.SIZE.S, icon: 1, color: 1, title, body: 'A short line', prio });
+  const big = Object.assign(mk(90, 8, 'The big one'), { size: P.SIZE.FULL, fallback: P.SIZE.L });
+  const out = pack.pack([big, mk(91, 7, 'One'), mk(92, 7, 'Two'), mk(93, 7, 'Three'), mk(94, 7, 'Four')], { platform: 'gabbro' });
+  assert.ok(out.length > 1);
+  assert.ok(out.every(c => c.size !== P.SIZE.FULL));
+  // But it does when the rest are trifles.
+  const out2 = pack.pack([Object.assign(mk(95, 9, 'Leave now'), { size: P.SIZE.FULL }), mk(96, 1, 'Daylight')], { platform: 'gabbro' });
+  assert.equal(out2.length, 1);
+  void h;
+});

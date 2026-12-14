@@ -54,12 +54,16 @@ function system(platform) {
   'put the most important part first, and separate parts with " · " so the watch can leave the last ones off.',
   'Mark at most one card "hero": true, the thing that matters far more than the rest now; it gets the most room.',
   '"full": true shows one card alone across the whole screen: only when nothing else matters at all.',
+  'Room is the cost of a card: a card taking half the screen must be worth more than the two or three cards that room would',
+  'hold, and the whole screen more than all of them together (the watch checks, and shrinks a "full" card that is not).',
   'Pictures say more than words on a watch, so favour the cards that draw one (each candidate says what it draws): the',
   'calendar draws its events on a timeline with a marker at now; an event or a deadline draws a track that fills as it nears,',
   'and its value a ring that fills; the weather draws the sky hour by hour, or big beside its temperature; metrics draw bars',
   'toward their goal; sky cards draw the sun or the moon. A card with a "value" and "label" can be shown big in one cell or',
   'standing tall in a half-width column beside another card, which fits more on the screen: give them to every card about',
   'a number, time or countdown. Keep words few: a short line and a value beat a paragraph. Your own cards draw no picture.',
+  'Things at a set time today (golden hour, bedtime, a pickup) are rows on the calendar\'s timeline when it is there: one line',
+  'each instead of a card; the watch leaves the least useful rows off when room is short.',
   'When: anything not today must say its day ("tomorrow 9am", "Tue 2pm"), never a bare time or "in 14h". Events more than a',
   'few hours away are background: show them only when nothing nearer matters, and never as the biggest card. A block that',
   'fills the day ("Work" 9 to 5) is where they are, not news: leave it out or keep it small.',
@@ -137,7 +141,7 @@ function prompt(input) {
 function drawsOf(c) {
   var v = c.vz || {}, d = [];
   if (c.kind === KIND.HOURLY) d.push('the sky hour by hour (or stacked, standing tall)');
-  if (v.timeline) d.push('its events on a timeline');
+  if (v.timeline) d.push(c.also && c.also.some(function (r) { return r !== 'agenda'; }) ? 'its events and today\'s timed things on a timeline' : 'its events on a timeline');
   else if (v.approach) d.push('a track filling as it nears');
   if (v.ring != null && c.glance) d.push('a ring round its value');
   if (v.wx && c.kind !== KIND.HOURLY) d.push('the sky');

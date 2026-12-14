@@ -45,6 +45,9 @@ var WORDS = [KIND.TEXT, KIND.RICH, KIND.HOURLY];
 // 4:20pm", or sentences) can leave its last parts off rather than scroll: what's kept reads.
 function forms(c, z) {
   var g = glance(c), words = WORDS.indexOf(c.kind || KIND.TEXT) >= 0;
+  // A timeline with rows that earn their room: also shorter, the least useful rows off (compose.js).
+  if (c.subsets && c.subsets.length && z !== SIZE.T && z !== SIZE.Q)
+    return [{ d: c, info: 1 }].concat(c.subsets.map(function (s) { return { d: Object.assign({}, c, s, { subsets: null }), info: s.info }; }));
   if (!words) return [{ d: c, info: 1 }];
   if (z === SIZE.T || z === SIZE.Q) {
     if (!g) return [];   // a sentence has no one-cell form
@@ -133,6 +136,11 @@ function fit(c, z, platform) {
 // ---- packing ----------------------------------------------------------------------------------
 var READABLE = 0.62;   // below this a card mostly can't be read where it is: a one-row body gliding by
 var EMPTY_CELL = 1.2, EMPTY_ROW = 2.5, OMIT = 0.8, OVERSIZE = 0.15, HERO = 0.12, INVERT = 0.35, STAY = 0.4, MAX_CARDS = 6;
+// A whole screen of one thing (not the driving view, a mode) is worth this many cards of its
+// usefulness: it reads at once, nothing else to look past. It must beat what the screen would hold
+// instead, so one card a point more useful than four others doesn't take the room of all four.
+var FULL_WORTH = 2;
+function worth(c, platform) { return Math.max(0.5, c.prio + 1) * (0.3 + 0.7 * shownAt(c, c.size, c.col || 0, c.row || 0, platform)); }
 
 // cards: { id, prio, kind, title, body, items, glance?, line?, size?, minSize?, fixed?, hero?, small? };
 // opts: { prev: {id: {col,row,size}}, platform: 'gabbro'|'emery' }.
@@ -142,7 +150,15 @@ function pack(cards, opts) {
   var platform = opts.platform || 'gabbro';
   var list = cards.slice().sort(function (a, b) { return b.prio - a.prio; });
   var full = list.filter(function (c) { return c.size === SIZE.FULL; })[0];
-  if (full) { full.col = 0; full.row = 0; return [full]; }
+  if (full) {
+    var rest = list.filter(function (c) { return c !== full && c.size !== SIZE.FULL; });
+    var mode = full.kind === KIND.NAV || full.kind === KIND.MAP || full.fixed;
+    var alt = mode || !rest.length ? [] : pack(rest.map(function (c) { return Object.assign({}, c); }), opts);
+    var instead = alt.reduce(function (s, c) { return s + worth(c, platform); }, 0);
+    if (mode || Math.max(0.5, full.prio + 1) * FULL_WORTH >= instead) { full.col = 0; full.row = 0; return [full]; }
+    // Not worth the whole screen: it takes its turn with the others.
+    list = rest.concat([Object.assign(full, { size: full.fallback || SIZE.L })]).sort(function (a, b) { return b.prio - a.prio; });
+  }
   list = list.slice(0, MAX_CARDS);
   var prev = opts.prev || {};
 
