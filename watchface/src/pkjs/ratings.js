@@ -153,5 +153,14 @@ function list(seenMap, ratings) {
     .map(function (x) { return { key: x.key, label: x.label, seen: x.seen, agent: x.agent, stats: x.stats }; });
 }
 
-module.exports = { CATALOG: CATALOG, topic: topic, topics: topics, labelOf: labelOf, feedback: feedback, slug: slug, apply: apply, score: score, blocked: blocked, pinned: pinnedKey, ideaTaste: ideaTaste,
+// The topics the agent named for its cards, with what you did with them. A topic you rated before
+// it was ever shown has no counts yet: that is 0, not a crash that stops every check-in.
+function agentTopics(R) {
+  return list(null, R).filter(function (t) { return t.agent; }).map(function (t) {
+    var n = t.stats || {};
+    return { key: t.key, label: t.label, shown: n.shown || 0, dismissed: n.dismissed || 0, hidden: n.hidden || 0, score: score(R, t.key) };
+  });
+}
+
+module.exports = { agentTopics: agentTopics, CATALOG: CATALOG, topic: topic, topics: topics, labelOf: labelOf, feedback: feedback, slug: slug, apply: apply, score: score, blocked: blocked, pinned: pinnedKey, ideaTaste: ideaTaste,
                    saw: saw, seen: seen, list: list, MAX: MAX, PINS: PINS };

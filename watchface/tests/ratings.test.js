@@ -104,3 +104,12 @@ test('the agent names its topics; they join the list with what you did about the
   assert.equal(R.labelOf('idea.recipe'), 'Recipe ideas', 'old topics keep their names');
   assert.deepEqual(R.ideaTaste({ 'idea.maps-review': -10 }).never, ['maps-review']);
 });
+
+test('a topic you rated before it was ever shown counts 0, not a crash (it stopped every check-in)', () => {
+  const got = R.agentTopics({ 'idea.never-shown-topic': -2 });
+  const t = got.filter(x => x.key === 'idea.never-shown-topic')[0];
+  assert.ok(t, 'listed');
+  assert.equal(t.shown, 0);
+  assert.equal(t.dismissed, 0);
+  assert.equal(t.score, -2);
+});

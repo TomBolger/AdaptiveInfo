@@ -47,5 +47,6 @@ test('packer shrinks cards that do not fit', () => {
 test('formatting', () => {
   assert.strictEqual(C.fmt.pace(1609.34, 480000, true), '8:00');
   assert.strictEqual(C.fmt.duration(3725000), '1:02:05');
-  assert.strictEqual(C.fmt.until(Date.now() + 12 * 60000 + 1000, Date.now()), 'in 12 min');
+  const noon = new Date(2026, 5, 1, 12, 0).getTime();   // not the real clock: near midnight it's "tomorrow"
+  assert.strictEqual(C.fmt.until(noon + 12 * 60000 + 1000, noon), 'in 12 min');
 });
