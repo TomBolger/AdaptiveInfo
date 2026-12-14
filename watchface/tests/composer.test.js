@@ -21,20 +21,21 @@ test('the plan names cards by what they are about, and the prompt offers them', 
   assert.ok(/words: yours/.test(text) && /live/.test(text));
 });
 
-test('a plan picks, orders and sizes; live cards keep their words', () => {
+test('a plan picks, orders and words; live cards keep their words; the hero gets the room', () => {
   const cands = C.build(desk());
   const cal = cands.find(c => c.rate === 'next'), pkg = cands.find(c => c.about === 'package:rei');
   const plan = A.clean({ situation: 'Morning at the desk', color: 'purple', cards: [
-    { ref: A.ref(pkg), size: 'S', title: 'REI box today', body: 'By 8pm: someone home?' },
-    { ref: A.ref(cal), size: 'L', title: 'Hacked' },
-    { ref: 'nonsense', size: 'M' }] }, cands, NOW);
+    { ref: A.ref(pkg), title: 'REI box today', line: 'By 8pm: someone home?', body: 'By 8pm: someone home?' },
+    { ref: A.ref(cal), hero: true, title: 'Hacked' },
+    { ref: 'nonsense' }] }, cands, NOW);
   assert.strictEqual(plan.cards.length, 2);
   const layout = C.arrange(Object.assign(desk(), { plan }), cands);
   assert.deepStrictEqual(layout.cards.map(c => c.rate).sort(), ['know.package', 'next']);
   const k = layout.cards.find(c => c.rate === 'know.package'), n = layout.cards.find(c => c.rate === 'next');
   assert.strictEqual(k.title, 'REI box today');
   assert.notStrictEqual(n.title, 'Hacked');
-  assert.strictEqual(n.size, S.L);
+  assert.ok(P.SIZE.L === n.size || P.SIZE.M === n.size, 'hero at ' + n.size);
+  assert.strictEqual(k.size, S.S);
   assert.strictEqual(layout.railColor, P.COLOR.purple);
 });
 
@@ -53,7 +54,7 @@ test('the plan holds while values change, and an urgent new card joins it', () =
 
 test('one full-screen card is alone', () => {
   const cands = C.build(desk());
-  const plan = A.clean({ cards: [{ ref: A.ref(cands[0]), size: 'FULL' }, { ref: A.ref(cands[1]), size: 'S' }] }, cands, NOW);
+  const plan = A.clean({ cards: [{ ref: A.ref(cands[0]), full: true }, { ref: A.ref(cands[1]) }] }, cands, NOW);
   const layout = C.arrange(Object.assign(desk(), { plan }), cands);
   assert.strictEqual(layout.cards.length, 1);
   assert.strictEqual(layout.cards[0].size, S.FULL);
@@ -72,4 +73,18 @@ test('the signature ignores live values but not what is on offer', () => {
   assert.strictEqual(a, b);
   const c = A.signature(2, C.build(desk({ knowledge: [] })));
   assert.notStrictEqual(a, c);
+});
+
+test('forms that overrun their room on this watch are dropped, not cut', () => {
+  const cands = C.build(desk());
+  const plan = A.clean({ cards: [{ own: { title: 'Bedtime', line: 'x'.repeat(60), value: '10:50pm tonight', label: 'Bed', body: 'Sleep by 10:50pm', icon: 'moon' } }] }, cands, NOW);
+  const o = plan.cards[0].own;
+  assert.strictEqual(o.line, undefined);
+  assert.strictEqual(o.value, undefined);
+  assert.strictEqual(o.body, 'Sleep by 10:50pm');
+});
+
+test('the instructions carry the room measured for each watch', () => {
+  assert.ok(A.system('emery').indexOf('rectangular') >= 0);
+  assert.ok(A.system('gabbro').indexOf('at most ' + require('../src/pkjs/pack').budgets('gabbro').line + ' characters') >= 0);
 });

@@ -122,19 +122,6 @@ function sendRail(force) {
   sender.send(msg, 'rail');
 }
 
-// A list's lines, as many whole ones as fit in the watch's 199 bytes (the last one cut if need be).
-function itemBytes(items, max) {
-  var out = '';
-  String(items || '').split('\n').some(function (l) {
-    var next = out ? out + '\n' + l : l;
-    if (text.bytes(next) <= max) { out = next; return false; }
-    var room = max - text.bytes(out ? out + '\n' : '');
-    if (room > 6) out = (out ? out + '\n' : '') + text.fitBytes(l, room);
-    return true;
-  });
-  return out;
-}
-
 function sendLayout(layout, force) {
   var key = JSON.stringify(layout);
   if (!force && key === S.lastLayout) return;
@@ -144,7 +131,7 @@ function sendLayout(layout, force) {
   layout.cards.forEach(function (c) {
     msgs.push({ cmd: P.CMD.CARD, cid: c.id, kind: c.kind, size: c.size, col: c.col, row: c.row, icon: c.icon,
                 color: c.color, value: c.value, title: text.fitBytes(c.title, 31), body: text.fitBytes(c.body, 255),
-                items: itemBytes(c.items, 199), photo: c.photo || 0 });
+                items: text.itemBytes(c.items, 199), photo: c.photo || 0 });
   });
   msgs.push({ cmd: P.CMD.COMMIT });
   sender.sendAll(msgs, 'layout', null, retryLater('lastLayout', key));
@@ -999,6 +986,7 @@ function render(force) {
     knowledge: knowledge.active(knowledge.kb(), now())
   };
   data.prev = S.prevPos;
+  data.platform = platform();
   data.plan = S.plan2 && S.plan2.plan;
   S.lastData = data;
   var cands = composer.build(data);
@@ -1080,13 +1068,13 @@ function maybePlan(data, cands) {
                  weather: w ? w.temp + '° ' + w.text : '' },
     previous: why ? why.previous : screenNow(), dismissed: why && why.dismissed, fresh: !!(why && why.fresh)
   };
-  agent.ask(screenPlan.SYSTEM, screenPlan.prompt(input), { quick: true }).then(function (json) {
-    var plan = screenPlan.clean(json, cands, now());
+  agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true }).then(function (json) {
+    var plan = screenPlan.clean(json, cands, now(), platform());
     if (!plan) { log('composer: no usable plan'); return; }
     st.plan = plan;
     st.sig = sig;
     log('composer: ' + (plan.situation || '') + ' · ' + plan.cards.map(function (p) {
-      return (p.own ? 'own:' + p.own.title : p.ref) + '@' + (screenPlan.SIZE_NAME[p.size] || '?');
+      return (p.own ? 'own:' + p.own.title : p.ref) + (p.hero ? ' (hero)' : '');
     }).join(', '));
     render();
   }).catch(function (e) { log('composer: ' + e.message); }).then(function () { st.busy = false; });

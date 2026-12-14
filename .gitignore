@@ -3,3 +3,8 @@ node_modules/
 .lock-waf*
 *.pyc
 AdaptiveInfo.pbw
+watchface/lab/build-render/
+watchface/lab/out/
+watchface/lab/cache/
+watchface/lab/secret.json
+watchface/lab/measure/build/

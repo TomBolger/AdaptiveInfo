@@ -3,8 +3,10 @@
 // The face's own sources make candidate cards (compose.build: calendar, trip, weather, signals,
 // your assistant's knowledge items, ideas from check-ins). The composer sees them all, with the
 // situation, what it knows about you and your feedback, and answers with a plan: which cards, in
-// what order, at what size, sometimes in better words, and a card or two of its own. Nothing is
-// fixed: two cards, five, or one across the whole screen, as the moment calls for.
+// what order, sometimes in better words, and a card or two of its own. It writes each card in the
+// forms it can take (a title, a one-row line, a value with its label, a body), within the room each
+// has on this watch, and marks the one that matters most. It doesn't pick sizes: the packer
+// (pack.js) measures every form at every size and spot and lays the screen out so the words show.
 //
 // The plan names cards by what they're about, not by their numbers, so it stays good while their
 // live values (countdowns, traffic, temperature) change every minute: each render applies the
@@ -13,6 +15,7 @@
 // you ask for new cards, or when it gets old. Without an AI key, the rules' own ranking stands.
 var P = require('./protocol');
 var text = require('./text');
+var packer = require('./pack');
 var SIZE = P.SIZE, KIND = P.KIND;
 
 var SIZES = { T: SIZE.T, Q: SIZE.Q, S: SIZE.S, M: SIZE.M, L: SIZE.L, V3: SIZE.V3, V4: SIZE.V4, FULL: SIZE.FULL };
@@ -24,35 +27,41 @@ var ICONS = ['spark', 'calendar', 'sun', 'cloud', 'rain', 'snow', 'run', 'walk',
 var ID_OWN = 80;   // the composer's own cards: 80..83
 var MAX_CARDS = 5, MAX_OWN = 2;
 
-var SYSTEM = [
-  'You compose the screen of a round smartwatch face for its wearer, right now. You get the situation, what is known about',
-  'them, their feedback, and candidate cards the watch can show (each with a ref). Decide what matters most at this moment',
-  'and lay it out: pick the cards, order them (most useful first), and give each a size. You may reword a card marked',
-  '"words: yours" to make it more useful, and add up to ' + MAX_OWN + ' cards of your own from the facts given (never invent facts).',
+// The instructions, with the room each form has on this watch (measured: pack.budgets).
+function system(platform) {
+  var b = packer.budgets(platform);
+  return [
+  'You compose the screen of a ' + (platform === 'emery' ? 'small rectangular' : 'small round') + ' smartwatch face for its wearer, right now.',
+  'You get the situation, what is known about them, their feedback, and candidate cards the watch can show (each with a ref).',
+  'Decide what matters most at this moment: pick the cards, order them (most useful first), and write their words. You may',
+  'reword a card marked "words: yours", and add up to ' + MAX_OWN + ' cards of your own from the facts given (never invent facts).',
   'Situations are personal: work out what is going on from the facts (a ski day, a school run, a flight), not from a fixed list.',
-  'The screen is small and round: a grid 2 columns wide and 4 rows tall, each cell about 95x46 pixels. What each size shows:',
-  'S (2x1): a title and one line of about 22 characters. M (2x2): a title and about 3 lines of 21 characters. L (2x3): a',
-  'title and about 6 lines. FULL: the whole screen, one card alone, only when one thing matters far more than anything else.',
-  'Half-width sizes are tiny: Q (1x2) shows an icon, ONE big value of at most 7 characters ("4°", "8:40", "45m", "12k") and',
-  'a 2-line label under it; T (1x1) shows only one value of at most 8 characters; V3 (1x3) and V4 (1x4) are columns 10',
-  'characters wide (about 4 and 6 short lines). Use a half-width size only for a card that is a value with a label (give',
-  'its "value"), or a few short words, and only when the card beside it also needs little room. Sentences go in S, M or L.',
-  'A time, a countdown, a temperature or a count is a value: show it small (Q, or T beside another small card) with its',
-  'label, using its short form ("10:50pm" Bedtime, "33°" Cloudy, "45m" Dentist), never as a sentence in a big card.',
-  'An hour-by-hour forecast needs M (its hours with their times); in a single cell use its short form, never S.',
-  'Fill the screen without leaving empty rows, but never by cramming: a card whose words do not fit its size is worse',
-  'than one fewer card and a bigger neighbour. A few good cards beat many; never two cards showing the same value.',
-  'Every card names what it is in its title (a card without one reads as blank). ' + text.NO_SEND_OFF,
-  'Never show the same thing twice (an event and a note about it are one card: keep the better one). Leave out what does',
-  'not matter now. Cards marked "live" keep their own words (they update every minute); you choose only whether, where and',
-  'how big. Titles at most 24 characters, bodies at most 120, no emoji, no markdown.',
+  'You do not choose sizes or places. The watch measures every card in every size against its real screen (a grid two',
+  'cards wide and four rows tall) and lays them out so that what you write shows whole: a card gets a size where its',
+  'words fit. So write each card in the forms it can take, each one complete on its own:',
+  '"title": what the card is, at most ' + b.head + ' characters (a card without one reads as blank).',
+  '"line": the point of the card in at most ' + b.line + ' characters, shown under the title when the card gets one row',
+  '(e.g. title "Dentist with Zoe", line "7:50am · bring the form").',
+  '"value" and "label": when the card is about one number, time, countdown, temperature or count: value at most',
+  b.value + ' characters ("4°", "8:40", "45m", "12k"), label at most ' + b.label + ' characters ("Bedtime", "Dentist", "Steps");',
+  'shown big in one cell, so the label must say what the value is.',
+  '"body": everything worth knowing, shown when the card gets two rows (about ' + b.M + ' characters) or three (about ' + b.L + ');',
+  'put the most important part first, and separate parts with " · " so the watch can leave the last ones off.',
+  'Mark at most one card "hero": true, the thing that matters far more than the rest now; it gets the most room.',
+  '"full": true shows one card alone across the whole screen: only when nothing else matters at all.',
+  'A good screen is two to four cards with nothing repeated: never two cards about the same thing or showing the same',
+  'value (an event and a note about it are one card: keep the better one). Leave out what does not matter now.',
+  'Cards marked "live" keep their own words (they update every minute); you choose only whether and in what order.',
+  text.NO_SEND_OFF + ' No emoji, no markdown.',
   'Reply with JSON only: {"situation":"<=24 chars, what is going on, e.g. Ski day at Crystal","color":"<one of ' + COLORS.join('|') + '>",',
-  '"calm":false,"cards":[{"ref":"<a candidate ref>","size":"S|M|L|Q|T|V3|V4|FULL","title":"<optional, words: yours only>",',
-  '"body":"<optional, words: yours only>","value":"<optional, at most 7 characters, for Q or T>"},{"own":{"title":"...","body":"...",',
-  '"value":"<optional, for Q or T>","icon":"<one of ' + ICONS.join('|') + '>",',
-  '"about":"<what it is about, e.g. event:dentist or package:rei>"},"size":"S"}]}. At most ' + MAX_CARDS + ' cards.',
+  '"calm":false,"cards":[{"ref":"<a candidate ref>","hero":false,"title":"<words: yours only>","line":"...","body":"...",',
+  '"value":"...","label":"..."},{"own":{"title":"...","line":"...","body":"...","value":"...","label":"...",',
+  '"icon":"<one of ' + ICONS.join('|') + '>","about":"<what it is about, e.g. event:dentist or package:rei>"}}]}.',
+  'Leave out any form that does not suit the card. At most ' + MAX_CARDS + ' cards.',
   '"calm":true means nothing needs attention: then give one card and the face shows it small under a big clock.'
-].join(' ');
+  ].join(' ');
+}
+var SYSTEM = system('gabbro');
 
 function trim(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
@@ -90,11 +99,11 @@ function prompt(input) {
   input.cands.forEach(function (c) {
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
     L.push('- ref ' + JSON.stringify(ref(c)) + ': ' + trim(words, 200) + ' (usefulness ' + Math.round(c.prio * 10) / 10 + '/10, ' +
-           (own(c) ? 'words: yours' : 'live') + (c.kind === KIND.MAP ? ', a map: needs M or L' : '') +
-           (c.glance ? ', short form for Q/T: "' + c.glance.value + '" ' + c.glance.label : '') + ')');
+           (own(c) ? 'words: yours' : 'live') + (c.kind === KIND.MAP ? ', a map' : c.kind === KIND.HOURLY ? ', an hourly forecast' : '') +
+           (c.glance ? ', value "' + c.glance.value + '" ' + c.glance.label : '') + (c.line ? ', line "' + c.line + '"' : '') + ')');
   });
   if (input.previous && input.previous.length)
-    L.push('The screen until now: ' + input.previous.map(function (p) { return p.title + ' (' + p.size + ')'; }).join(', ') + '.');
+    L.push('The screen until now, top first: ' + input.previous.map(function (p) { return p.title + ' (' + p.size + ')'; }).join(', ') + '.');
   if (input.dismissed)
     L.push('They just dismissed "' + input.dismissed + '": done with it for now. Lay out what is left in the spirit of the screen ' +
            'until now: grow, shrink or drop cards, show fewer, or one alone, whatever reads best now.');
@@ -102,45 +111,60 @@ function prompt(input) {
   return L.join('\n');
 }
 
-function short(v) { v = String(v == null ? '' : v).trim(); return v && v.length <= 8 ? v : ''; }
+// A form the model wrote, kept only if it holds in its room on this watch.
+function within(v, n) { v = String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); return v && v.length <= n ? v : ''; }
 
-function sizeOf(v) { var z = SIZES[String(v || '').toUpperCase()]; return z == null ? null : z; }
+// The words the model wrote for a card, checked against the room each form has.
+function words(x, b) {
+  var w = {};
+  var title = trim(x.title, 31), line = within(x.line, b.line + 4), body = trim(x.body, 127);
+  var value = within(x.value, b.value + 1), label = within(x.label, b.label + 4);
+  if (title) w.title = title;
+  if (line) w.line = line;
+  if (body) w.body = body;
+  if (value) { w.value = value; if (label) w.label = label; }
+  return w;
+}
 
 // The model's answer, checked against the candidates. Returns null if there's nothing usable.
-function clean(o, cands, now) {
+function clean(o, cands, now, platform) {
   if (!o || !Array.isArray(o.cards)) return null;
+  var b = packer.budgets(platform);
   var refs = {};
   cands.forEach(function (c) { refs[ref(c)] = c; });
-  var cards = [], seen = {}, owns = 0;
+  var cards = [], seen = {}, owns = 0, hero = false;
   o.cards.forEach(function (x) {
     if (!x || cards.length >= MAX_CARDS) return;
-    if (x.own && String(x.own.title || '').trim() && owns < MAX_OWN && !text.sendsOff(x.own.title, x.own.body)) {
+    var p;
+    if (x.own) {
+      var w = words(x.own, b);
+      if (!w.title || owns >= MAX_OWN || text.sendsOff(w.title, [w.body, w.line].join(' '))) return;
       owns++;
-      cards.push({ own: { title: trim(x.own.title, 31), body: trim(x.own.body, 127), value: short(x.own.value || x.value),
-                          icon: ICONS.indexOf(String(x.own.icon || '').toLowerCase()) >= 0 ? String(x.own.icon).toLowerCase() : 'spark',
-                          about: trim(x.own.about, 60) }, size: sizeOf(x.size) });
-      return;
+      w.icon = ICONS.indexOf(String(x.own.icon || '').toLowerCase()) >= 0 ? String(x.own.icon).toLowerCase() : 'spark';
+      w.about = trim(x.own.about, 60);
+      p = { own: w };
+    } else {
+      var r = String(x.ref || '');
+      if (!refs[r] || seen[r]) return;
+      seen[r] = true;
+      p = { ref: r };
+      var v = words(x, b);
+      if (own(refs[r]) && !text.sendsOff(v.title, [v.body, v.line].join(' '))) Object.assign(p, v);
+      else if (v.value && !refs[r].glance) { p.value = v.value; if (v.label) p.label = v.label; }   // a live card's value is still its own
     }
-    var r = String(x.ref || '');
-    if (!refs[r] || seen[r]) return;
-    seen[r] = true;
-    var p = { ref: r, size: sizeOf(x.size) };
-    if (short(x.value)) p.value = short(x.value);
-    if (own(refs[r]) && !text.sendsOff(x.title, x.body)) {
-      if (trim(x.title, 31)) p.title = trim(x.title, 31);
-      if (trim(x.body, 127)) p.body = trim(x.body, 127);
-    }
+    if (x.hero === true && !hero) { p.hero = hero = true; }
+    if (x.full === true || String(x.size || '').toUpperCase() === 'FULL') p.full = true;
     cards.push(p);
   });
   if (!cards.length) return null;
   // One full-screen card is alone on the screen.
-  var full = cards.filter(function (p) { return p.size === SIZE.FULL; })[0];
+  var full = cards.filter(function (p) { return p.full; })[0];
   if (full) cards = [full];
   return { at: now, situation: trim(o.situation, 24), color: COLORS.indexOf(String(o.color || '')) >= 0 ? o.color : null,
            calm: o.calm === true && cards.length === 1, cards: cards, offered: Object.keys(refs) };
 }
 
-// The plan applied to this minute's candidates: its cards in its order and sizes, with fresh
+// The plan applied to this minute's candidates: its cards in its order, with its words and fresh
 // values. A card that has turned urgent since the plan was made (a meeting about to start) joins
 // until the next plan; one that's gone is simply skipped.
 function apply(plan, cands, card) {
@@ -153,22 +177,23 @@ function apply(plan, cands, card) {
     var rank = 10 - i * 0.6;
     if (p.own) {
       var o = p.own;
-      c = card({ id: ID_OWN + ownIx++, size: p.size != null && p.size !== SIZE.FULL ? p.size : SIZE.M,
-                 icon: P.ICON[o.icon.toUpperCase()] || P.ICON.SPARK, color: P.COLOR.purple, title: o.title, body: o.body, prio: rank });
+      c = card({ id: ID_OWN + ownIx++, size: SIZE.M, icon: P.ICON[o.icon.toUpperCase()] || P.ICON.SPARK, color: P.COLOR.purple,
+                 title: o.title, body: o.body || o.line || '', prio: rank });
       c.rate = 'composer';
       if (o.about) { c.key = 'own:' + o.about; c.name = o.title; }
-      if (o.value) c.glance = { value: o.value, label: o.title };
-      if (p.size === SIZE.FULL) c.size = SIZE.FULL;
+      if (o.line) c.line = o.line;
+      if (o.value) c.glance = { value: o.value, label: o.label || o.title };
     } else {
       if (!byRef[p.ref]) return;
       c = Object.assign({}, byRef[p.ref]);
       c.prio = Math.max(c.prio >= 9 ? c.prio : 0, rank);
       if (p.title) c.title = p.title;
       if (p.body) c.body = p.body;
-      if (p.value) c.glance = { value: p.value, label: (c.glance && c.glance.label) || c.name || c.title };
+      if (p.line) c.line = p.line;
+      if (p.value) c.glance = { value: p.value, label: p.label || (c.glance && c.glance.label) || c.name || c.title };
     }
-    if (p.size === SIZE.FULL) c.size = SIZE.FULL;
-    else if (p.size != null) c.asked = p.size;
+    if (p.full) c.size = SIZE.FULL;
+    if (p.hero) c.hero = true;
     c.planned = true;
     out.push(c);
   });
@@ -183,5 +208,5 @@ function apply(plan, cands, card) {
 // The plan's colour for the rail, if it chose one.
 function railColor(plan) { return plan && plan.color ? P.COLOR[plan.color] : null; }
 
-module.exports = { SYSTEM: SYSTEM, prompt: prompt, clean: clean, apply: apply, ref: ref, own: own, signature: signature,
+module.exports = { SYSTEM: SYSTEM, system: system, prompt: prompt, clean: clean, apply: apply, ref: ref, own: own, signature: signature,
                    railColor: railColor, SIZE_NAME: SIZE_NAME, ID_OWN: ID_OWN };

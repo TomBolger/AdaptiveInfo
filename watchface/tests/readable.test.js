@@ -37,16 +37,16 @@ function textCard(id, title, body, prio, asked) {
   return { id, kind: KIND.TEXT, size: SIZE.S, title, body, items: '', prio, asked };
 }
 
-test('a sentence is never squeezed into one cell, whatever size was asked for', () => {
+test('a sentence is never squeezed into one cell; with its line forms, all three cards show', () => {
   const cards = [
-    Object.assign(textCard(1, 'Bed by 10:50pm', '8 h before Dentist (Zoe) at 7:50am', 6, SIZE.M), { glance: { value: '10:50pm', label: 'Bedtime' } }),
-    textCard(2, 'Zoe dentist form', 'Fill in the new-patient form tonight', 5, SIZE.T),
-    textCard(3, 'REI package arriving', 'UPS by 8pm, signature needed', 5, SIZE.T)
+    Object.assign(textCard(1, 'Bed by 10:50pm', '8 h before Dentist (Zoe) at 7:50am', 6), { glance: { value: '10:50pm', label: 'Bedtime' } }),
+    Object.assign(textCard(2, 'Zoe dentist form', 'Fill in the new-patient form tonight', 5), { line: 'Fill it in tonight' }),
+    Object.assign(textCard(3, 'REI package arriving', 'UPS by 8pm, signature needed', 5), { line: 'By 8pm, sign for it' })
   ];
   const placed = Pk.pack(cards);
   for (const c of placed) {
     if (c.size === SIZE.T || c.size === SIZE.Q) assert.ok(Pk.glance(c), c.title + ' has no short form for one cell');
-    assert.ok(Pk.fit(c, c.size) >= 0.5, c.title + ' fits ' + Pk.fit(c, c.size));
+    assert.ok(Pk.shownAt(c, c.size, c.col, c.row) >= Pk.READABLE, c.title + ' reads ' + Pk.shownAt(c, c.size, c.col, c.row));
   }
   assert.equal(placed.length, 3);
 });

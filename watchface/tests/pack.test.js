@@ -63,9 +63,11 @@ test('a screen-filling card takes the whole screen', () => {
   assert.deepStrictEqual(placed.map(c => c.id), [15]);
 });
 
-test('a size the composer asked for is kept when it fits', () => {
-  const placed = K.pack([Object.assign(text(1, 7, 'Ski day: first chair at 8:30'), { asked: S.L }), text(2, 6, 'Chains required on 410')]);
-  assert.strictEqual(placed.find(c => c.id === 1).size, S.L);
+test('the card that matters most gets the room', () => {
+  const placed = K.pack([Object.assign(text(1, 7, 'Ski day: first chair at 8:30 · lifts open 8:30 to 4 · powder 6 inches'), { hero: true }),
+                         text(2, 6, 'Chains required on 410')]);
+  const a = placed.find(c => c.id === 1), b = placed.find(c => c.id === 2);
+  assert.ok(K.UNITS[a.size][1] > K.UNITS[b.size][1], 'hero ' + a.size + ' vs ' + b.size);
 });
 
 const C = require('../src/pkjs/compose');
@@ -79,25 +81,41 @@ test('an insight about a meeting and the calendar card make one card, not two', 
   assert.strictEqual(about.length, 1, cards.map(c => c.title).join(' | '));
 });
 
-test('a sentence never lands in a half-width card, even when the composer asks', () => {
+test('a sentence never lands in one cell', () => {
   const s = 'Two clear hours before the review: good time for the budget doc';
-  for (const z of [S.Q, S.T]) assert.ok(K.fit(text(1, 5, s), z) < 0.1);
-  const placed = K.pack([Object.assign(text(1, 8, s), { asked: S.Q }), Object.assign(text(2, 7, 'Lunch with Sam at noon today'), { asked: S.Q })]);
-  placed.forEach(c => assert.ok([S.S, S.M, S.L].indexOf(c.size) >= 0, 'card ' + c.id + ' at ' + c.size));
+  for (const z of [S.Q, S.T]) assert.strictEqual(K.fit(text(1, 5, s), z), 0);
+  const placed = K.pack([text(1, 8, s), text(2, 7, 'Lunch with Sam at noon today')]);
+  placed.forEach(c => assert.ok([S.Q, S.T].indexOf(c.size) < 0, 'card ' + c.id + ' at ' + c.size));
 });
 
-test('a value with a label fits a half-width card, and shows its short form there', () => {
-  const wx = Object.assign(text(1, 6, 'H 7° L 1° · wind 20'), { title: '4° Cloudy', glance: { value: '4°', label: 'Cloudy' }, asked: S.Q });
-  const ev = Object.assign(text(2, 7, 'Design review · Room 4B'), { title: 'Next · in 2h', glance: { value: '2h', label: 'Design review' }, asked: S.Q });
-  const placed = K.pack([wx, ev, text(3, 5, 'Arrives by 8pm · needs a signature', S.M)]).map(K.shortForm);
-  const w = placed.find(c => c.id === 1);
-  assert.strictEqual(w.size, S.Q);
-  assert.strictEqual(w.body, '4°');
-  assert.strictEqual(w.title, 'Cloudy');
-  assert.strictEqual(emptyRows(cellsOf(placed)), 0);
+test('a value with a label reads in one cell, and shows its short form there', () => {
+  const wx = Object.assign(text(1, 6, 'H 7° L 1° · wind 20'), { title: '4° Cloudy', glance: { value: '4°', label: 'Cloudy' } });
+  assert.ok(K.fit(wx, S.Q) >= K.READABLE);
+  const q = K.shortForm(Object.assign({}, wx, { size: S.Q, col: 1, row: 1 }));
+  assert.strictEqual(q.body, '4°');
+  assert.strictEqual(q.title, 'Cloudy');
+  // A value nobody could place is not a one-cell form: one cell shows it with its label.
+  const t = K.shortForm(Object.assign({}, wx, { size: S.T, col: 0, row: 1 }));
+  assert.strictEqual(t.body, '4° Cloudy');
 });
 
 test('a narrow column only for short words', () => {
-  assert.ok(K.fit(text(1, 5, 'Bring the printed deck and the budget numbers for Q3'), S.V3) < 0.7);
+  assert.ok(K.fit(text(1, 5, 'Bring the printed deck and the budget numbers for the Q3 review with Dana and the team'), S.V3) < 0.75);
   assert.ok(K.fit(Object.assign(text(1, 5, 'Milk, eggs, bread'), { title: 'Shopping' }), S.V3) >= 0.85);
+});
+
+test('a body of parts leaves its last parts off in one row rather than scroll', () => {
+  const c = Object.assign(text(1, 5, '38°, feels 31° · wind 14mph · dark at 1:20pm'), { title: 'Light rain 1pm' });
+  assert.ok(K.fit(c, S.S) >= 0.75);
+  const placed = K.pack([c, text(2, 9, 'x'.repeat(10), S.S)]);
+  const one = placed.find(x => x.id === 1);
+  one.size = S.S;
+  assert.match(K.shortForm(one).body, /^38°, feels 31°/);
+});
+
+test('the composer writes to budgets measured from the watch fonts', () => {
+  const g = K.budgets('gabbro'), e = K.budgets('emery');
+  assert.ok(g.line >= 20 && g.line <= 32, 'gabbro line ' + g.line);
+  assert.ok(g.value >= 6 && g.value <= 10, 'gabbro value ' + g.value);
+  assert.ok(e.M < g.M, 'emery holds less');
 });

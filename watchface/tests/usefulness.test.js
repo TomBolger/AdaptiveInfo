@@ -49,8 +49,12 @@ test('at home with only filler: the calm screen, one card near the bottom', () =
   assert.equal(l.cards.length, 1);
   const c = l.cards[0];
   assert.equal(c.id, C.ID.FEED, 'the more useful card (a tie with the weather goes to the pick)');
-  assert.equal(c.size, P.SIZE.S, 'a short idea takes one row');
-  assert.equal(c.row, 3, 'at the bottom, under the clock');
+  // As little room as it needs to show whole (the round face's bottom row is short: a sentence
+  // that would glide by there gets two rows), at the bottom, under the clock.
+  assert.ok(c.size === P.SIZE.S || c.size === P.SIZE.M, 'size ' + c.size);
+  assert.equal(c.row + (c.size === P.SIZE.S ? 1 : 2), 4, 'at the bottom, under the clock');
+  const shown = require('../src/pkjs/measure').card(c, c.size, c.col, c.row, 'gabbro');
+  assert.deepEqual(shown.lost, []);
 });
 
 test('the calm screen shows the hourly weather when it is the most useful thing', () => {

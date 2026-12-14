@@ -58,4 +58,17 @@ function sendsOff(title, body) {
 var NO_SEND_OFF = 'Every card states the fact itself. Never a card telling me to check, look up, monitor, verify or stay ' +
   'updated on something (no "Check local forecasts", no "Monitor road conditions"): if you do not know the fact, leave the card out.';
 
-module.exports = { noAddress: noAddress, placeName: placeName, fitBytes: fitBytes, bytes: bytes, sendsOff: sendsOff, NO_SEND_OFF: NO_SEND_OFF };
+// A list's lines, as many whole ones as fit in the watch's bytes (the last one cut if need be).
+function itemBytes(items, max) {
+  var out = '';
+  String(items || '').split('\n').some(function (l) {
+    var next = out ? out + '\n' + l : l;
+    if (bytes(next) <= max) { out = next; return false; }
+    var room = max - bytes(out ? out + '\n' : '');
+    if (room > 6) out = (out ? out + '\n' : '') + fitBytes(l, room);
+    return true;
+  });
+  return out;
+}
+
+module.exports = { itemBytes: itemBytes, noAddress: noAddress, placeName: placeName, fitBytes: fitBytes, bytes: bytes, sendsOff: sendsOff, NO_SEND_OFF: NO_SEND_OFF };

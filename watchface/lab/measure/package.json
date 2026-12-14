@@ -1,0 +1,25 @@
+{
+ "name": "measure",
+ "author": "lab",
+ "version": "1.0.0",
+ "keywords": [],
+ "private": true,
+ "dependencies": {},
+ "pebble": {
+  "displayName": "measure",
+  "uuid": "0b6b2e0a-3c1d-4f4e-9a55-6d7c2d1e9f01",
+  "sdkVersion": "3",
+  "enableMultiJS": false,
+  "targetPlatforms": [
+   "gabbro",
+   "emery"
+  ],
+  "watchapp": {
+   "watchface": false
+  },
+  "messageKeys": [],
+  "resources": {
+   "media": []
+  }
+ }
+}

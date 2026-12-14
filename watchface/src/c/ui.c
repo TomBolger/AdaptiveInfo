@@ -20,6 +20,20 @@ static GColor card_title(GColor a) {
 }
 
 
+// ---- Lab trace ----------------------------------------------------------------------
+// The layout lab's build (lab/build-render.sh defines LAB_TRACE) logs what each card's text
+// needed and had, once per layout, so lab/check.js can hold src/pkjs/measure.js to the watch.
+#ifdef LAB_TRACE
+static bool s_tr, s_tr_armed;
+static int s_tr_id;
+#define TRACE(...) do { if (s_tr) APP_LOG(APP_LOG_LEVEL_INFO, __VA_ARGS__); } while (0)
+static int tr_w(const char *s, const char *font) {
+  return graphics_text_layout_get_content_size(s, fonts_get_system_font(font), GRect(0, 0, 3000, 40), GTextOverflowModeFill, GTextAlignmentLeft).w;
+}
+#else
+#define TRACE(...) do {} while (0)
+#endif
+
 // ---- Text helpers ------------------------------------------------------------------
 static void text(GContext *ctx, const char *s, const char *font, GRect r, GTextAlignment al, GColor c) {
   graphics_context_set_text_color(ctx, c);
@@ -606,6 +620,7 @@ static int line(GContext *ctx, GRect rc, int y, const char *s, const char *font,
   int h = font_h(font);
   GRect c = geom_content(rc, y, h, PAD);
   if (x_from > c.origin.x) { c.size.w -= x_from - c.origin.x; c.origin.x = x_from; }
+  TRACE("LAB %d line %d %d %d", s_tr_id, y, tr_w(s, font), c.size.w);
   if (c.size.w > 4)
     text(ctx, s, font, GRect(c.origin.x, y - font_dy(font), c.size.w, h + font_dy(font) + 6), al, col);
   return y + h;
@@ -812,6 +827,7 @@ static void para(GContext *ctx, GRect rc, int y, int bottom, const char *s, cons
   int16_t w[MAX_LINES];
   for (int r = 0; r < rows; r++) w[r] = geom_content(rc, y + r * lh, h, PAD).size.w;
   const Layout *L = layout(s, f, w, rows);
+  TRACE("LAB %d para %d %d %d", s_tr_id, y, L->n, rows);
   if (L->n <= rows) {
     for (int r = 0; r < L->n; r++) {
       GRect c = geom_content(rc, y + r * lh, h, PAD);
@@ -879,6 +895,7 @@ static int line_scroll(GContext *ctx, GRect rc, int y, const char *s, const char
   GFont f = fonts_get_system_font(font);
   int tw = graphics_text_layout_get_content_size(s, f, GRect(0, 0, 3000, 40), GTextOverflowModeFill, GTextAlignmentLeft).w;
   if (tw <= c.size.w || c.size.w < 10) return line(ctx, rc, y, s, font, al, col, x_from);
+  TRACE("LAB %d line %d %d %d", s_tr_id, y, tw, c.size.w);
   int over = tw - c.size.w + 6;
   int off = scroll_off(over, SCROLL_VX);
   GRect box = GRect(c.origin.x - off, y - dy, tw + 8, h + dy + 6);
@@ -1117,6 +1134,9 @@ static void draw_rich(GContext *ctx, GRect rc, const Card *c, int top, int botto
 }
 
 static void draw_card(GContext *ctx, Card *c) {
+#ifdef LAB_TRACE
+  s_tr_id = c->id;
+#endif
   GRect rc = anim_rect(c, g.t);
   bool full = c->size == SZ_FULL;
   GColor accent = color8(c->color);
@@ -1317,6 +1337,10 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, ui_bg());
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
   graphics_context_set_antialiased(ctx, true);
+#ifdef LAB_TRACE
+  s_tr = s_tr_armed && !g.animating;
+  if (s_tr) { s_tr_armed = false; APP_LOG(APP_LOG_LEVEL_INFO, "LAB frame"); }
+#endif
   // exiting cards first so live ones sit on top
   for (int pass = 0; pass < 2; pass++)
     for (int i = 0; i < MAX_SLOTS; i++) {
@@ -1333,6 +1357,10 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   s_pass_len = s_frame_need;
   s_wait = s_frame_wait;
   menu_draw(ctx);   // a pop-up over the face, which still shows around it
+#ifdef LAB_TRACE
+  if (s_tr) APP_LOG(APP_LOG_LEVEL_INFO, "LAB end");
+  s_tr = false;
+#endif
 }
 
 void ui_dirty(void) { if (s_canvas) layer_mark_dirty(s_canvas); }
@@ -1473,6 +1501,9 @@ void ui_apply_layout(void) {
   bool quiet = !was_animating && g.time_mode == g.time_mode_from && g.calm == calm_was;
   for (int i = 0; quiet && i < MAX_SLOTS; i++)
     if (g.cards[i].used && g.cards[i].phase != PH_STATIC) quiet = false;
+#ifdef LAB_TRACE
+  s_tr_armed = true;
+#endif
   if (quiet) { ui_dirty(); return; }
   anim_start();
   scroll_pass(4000, true);   // after the cards have settled

@@ -645,21 +645,21 @@ function oneOfEach(cards) {
 
 // The calm main screen: when nothing on it is very useful, the one most useful card, near the
 // bottom at the size its content needs, under a bigger clock, with the rail's widgets showing.
-function calm(cards) {
+function calm(cards, platform) {
   var best = cards.slice().sort(function (a, b) { return b.prio - a.prio; })[0];
-  if (best.kind === KIND.HOURLY) best.size = SIZE.M;
-  else if (best.kind === KIND.TEXT) {
-    var n = String(best.body || '').length;
-    best.size = n <= 40 ? SIZE.S : n <= 110 ? SIZE.M : SIZE.L;
-  } else if (best.size !== SIZE.S && best.size !== SIZE.M) best.size = SIZE.M;
+  // The smallest full-width size where it reads as well as it ever will, at the bottom.
+  var sizes = best.kind === KIND.HOURLY ? [SIZE.M] : [SIZE.S, SIZE.M, SIZE.L];
+  var at = sizes.map(function (z) { return { z: z, s: packer.shownAt(best, z, 0, 4 - UNITS[z][1], platform) }; });
+  var top = at.reduce(function (m, o) { return Math.max(m, o.s); }, 0);
+  best.size = at.filter(function (o) { return o.s >= top - 0.03; })[0].z;
   best.col = 0;
   best.row = 4 - UNITS[best.size][1];
-  return [best];
+  return [packer.shortForm(best, platform)];
 }
 
 // ---- packing: pack.js ------------------------------------------------------------------
 var UNITS = packer.UNITS;
-function pack(cards, prev) { return packer.pack(cards, { prev: prev }); }
+function pack(cards, prev, platform) { return packer.pack(cards, { prev: prev, platform: platform }); }
 
 var MAIN = [CTX.IDLE, CTX.HOME];
 
@@ -670,7 +670,7 @@ function arrange(d, built) {
   var plan = d.plan && d.ctx !== CTX.DRIVE && d.ctx !== CTX.SLEEP ? d.plan : null;
   var cards = plan ? composer.apply(plan, built, card) : built;
   var hidden = d.hidden || [];
-  if (plan) cards = cards.filter(function (c) { return !c.key || hidden.indexOf(c.key) < 0; });   // its own cards, dismissed
+  if (plan) cards = packer.distinct(cards.filter(function (c) { return !c.key || hidden.indexOf(c.key) < 0; }));   // its own cards, dismissed
   var rail = (plan && composer.railColor(plan)) || P.CTX_COLOR[d.ctx] || COLOR.cerulean;
   if (!cards.length) return { ctx: d.ctx, railColor: rail, calm: false, cards: [] };
   var quiet;
@@ -680,7 +680,7 @@ function arrange(d, built) {
     var pins = cards.filter(function (c) { return c.pin; }).length;
     quiet = MAIN.indexOf(d.ctx) >= 0 && top < CALM_BELOW && pins <= 1;
   }
-  var placed = quiet ? calm(cards) : pack(cards, d.prev).map(packer.shortForm);
+  var placed = quiet ? calm(cards, d.platform) : pack(cards, d.prev, d.platform).map(function (c) { return packer.shortForm(c, d.platform); });
   return { ctx: d.ctx, railColor: rail, calm: !!quiet, cards: placed, situation: plan ? plan.situation : '' };
 }
 

@@ -1,0 +1,5 @@
+#include <pebble.h>
+static const char *S[]={"First up: Zoe dentist appc","7:50am. For 8 hours of sleep,","bed by 10:50pm","33°","Cloudy","Fill in the new-patient form","Check local forecasts","Now · until 9:30 · Dentist…","WWWWWWWWWW","iiiiiiiiii","The quick brown fox jumps over","H 36° L 28° · 20% rain","45m","10:50pm","Bedtime","Café crème – naïve “quotes”","12,345 steps","UA123 SFO→JFK"};
+static const char *F[]={FONT_KEY_GOTHIC_14,FONT_KEY_GOTHIC_14_BOLD,FONT_KEY_GOTHIC_18,FONT_KEY_GOTHIC_18_BOLD,FONT_KEY_GOTHIC_24_BOLD};
+static void go(void*d){for(unsigned f=0;f<sizeof F/sizeof F[0];f++){GFont fo=fonts_get_system_font(F[f]);for(unsigned i=0;i<sizeof S/sizeof S[0];i++){GSize z=graphics_text_layout_get_content_size(S[i],fo,GRect(0,0,1000,100),GTextOverflowModeFill,GTextAlignmentLeft);APP_LOG(APP_LOG_LEVEL_INFO,"M %u %u %d %d",f,i,z.w,z.h);}}APP_LOG(APP_LOG_LEVEL_INFO,"M done");}
+int main(void){Window*w=window_create();window_stack_push(w,false);app_timer_register(500,go,NULL);app_event_loop();window_destroy(w);}
