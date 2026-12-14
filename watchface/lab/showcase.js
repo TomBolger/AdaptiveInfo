@@ -60,6 +60,12 @@ var pair = [far, wx];
 var packed = C.arrange({ ctx: P.CTX.HOME, now: now, platform: platform, plan: { cards: pair.map(function (c) { return { ref: CM.ref(c) }; }),
                          offered: pair.map(CM.ref) } }, pair).cards;
 
+// The screen a plan of one card used to stretch over three rows.
+var workOnly = C.build({ ctx: P.CTX.WALK, now: now, twelveHour: true, weather: null, ratings: {},
+                         events: [{ id: 'w', title: 'Work', start: now - 4 * H, end: now + 4 * H }] })
+  .filter(function (c) { return c.rate === 'next'; })[0];
+var lone = C.arrange({ ctx: P.CTX.HOME, now: now, platform: platform, plan: { cards: [{ ref: CM.ref(workOnly) }], offered: [CM.ref(workOnly)] } }, [workOnly]);
+
 var screens = [
   { name: 'agenda M + sky Q + countdown Q', cards: [at(cal, SIZE.M, 0, 0), at(wx, SIZE.Q, 0, 2), at(one, SIZE.Q, 1, 2)] },
   { name: 'agenda L + approach S', cards: [at(cal, SIZE.L, 0, 0), at(one, SIZE.S, 0, 3, 1)] },
@@ -68,13 +74,14 @@ var screens = [
   { name: 'margins: approach, sun, moon, steps', cards: [at(one, SIZE.S, 0, 0, 1), at(gold, SIZE.S, 0, 1), at(moon, SIZE.M, 0, 2)] },
   { name: 'hourly M + steps S + agenda M', cards: [at(wx, SIZE.M, 0, 0), at(steps, SIZE.S, 0, 2), at(cal, SIZE.S, 0, 3)] },
   { name: 'sky S + approach S + sun S', cards: [at(wx, SIZE.S, 0, 0), at(far, SIZE.S, 0, 1), at(gold, SIZE.S, 0, 2), at(moon, SIZE.S, 0, 3)] },
-  { name: 'packed: next in 5h + the sky', cards: packed }
+  { name: 'packed: next in 5h + the sky', cards: packed },
+  { name: 'a lone card: Work, under a big clock', cards: lone.cards, calm: lone.calm }
 ];
 
 fs.mkdirSync(OUT, { recursive: true });
 fs.readdirSync(OUT).forEach(function (f) { fs.unlinkSync(path.join(OUT, f)); });
 var jobs = screens.map(function (s, k) {
-  return JSON.stringify(J.job('v' + k, { ctx: P.CTX.DESK, railColor: P.COLOR.folly, calm: false, cards: s.cards }, weather, { wait: 1500 }));
+  return JSON.stringify(J.job('v' + k, { ctx: P.CTX.DESK, railColor: P.COLOR.folly, calm: !!s.calm, cards: s.cards }, weather, { wait: 1500 }));
 });
 fs.writeFileSync(path.join(OUT, 'jobs.jsonl'), jobs.join('\n') + '\n');
 fs.writeFileSync(path.join(OUT, 'captions.json'), JSON.stringify(screens.map(function (s, k) { return { id: 'v' + k, title: s.name, issues: [] }; })));

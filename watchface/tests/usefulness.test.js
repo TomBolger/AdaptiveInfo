@@ -87,8 +87,10 @@ test('weather: rain on its way makes it worth showing on its own, and says when'
   assert.ok(wet.prio >= 7);
   assert.equal(wet.body, 'Rain from 4pm');
   const l = C.compose({ ctx: P.CTX.IDLE, now, events: [], idleCards: 'none', weather: wx(now, WET) });
-  assert.equal(l.calm, false);
+  // Alone, it shows the hours under a big clock rather than stretching over the screen.
+  assert.equal(l.calm, true);
   assert.deepEqual(l.cards.map(c => c.id), [C.ID.WEATHER]);
+  assert.equal(l.cards[0].size, P.SIZE.M);
   assert.ok(C.weatherCard(wx(at(7), DRY), P.SIZE.S, at(7), true).prio > dry.prio, 'more useful while getting dressed');
 });
 
@@ -173,4 +175,25 @@ test('one card per weather story: fog in the sky, a fog advisory and a foggy ide
   const clear = Object.assign({}, sky, { title: '45° Clear' });
   assert.equal(C.mergeRelated([clear, idea]).length, 2);
   void now;
+});
+
+test('a block that fills the day is background; the next real event leads; a lone card is calm', () => {
+  const now = at(13, 3), h = 3600000;
+  const work = { title: 'Work', start: at(9), end: at(17) };
+  const pickup = { title: 'Zoe Pickup - Roosevelt Elementary', location: 'Roosevelt Elementary, Spokane', start: at(17, 15), end: at(17, 45) };
+  const walk = C.build({ ctx: P.CTX.WALK, now, events: [work, pickup], twelveHour: true, ratings: {} });
+  const next = walk.find(c => c.rate === 'next');
+  assert.match(next.title, /^Next/);
+  assert.equal(next.body, 'Zoe Pickup - Roosevelt Elementary');   // its place not said twice
+  // Only the block: it's there, but it doesn't matter much.
+  const only = C.build({ ctx: P.CTX.WALK, now, events: [work], twelveHour: true, ratings: {} }).find(c => c.rate === 'next');
+  assert.ok(only.prio <= 3);
+  // A plan of one card shows it at its own size under a big clock.
+  const CM = require('../src/pkjs/composer');
+  const plan = { cards: [{ ref: CM.ref(only) }], offered: [CM.ref(only)], calm: false };
+  const r = C.arrange({ ctx: P.CTX.WALK, now, plan, platform: 'gabbro' }, [only]);
+  assert.equal(r.calm, true);
+  assert.equal(r.cards.length, 1);
+  assert.notEqual(r.cards[0].size, P.SIZE.L);
+  void h;
 });

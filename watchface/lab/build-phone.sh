@@ -21,7 +21,11 @@ import sys
 p = sys.argv[1]; s = open(p).read()
 hook = "  agent.ask(screenPlan.system(platform()), screenPlan.prompt(input)"
 assert hook in s
-s = s.replace(hook, "  require('./labloop').sample(input, platform());\n" + hook, 1)
+diag = ("{ ctx: P.CTX_NAMES[S.decision.ctx], feed: feed.status(), source: knowledge.source && knowledge.source(), "
+        "ideas: ((S.feed && S.feed.cards) || []).map(function (c) { return { title: c.title, type: c.type, useful: c.useful, where: c.where, from: c.from, until: c.until }; }), "
+        "picked: feedNow(S.decision.ctx, 3, settings().ratings || {}).map(function (c) { return c.title; }), "
+        "known: (knowledge.active(knowledge.kb(), now()) || []).length, agentError: S.agent && S.agent.error || null }")
+s = s.replace(hook, "  try { require('./labloop').sample(input, platform(), " + diag + "); } catch (e) { require('./labloop').sample(input, platform(), { error: String(e) }); }\n" + hook, 1)
 ready = "  Pebble.addEventListener('ready', function () {"
 assert ready in s
 s = s.replace(ready, ready + "\n    require('./labloop').start();", 1)

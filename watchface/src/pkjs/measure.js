@@ -242,7 +242,10 @@ function card0(c, size, col, row, platform) {
     var val = body, lab = title;
     if (kind === KIND.METRICS && items.length) { val = items[0][1]; lab = items[0][0]; }
     var v = oneLine(g, rc, top + DISC_R * 2 + 6, val, F24B, 'cut'); v.name = 'value'; parts.push(v);
-    var p = paragraph(g, rc, top + DISC_R * 2 + 6 + fontH(F24B) + 6, bottom, lab, F14); p.name = 'label'; parts.push(p);
+    // ui.c: the label as big as it can be on one line, small when it needs more.
+    var ly = top + DISC_R * 2 + 6 + fontH(F24B) + 6, lf = F14;
+    if (ly + fontH(F18) <= bottom && width(lab, F18) <= content(g, rc, ly, fontH(F18), PAD).w - inset - rinset) lf = F18;
+    var p = paragraph(g, rc, ly, bottom, lab, lf); p.name = 'label'; parts.push(p);
     return result(parts);
   }
 

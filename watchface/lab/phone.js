@@ -47,9 +47,10 @@ function tick() {
 var timer = null;
 function later(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
 
-// What the face's composer was asked just now.
-function sample(input, platform) {
-  post('sample', { input: input, platform: platform }).catch(function () {});
+// What the face's composer was asked just now, and how its sources stand (diag: the check-in's
+// status and ideas, what's known; never keys).
+function sample(input, platform, diag) {
+  post('sample', { input: Object.assign({}, input, { diag: diag || null }), platform: platform }).catch(function () {});
 }
 
 module.exports = { start: function () { console.log('lab: on'); later(3000); }, sample: sample };

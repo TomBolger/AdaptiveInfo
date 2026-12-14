@@ -23,13 +23,15 @@ static GColor card_title(GColor a) {
 // ---- Lab trace ----------------------------------------------------------------------
 // The layout lab's build (lab/build-render.sh defines LAB_TRACE) logs what each card's text
 // needed and had, once per layout, so lab/check.js can hold src/pkjs/measure.js to the watch.
+// The width of s on one line (src/pkjs/measure.js's width).
+static int str_w(const char *s, const char *font) {
+  return graphics_text_layout_get_content_size(s, fonts_get_system_font(font), GRect(0, 0, 3000, 40), GTextOverflowModeFill, GTextAlignmentLeft).w;
+}
 #ifdef LAB_TRACE
 static bool s_tr, s_tr_armed;
 static int s_tr_id;
 #define TRACE(...) do { if (s_tr) APP_LOG(APP_LOG_LEVEL_INFO, __VA_ARGS__); } while (0)
-static int tr_w(const char *s, const char *font) {
-  return graphics_text_layout_get_content_size(s, fonts_get_system_font(font), GRect(0, 0, 3000, 40), GTextOverflowModeFill, GTextAlignmentLeft).w;
-}
+#define tr_w str_w
 #else
 #define TRACE(...) do {} while (0)
 #endif
@@ -1389,7 +1391,11 @@ static void draw_card0(GContext *ctx, Card *c) {
     if (glance && c->viz[2]) wx_draw(ctx, c->viz[2] - 1, c->viz[3] == 255 ? -1 : c->viz[3] * 2, dc, DISC_R);
     else if (c->icon) icon_disc(ctx, c->icon, dc, DISC_R, accent);
     int y = line(ctx, rc, top + DISC_R * 2 + 6, val, FONT_KEY_GOTHIC_24_BOLD, GTextAlignmentCenter, fg, 0);
-    para(ctx, rc, y + 6, bottom, lab, FONT_KEY_GOTHIC_14, tc);
+    // The label as big as it can be on one line ("Cloudy"); small when it needs more.
+    const char *lf = FONT_KEY_GOTHIC_14;
+    int lh = font_h(FONT_KEY_GOTHIC_18);
+    if (y + 6 + lh <= bottom && str_w(lab, FONT_KEY_GOTHIC_18) <= tbox(rc, y + 6, lh).size.w) lf = FONT_KEY_GOTHIC_18;
+    para(ctx, rc, y + 6, bottom, lab, lf, tc);
     return;
   }
 

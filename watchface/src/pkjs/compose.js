@@ -130,9 +130,13 @@ function weatherScore(w, now) {
 
 // An event matters as it nears: on now or within the hour, urgent; later today, less and less;
 // another day, background (first thing tomorrow, in the evening, a little more).
+// A shift-long block ("Work" 9 to 5) is where you are, not something coming up: background.
+function block(e) { return e.end - e.start >= 4 * 3600000; }
+
 function eventScore(e, now) {
   if (!e) return 0;
   var away = e.start - now;
+  if (block(e)) return e.start <= now ? 2 : away < 3600000 ? 5 : 3;
   if (e.start <= now || away < 3600000) return 9;
   if (dayWord(e.start, now)) {
     var early = new Date(e.start).getHours() < 11 && new Date(now).getHours() >= 18;
@@ -202,12 +206,16 @@ function weatherCard0(w, size, now, twelve) {
 function glanceOf(c, value, label) { if (c && value) c.glance = { value: String(value).slice(0, 8), label: trim(label, 31) }; return c; }
 
 function nextEventCard(events, now, twelve) {
-  var e = events && events[0];
+  // The next real event, past a block you're in ("Work" all day) unless there's nothing else.
+  var e = events && (events.filter(function (x) { return !block(x); })[0] || events[0]);
   if (!e) return null;
   var live = e.start <= now;
   var title = live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now);
   var c = card({ rate: 'next', id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
                 body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: eventScore(e, now) });
+  // "Zoe Pickup - Roosevelt Elementary" doesn't need its place said twice.
+  var place = text.placeName(e.location);
+  if (place && norm(e.title).indexOf(norm(place)) >= 0) c.body = e.title;
   if (c.body !== e.title) c.line = e.title;   // in one row, what it is; the place where there's room
   if (!dayWord(e.start, now)) glanceOf(c, live ? 'now' : untilShort(e.start, now), e.title);
   c.vz = eventViz(e, now);
@@ -566,8 +574,8 @@ function build(d) {
       picks.forEach(add);
       // The weather is always worth a look next to the agent's ideas, and on its own when it will
       // change your plans.
-      var wx = weatherCard(d.weather, SIZE.S, now, twelve);
-      if (wx && (idle === 'weather' || idle === 'both' || picks.length || wx.prio >= 7)) add(wx);
+      // The sky is always worth offering: a picture, and on its own a calm screen under the clock.
+      add(weatherCard(d.weather, SIZE.S, now, twelve));
       var homeGoing = homeTrip && tripEvent(d.trip, upcoming);   // on the trip card already
       if (homeGoing) tripAbout(homeTrip, homeGoing);
       var soon = upcoming.filter(function (e) { return e !== homeGoing && e.start - now < 3 * 3600000; });
@@ -784,7 +792,10 @@ function arrange(d, built) {
   var rail = (plan && composer.railColor(plan)) || P.CTX_COLOR[d.ctx] || COLOR.cerulean;
   if (!cards.length) return { ctx: d.ctx, railColor: rail, calm: false, cards: [] };
   var quiet;
-  if (plan) quiet = plan.calm && cards.length === 1 && cards[0].size !== SIZE.FULL;
+  // One card alone never stretches over the screen: it shows at its own size under a big clock.
+  var lone = cards.length === 1 && cards[0].size !== SIZE.FULL && cards[0].kind !== KIND.NAV;
+  if (plan) quiet = lone;
+  else if (lone) quiet = true;
   else {
     var top = cards.reduce(function (m, c) { return c.pin ? m : Math.max(m, c.prio); }, 0);
     var pins = cards.filter(function (c) { return c.pin; }).length;
