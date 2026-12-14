@@ -51,9 +51,16 @@ function forms(c, z) {
     var label = g.label || c.title || '';
     var self = c.body && String(c.body) === g.value;
     if (z === SIZE.T) return [{ d: Object.assign({}, c, { kind: KIND.TEXT, title: '', body: (g.value + ' ' + label).trim(), items: '' }), info: self ? 0.9 : 0.8 }];
-    return [{ d: Object.assign({}, c, { kind: KIND.TEXT, title: label, body: g.value, items: '' }), info: self ? 1 : 0.95 }];
+    return [{ d: Object.assign({}, c, { kind: KIND.TEXT, title: label, body: g.value, items: '', vizGlance: true }), info: self ? 1 : 0.95 }];
   }
-  if (c.kind === KIND.HOURLY && z !== SIZE.S) return [{ d: c, info: 1 }];
+  // Standing tall: the value big under its picture (a ring for a countdown, the sky for the
+  // weather), its label under it; or the card's own words in a column.
+  var tall = [];
+  if ((z === SIZE.V3 || z === SIZE.V4) && g) {
+    var lab = g.label || c.title || '', me = c.body && String(c.body) === g.value;
+    tall.push({ d: Object.assign({}, c, { kind: KIND.TEXT, title: lab, body: g.value, items: '', vizGlance: true }), info: me ? 1 : 0.95 });
+  }
+  if (c.kind === KIND.HOURLY && z !== SIZE.S) return tall.concat([{ d: c, info: 1 }]);
   var base = z === SIZE.S ? { kind: KIND.TEXT, items: '' } : {};
   var out = [];
   if (z === SIZE.S && c.line && c.line !== c.body) out.push({ d: Object.assign({}, c, base, { body: c.line }), info: 0.9 });
@@ -65,7 +72,7 @@ function forms(c, z) {
     var kept = parts.slice(0, n).join('');
     out.push({ d: Object.assign({}, c, base, { body: kept.replace(/\s*[·,;]\s*$/, '').trim() }), info: 0.6 + 0.4 * kept.length / body.length });
   }
-  return out;
+  return tall.concat(out);
 }
 // "a · b · c", "a, b" or "One. Two." into its parts, each with its separator.
 function splitParts(s) {
@@ -78,7 +85,7 @@ function sizesFor(c) {
   if (c.fixed) return [UNITS[c.size] ? c.size : SIZE.M];
   var list = ORDER.slice();
   if (c.kind === KIND.MAP) list = [SIZE.M, SIZE.L];
-  if (c.kind === KIND.METRICS || c.kind === KIND.HOURLY) list = list.filter(function (z) { return z !== SIZE.V3 && z !== SIZE.V4; });
+  if (c.kind === KIND.METRICS) list = list.filter(function (z) { return z !== SIZE.V3 && z !== SIZE.V4; });
   if (c.minSize != null && UNITS[c.minSize]) list = list.filter(function (z) { return cells(z) >= cells(c.minSize); });
   return list;
 }
@@ -100,9 +107,9 @@ function bestAt(c, z, col, row, platform) {
   forms(c, z).forEach(function (f, i) {
     if (f.info <= best.s) return;
     var m = measure.card(f.d, z, col, row, platform), s = f.info * m.shown;
-    // A one-cell value is only worth its cell when both halves read at a glance: "now" under a
+    // A one-cell value (or one standing under its picture) is only worth its cell when both halves read at a glance: "now" under a
     // label gliding by, or a time cut short, says nothing.
-    if (z === SIZE.T || z === SIZE.Q) m.parts.forEach(function (p) {
+    if (z === SIZE.T || z === SIZE.Q || f.d.vizGlance) m.parts.forEach(function (p) {
       if (p.fate !== 'fit' && p.fate !== 'empty') s *= p.name === 'label' ? 0.55 : 0.4;
     });
     if (s > best.s + 1e-9) best = { i: i, s: s };

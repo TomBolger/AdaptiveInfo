@@ -23,9 +23,20 @@ function clock(ms, twelve) {
 var countdown = 'steps';
 function setCountdown(mode) { countdown = mode === 'exact' || mode === 'coarse' ? mode : 'steps'; }
 
+var twelveNow = false;   // the clock's format, for "tomorrow 9am" (set by build)
+var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function dayStart(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+// "" today, else "tomorrow" or the weekday: a countdown to another day reads as today's.
+function dayWord(ms, now) {
+  var n = Math.round((dayStart(ms) - dayStart(now)) / 86400000);
+  return n <= 0 ? '' : n === 1 ? 'tomorrow' : DAYS[new Date(ms).getDay()];
+}
+
 function until(ms, now) {
   var min = Math.round((ms - now) / 60000);
   if (min <= 0) return 'now';
+  var day = dayWord(ms, now);
+  if (day) return day + ' ' + clock(ms, twelveNow);
   // Every minute only when it's close; further off, steps of 5 and then 15 minutes. Each new
   // number is a new layout for the watch to draw, so a countdown an hour away needn't tick.
   var near = countdown === 'coarse' ? 5 : 20;
@@ -39,6 +50,7 @@ function until(ms, now) {
 function untilShort(ms, now) {
   var t = until(ms, now);
   if (t === 'now') return t;
+  if (dayWord(ms, now)) return dayWord(ms, now) === 'tomorrow' ? 'tmrw' : dayWord(ms, now);
   return t.replace(/^in /, '').replace(' min', 'm').replace(/h (\d+)m$/, 'h $1');
 }
 
@@ -83,7 +95,7 @@ function card(o) {
     id: o.id, kind: o.kind || KIND.TEXT, size: o.size, icon: o.icon || 0, color: o.color || COLOR.cerulean,
     title: trim(text.noAddress(o.title), 31), body: trim(text.noAddress(o.body), 255), items: trim(o.items || '', 199),
     value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null, type: o.type || '', rate: o.rate || '',
-    photo: o.photo ? 1 : 0
+    photo: o.photo ? 1 : 0, vz: o.vz || null
   };
 }
 
@@ -101,7 +113,7 @@ var CALM_BELOW = 6;
 
 function weatherScore(w, now) {
   if (!w) return 0;
-  var s = 5;
+  var s = 5.5;   // the sky at a glance: above far-off events, still a calm screen alone
   var soon = (w.hours || []).slice(1, 7);
   var wetNow = w.wx >= P.WX.LIGHT_RAIN && w.wx <= P.WX.RAIN_SNOW;
   var wetSoon = soon.some(function (h) { return (h.pop || 0) >= 50 || (h.wx >= P.WX.LIGHT_RAIN && h.wx <= P.WX.RAIN_SNOW); });
@@ -111,13 +123,22 @@ function weatherScore(w, now) {
   if (c >= 32 || c <= -8) s += 1;          // dangerous heat or cold
   var hr = new Date(now).getHours();
   if (hr >= 6 && hr < 10) s += 1;          // getting dressed
-  return Math.min(s, 8);
+  var temps = soon.map(function (h) { return h.temp; }).filter(function (t) { return t != null; });
+  if (temps.length && Math.max.apply(null, temps) - Math.min.apply(null, temps) >= (w.imperial ? 12 : 7)) s += 1;   // a big swing
+  return Math.min(s, 8.5);
 }
 
+// An event matters as it nears: on now or within the hour, urgent; later today, less and less;
+// another day, background (first thing tomorrow, in the evening, a little more).
 function eventScore(e, now) {
   if (!e) return 0;
-  if (e.start <= now || e.start - now < 3600000) return 9;
-  return e.start - now < 3 * 3600000 ? 7 : 5;
+  var away = e.start - now;
+  if (e.start <= now || away < 3600000) return 9;
+  if (dayWord(e.start, now)) {
+    var early = new Date(e.start).getHours() < 11 && new Date(now).getHours() >= 18;
+    return early ? 4 : 2.5;
+  }
+  return away < 3 * 3600000 ? 7 : away < 6 * 3600000 ? 5 : 3.5;
 }
 
 function hourText(ms, twelve) {
@@ -153,6 +174,11 @@ function weatherNote(w, now, twelve) {
 // The weather. Two cells wide it is the hour-by-hour forecast with the Weather app's icons (the
 // moon in its phase on clear nights); in one cell, the temperature and the sky.
 function weatherCard(w, size, now, twelve) {
+  var c = weatherCard0(w, size, now, twelve);
+  if (c) c.vz = { wx: { cond: w.wx != null ? w.wx : P.WX.GENERIC, moon: w.moon != null ? w.moon : -1 } };   // the sky, drawn
+  return c;
+}
+function weatherCard0(w, size, now, twelve) {
   if (!w) return null;
   var score = weatherScore(w, now || Date.now());
   if (size === SIZE.Q || size === SIZE.T)
@@ -182,8 +208,33 @@ function nextEventCard(events, now, twelve) {
   var title = live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now);
   var c = card({ rate: 'next', id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
                 body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: eventScore(e, now) });
-  glanceOf(c, live ? 'now' : untilShort(e.start, now), e.title);
+  if (!dayWord(e.start, now)) glanceOf(c, live ? 'now' : untilShort(e.start, now), e.title);
+  c.vz = eventViz(e, now);
   return about(c, e);
+}
+
+// An event's pictures (viz.js): the margin track fills over the 3 hours before it; the ring round
+// its countdown over the last 2, then drains as the event runs.
+function eventViz(e, now) {
+  var live = e.start <= now;
+  var left = (e.start - now) / 3600000;
+  return { approach: { fill: live ? 1 : 1 - Math.min(1, left / 3), live: live },
+           ring: live ? Math.max(0, 1 - (now - e.start) / Math.max(1, e.end - e.start)) : 1 - Math.min(1, left / 2) };
+}
+
+// The calendar's margin: a dot per event row, and where now falls among them, in 32nds of a row
+// (above the first dot while the first is still ahead, two hours being a row).
+function timelineViz(list, now) {
+  var pos, live = 0;
+  list.forEach(function (x, i) { if (x.start <= now && x.end > now && i < 8) live |= 1 << i; });
+  if (now < list[0].start) pos = -32 * Math.min(1, (list[0].start - now) / 7200000);
+  else {
+    var k = 0;
+    while (k + 1 < list.length && list[k + 1].start <= now) k++;
+    var next = list[k + 1] ? list[k + 1].start : list[k].end;
+    pos = 32 * k + 32 * Math.min(1, (now - list[k].start) / Math.max(1, next - list[k].start));
+  }
+  return { timeline: { now: pos, live: live }, approach: eventViz(list[0], now).approach };
 }
 
 // What a card is about, so "Dismiss" takes away that one thing (this event, this item) rather than
@@ -226,8 +277,9 @@ function calendarCard(events, now, twelve) {
   var c = card({ rate: 'next', id: ID.NEXT, kind: KIND.LIST, size: list.length <= 2 ? SIZE.M : SIZE.L, icon: ICON.CALENDAR,
                  color: COLOR.folly, title: live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now),
                  items: items(list.map(function (x) { return [x.title, x.start <= now ? 'now' : clock(x.start, twelve)]; })),
-                 prio: Math.max(7, eventScore(e, now)), fallback: SIZE.M });
+                 prio: Math.max(eventScore(e, now), 4 + 0.5 * list.length), fallback: SIZE.M });
   c.also = ['agenda'];
+  c.vz = timelineViz(list, now);
   about(c, e);
   c.keys = list.map(eventKey);
   c.name = 'the calendar';
@@ -355,6 +407,7 @@ function signalCards(list) {
     c.rate = 'sig.' + x.key;
     if (x.glance) glanceOf(c, x.glance.value, x.glance.label);
     if (x.about) { c.key = x.about; if (x.until) c.keyUntil = x.until; }   // which shower, which night
+    if (x.vz) c.vz = x.vz;
     return c;
   });
 }
@@ -375,16 +428,19 @@ function knowledgeCards(list, joined, now, twelve) {
     if (it.detail && it.why && (it.detail + ' · ' + it.why).length <= 160) body = it.detail + ' · ' + it.why;
     var title = it.title;
     if (e) title = (e.start <= now ? 'Now · ' : until(e.start, now) + ' · ') + e.title;
+    var vz = e && !dayWord(e.start, now) ? eventViz(e, now) : null;
     var n = (title + body).length;
     var c = card({ id: ID.KNOW + i, size: n <= 40 ? SIZE.S : n <= 120 ? SIZE.M : SIZE.L, icon: e ? ICON.CALENDAR : KNOW_ICON[kind] || ICON.SPARK,
                    color: e ? COLOR.folly : COLOR.purple, title: title, body: body,
-                   prio: Math.max(KNOW_PRIO[it.importance] || 5, e ? eventScore(e, now) : 0) - i * 0.01 });
+                   prio: (e && dayWord(e.start, now) ? Math.min(KNOW_PRIO[it.importance] || 5, 4.5)   // about another day
+                          : Math.max(KNOW_PRIO[it.importance] || 5, e ? eventScore(e, now) : 0)) - i * 0.01 });
     c.type = 'know:' + it.about;
     c.rate = 'know.' + kind;
     c.about = it.about;
     c.key = 'know:' + it.about;
     c.keyUntil = Math.max(it.until, e ? e.end : 0);
     c.name = e ? e.title : it.title;
+    if (vz) c.vz = vz;
     return c;
   });
 }
@@ -395,6 +451,7 @@ var BUSY = [CTX.RUN, CTX.DRIVE, CTX.SKI, CTX.SLEEP];
 // ---- per context ---------------------------------------------------------------------
 function build(d) {
   var now = d.now, twelve = d.twelveHour, imp = d.imperial;
+  twelveNow = !!twelve;
   var cards = [];
   function add(c) { if (c) cards.push(c); }
   var upcoming = (d.events || []).filter(function (e) { return e.end > now; });
@@ -417,6 +474,9 @@ function build(d) {
       add(trip);
       if (d.trip) add(tripWeatherCard(d.tripWeather, d.trip, d.sunsetMs, now, twelve, imp));
       add(insightCard(d.insight));
+      // The sky draws a picture, hour by hour; worth a glance between meetings (the trip's
+      // weather card covers it when you're heading out).
+      if (!d.trip) add(weatherCard(d.weather, SIZE.S, now, twelve));
       agentCards(d.agent, COLOR.purple).forEach(add);
       // At your desk only real ideas: "take a walk" or "go to lunch" isn't worth a glance there.
       feedCards(d.feed, COLOR.purple, 5, imp).forEach(function (c) { if (c.prio >= 3) add(c); });
@@ -436,7 +496,8 @@ function build(d) {
 
     case CTX.WALK:
       add(card({ rate: 'walkSteps', id: ID.STEPS, kind: KIND.METRICS, size: SIZE.S, icon: ICON.STEPS, color: COLOR.jaeger,
-                 items: items([['steps today', String(d.steps || 0)], ['cadence', (d.cadence || 0) + ' spm']]), prio: 6 }));
+                 items: items([['steps today', String(d.steps || 0)], ['cadence', (d.cadence || 0) + ' spm']]), prio: 6,
+                 vz: { progress: [Math.min(1, (d.steps || 0) / (d.stepGoal || 10000)), Math.min(1, (d.cadence || 0) / 120)] } }));
       add(weatherCard(d.weather, SIZE.S, now, twelve));
       add(nextEventCard(upcoming, now, twelve));
       agentCards(d.agent, COLOR.jaeger).forEach(add);

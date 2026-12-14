@@ -41,6 +41,7 @@ var power = require('./power');
 var text = require('./text');
 var knowledge = require('./knowledge');
 var read = require('./read');
+var viz = require('./viz');
 
 var CTX = P.CTX;
 
@@ -133,6 +134,8 @@ function sendLayout(layout, force) {
     msgs.push({ cmd: P.CMD.CARD, cid: c.id, kind: c.kind, size: c.size, col: c.col, row: c.row, icon: c.icon,
                 color: c.color, value: c.value, title: text.fitBytes(c.title, 31), body: text.fitBytes(c.body, 255),
                 items: text.itemBytes(c.items, 199), photo: c.photo || 0 });
+    var vb = viz.bytes(c);
+    if (vb) msgs[msgs.length - 1].viz = vb;
   });
   msgs.push({ cmd: P.CMD.COMMIT });
   sender.sendAll(msgs, 'layout', null, retryLater('lastLayout', key));

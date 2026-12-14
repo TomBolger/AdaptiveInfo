@@ -5,6 +5,7 @@
 // src/c/geom.c and src/c/ui.c (the lab checks it against the emulator: lab/README.md).
 var P = require('./protocol');
 var M = require('./fontmetrics');
+var viz = require('./viz');
 var SIZE = P.SIZE, KIND = P.KIND;
 
 // ---- text ---------------------------------------------------------------------------------------
@@ -155,9 +156,13 @@ function part(name, text, need, room, how) {
   return { name: name, text: text, need: need, room: room, fate: fate, shown: !text ? 1 : fate === 'fit' ? 1 : Math.max(0, Math.min(1, room / need)) };
 }
 
+// Room a picture in the margin takes from the words of the part being measured (ui.c's s_inset).
+var inset = 0;
+
 // A single line at row y (ui.c's line / line_scroll).
 function oneLine(g, rc, y, text, font, how, x0) {
   var c = content(g, rc, y, fontH(font), PAD);
+  c = { x: c.x + inset, w: c.w - inset };
   var w = c.w - (x0 && x0 > c.x ? x0 - c.x : 0);
   return part('line', text, width(text, font), w, how);
 }
@@ -165,7 +170,7 @@ function oneLine(g, rc, y, text, font, how, x0) {
 // Wrapped text from y to bottom (ui.c's para): lines that fit, or the whole text glides.
 function paragraph(g, rc, y, bottom, text, font) {
   var h = fontH(font), lh = h + 6, rows = 0, w = [];
-  for (var yy = y; yy + h <= bottom; yy += lh) { w.push(content(g, rc, yy, h, PAD).w); rows++; }
+  for (var yy = y; yy + h <= bottom; yy += lh) { w.push(content(g, rc, yy, h, PAD).w - inset); rows++; }
   if (!text) return part('body', '', 0, 0, 'fit');
   if (!rows) return part('body', text, 1, 0, 'hidden');
   var lines = wrapLines(text, font, w);
@@ -185,7 +190,14 @@ function itemsOf(c) { return String(c.items || '').split('\n').filter(Boolean).m
 // can't read at a glance) }. Cards the measure doesn't model in detail (maps, the driving view,
 // hourly forecasts, metrics, lists) are judged by rows.
 function card(c, size, col, row, platform) {
+  inset = 0;
+  try { return card0(c, size, col, row, platform); } finally { inset = 0; }
+}
+var HOUR_ROW = 28;
+var TALL_NEED = DISC_R * 2 + 6 + 17 + 6 + 2 * 16;   // ui.c's draw_hourly, standing: an hour a row
+function card0(c, size, col, row, platform) {
   var g = geometry(platform);
+  var margin = viz.margin(c, size);
   var rc = cardRect(g, size, col || 0, row || 0);
   var full = size === SIZE.FULL;
   var top = rc.y + STROKE + 4, bottom = rc.y + rc.h - STROKE - 4;
@@ -198,8 +210,10 @@ function card(c, size, col, row, platform) {
   if (kind === KIND.MAP || kind === KIND.NAV) return result(parts, size === SIZE.L || full ? 1 : size === SIZE.M ? 0.85 : 0.4);
   if (kind === KIND.HOURLY) {
     if (size === SIZE.S || size === SIZE.T) return result([part('hours', 'hours', 3, 0, 'hidden')], 0.3);
+    if (size === SIZE.V3 || size === SIZE.V4) return result([part('hours', 'hours', Math.min(items.length, 3), Math.min(4, Math.floor((bottom - top) / HOUR_ROW)), 'hidden')]);
     var cols = Math.floor(content(g, rc, top + HEADER_H, 30, PAD).w / (DISC_R * 2 + 6));
-    return result([part('hours', 'hours', Math.min(items.length, 4), cols, 'hidden'), oneLine(g, rc, top + 1, title, F18B, 'scroll')]);
+    // Three hours ahead is the forecast; a fourth is a bonus where it fits.
+    return result([part('hours', 'hours', Math.min(items.length, 3), cols, 'hidden'), oneLine(g, rc, top + 1, title, F18B, 'scroll')]);
   }
   if (kind === KIND.METRICS && (size === SIZE.S || size === SIZE.T || size === SIZE.Q)) {
     var room = size === SIZE.S ? 2 : 1;
@@ -208,6 +222,7 @@ function card(c, size, col, row, platform) {
 
   if (size === SIZE.T || size === SIZE.S) {
     var a = title, b = body, x0 = 0;
+    inset = margin;
     if (kind !== KIND.TEXT && kind !== KIND.RICH && items.length) { if (kind === KIND.METRICS) { a = items[0][0]; b = items[0][1]; } else b = items[0][0]; }
     if (size === SIZE.T || !a) {
       parts.push(oneLine(g, rc, mid - 7, b || a, F18B, 'scroll', x0));
@@ -220,7 +235,9 @@ function card(c, size, col, row, platform) {
     return result(parts);
   }
 
-  if (size === SIZE.Q && kind !== KIND.LIST) {
+  var tall = c.vizGlance && kind === KIND.TEXT && (size === SIZE.V3 || size === SIZE.V4);
+  if ((size === SIZE.Q && kind !== KIND.LIST) || tall) {
+    if (tall && bottom - top > TALL_NEED) top += Math.floor((bottom - top - TALL_NEED) / 2);   // ui.c centres the block
     var val = body, lab = title;
     if (kind === KIND.METRICS && items.length) { val = items[0][1]; lab = items[0][0]; }
     var v = oneLine(g, rc, top + DISC_R * 2 + 6, val, F24B, 'cut'); v.name = 'value'; parts.push(v);
@@ -231,6 +248,7 @@ function card(c, size, col, row, platform) {
   // Text, lists, rich cards: a header, the dotted rule, then the body or the rows.
   var ht = oneLine(g, rc, top + 3, title, F18B, 'scroll'); ht.name = 'title'; parts.push(ht);
   var y = top + HEADER_H + 4 + 7;
+  inset = margin;   // the picture runs down the margin beside the body, under the header
   if (kind === KIND.LIST || kind === KIND.RICH) {
     var rowH = narrow ? 34 : 21, fitRows = 0;
     items.slice(0, 8).forEach(function () { if (y + (narrow ? 30 : 13) <= bottom) { fitRows++; y += rowH; } });

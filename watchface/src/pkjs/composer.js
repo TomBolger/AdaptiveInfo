@@ -54,6 +54,14 @@ function system(platform) {
   'put the most important part first, and separate parts with " · " so the watch can leave the last ones off.',
   'Mark at most one card "hero": true, the thing that matters far more than the rest now; it gets the most room.',
   '"full": true shows one card alone across the whole screen: only when nothing else matters at all.',
+  'Pictures say more than words on a watch, so favour the cards that draw one (each candidate says what it draws): the',
+  'calendar draws its events on a timeline with a marker at now; an event or a deadline draws a track that fills as it nears,',
+  'and its value a ring that fills; the weather draws the sky hour by hour, or big beside its temperature; metrics draw bars',
+  'toward their goal; sky cards draw the sun or the moon. A card with a "value" and "label" can be shown big in one cell or',
+  'standing tall in a half-width column beside another card, which fits more on the screen: give them to every card about',
+  'a number, time or countdown. Keep words few: a short line and a value beat a paragraph. Your own cards draw no picture.',
+  'When: anything not today must say its day ("tomorrow 9am", "Tue 2pm"), never a bare time or "in 14h". Events more than a',
+  'few hours away are background: show them only when nothing nearer matters, and never as the biggest card.',
   'A good screen is two to four cards with nothing repeated: never two cards about the same thing or showing the same',
   'value (an event and a note about it are one card: keep the better one). Leave out what does not matter now.',
   'Cards marked "live" keep their own words (they update every minute); you choose only whether and in what order.',
@@ -106,7 +114,7 @@ function prompt(input) {
   input.cands.forEach(function (c) {
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
     L.push('- ref ' + JSON.stringify(ref(c)) + ': ' + trim(words, 200) + ' (usefulness ' + Math.round(c.prio * 10) / 10 + '/10, ' +
-           (own(c) ? 'words: yours' : 'live') + (c.kind === KIND.MAP ? ', a map' : c.kind === KIND.HOURLY ? ', an hourly forecast' : '') +
+           (own(c) ? 'words: yours' : 'live') + (c.kind === KIND.MAP ? ', a map' : '') + drawsOf(c) +
            (c.glance ? ', value "' + c.glance.value + '" ' + c.glance.label : '') + (c.line ? ', line "' + c.line + '"' : '') + ')');
   });
   if (input.previous && input.previous.length)
@@ -120,6 +128,20 @@ function prompt(input) {
   if (input.fresh) L.push('They asked for new cards: everything that was on the screen is read. Show what else matters now; ' +
                           'an empty-ish screen is fine if little does.');
   return L.join('\n');
+}
+
+// What a candidate draws besides its words (viz.js), in the prompt's terms.
+function drawsOf(c) {
+  var v = c.vz || {}, d = [];
+  if (c.kind === KIND.HOURLY) d.push('the sky hour by hour (or stacked, standing tall)');
+  if (v.timeline) d.push('its events on a timeline');
+  else if (v.approach) d.push('a track filling as it nears');
+  if (v.ring != null && c.glance) d.push('a ring round its value');
+  if (v.wx && c.kind !== KIND.HOURLY) d.push('the sky');
+  if (v.progress) d.push('bars toward goals');
+  if (v.sun != null) d.push('the sun');
+  if (v.moon != null) d.push('the moon in its phase');
+  return d.length ? ', draws ' + d.join(', ') : '';
 }
 
 // A form the model wrote, kept only if it holds in its room on this watch.

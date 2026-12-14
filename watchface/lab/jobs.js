@@ -2,6 +2,7 @@
 // for lab/render.py. Mirrors index.js's sendCfg, sendRail and sendLayout with default settings.
 var P = require('../src/pkjs/protocol');
 var text = require('../src/pkjs/text');
+var viz = require('../src/pkjs/viz');
 
 function cfg(o) {
   o = o || {};
@@ -24,6 +25,8 @@ function layoutMsgs(layout) {
     msgs.push({ cmd: P.CMD.CARD, cid: c.id, kind: c.kind, size: c.size, col: c.col, row: c.row, icon: c.icon, color: c.color,
                 value: c.value, title: text.fitBytes(c.title, 31), body: text.fitBytes(c.body, 255), items: text.itemBytes(c.items, 199),
                 photo: 0 });
+    var vb = viz.bytes(c);
+    if (vb) msgs[msgs.length - 1].viz = vb;
   });
   msgs.push({ cmd: P.CMD.COMMIT });
   return msgs;

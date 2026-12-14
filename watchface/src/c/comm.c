@@ -78,6 +78,8 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       copy_str(c->title, TITLE_LEN, dict_find(it, MESSAGE_KEY_title));
       copy_str(c->body, BODY_LEN, dict_find(it, MESSAGE_KEY_body));
       copy_str(c->items, ITEMS_LEN, dict_find(it, MESSAGE_KEY_items));
+      Tuple *vz = dict_find(it, MESSAGE_KEY_viz);
+      if (vz && vz->type == TUPLE_BYTE_ARRAY) memcpy(c->viz, vz->value->data, vz->length < VIZ_LEN ? vz->length : VIZ_LEN);
       break;
     }
     case CMD_COMMIT:

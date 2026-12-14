@@ -186,7 +186,7 @@ S.meteors = function (st) {
   if (clear === false && tonight) return null;
   var body = 'Up to ' + s.rate + ' an hour, best after 10pm' + (moon.bright ? '; the moon hides the faint ones' : '; dark skies');
   var score = (s.rate >= 50 ? 6 : 4) - (moon.bright ? 1 : 0) - (tonight ? 0 : 2);
-  return { title: s.name + (tonight ? ' peak tonight' : ' peak tomorrow night'), body: body, icon: ICON.MOON, type: 'sky', score: score,
+  return { title: s.name + (tonight ? ' peak tonight' : ' peak tomorrow night'), body: body, icon: ICON.MOON, type: 'sky', score: score, vz: { moon: moon.elong },
            about: 'sky:meteors:' + s.name.toLowerCase() + ':' + new Date(s.peak).getFullYear(), until: s.peak + 12 * 3600000 };
 };
 
@@ -205,7 +205,7 @@ S.moon = function (st) {
   var night = new Date(st.now); night.setHours(22, 0, 0, 0);
   var clear = darkClear(st, night.getTime());
   if (clear === false) return null;
-  var which = { about: 'sky:moon:' + dayKey(st.now), until: night.getTime() + 8 * 3600000 };
+  var which = { about: 'sky:moon:' + dayKey(st.now), until: night.getTime() + 8 * 3600000, vz: { moon: m.elong } };
   if (m.full) return Object.assign({ title: 'Full moon tonight', body: 'Rising in the east around sunset', icon: ICON.MOON, type: 'sky', score: clear ? 4 : 3 }, which);
   return Object.assign({ title: 'New moon: dark skies', body: 'A good night for stars, away from the lights', icon: ICON.MOON, type: 'sky', score: clear ? 4 : 2 }, which);
 };
@@ -219,7 +219,7 @@ S.golden = function (st) {
   var clear = darkClear(st, sun.set);
   if (clear === false) return null;
   return { title: 'Golden hour ' + clock(Math.max(gold.set, st.now), st.twelve), body: 'Sunset ' + clock(sun.set, st.twelve) + (clear ? ', clear skies' : ''),
-           icon: ICON.SUNSET, type: 'sky', score: outside(st) ? 5 : 3 };
+           icon: ICON.SUNSET, type: 'sky', score: outside(st) ? 5 : 3, vz: { sun: sunHeight(sun, st.now) } };
 };
 
 S.daylight = function (st) {
@@ -337,7 +337,8 @@ S.bedtime = function (st) {
   // A time, really: small on the screen ("10:50pm" / "Bedtime"), the reason one line under it.
   return { title: 'Bed by ' + clock(bed, st.twelve), body: '8 h before ' + e.title + ' at ' + clock(e.start, st.twelve),
            glance: { value: clock(bed, st.twelve), label: 'Bedtime' },
-           icon: ICON.SLEEP, type: 'sleep', score: bed - st.now < 3600000 ? 5 : 4 };
+           icon: ICON.SLEEP, type: 'sleep', score: bed - st.now < 3600000 ? 5 : 4,
+           vz: { ring: 1 - Math.min(1, Math.max(0, bed - st.now) / (2 * 3600000)), approach: { fill: 1 - Math.min(1, Math.max(0, bed - st.now) / (3 * 3600000)) } } };
 };
 
 S.nearby = function (st) {
@@ -350,6 +351,12 @@ S.nearby = function (st) {
 };
 
 // All signals that have something to say now, as { key, title, body, icon, type, score }.
+// How high the sun is, 0 (on the horizon) to 1 (noon), for the sun card's margin.
+function sunHeight(sun, now) {
+  var f = (now - sun.rise) / Math.max(1, sun.set - sun.rise);
+  return f <= 0 || f >= 1 ? 0 : Math.sin(Math.PI * f);
+}
+
 // A calendar day, for saying which night a sky card is about.
 function dayKey(t) { var d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 

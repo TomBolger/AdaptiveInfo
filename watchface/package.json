@@ -167,6 +167,7 @@
       "title",
       "body",
       "items",
+      "viz",
       "mapSeq",
       "mapTotal",
       "mapData",

@@ -48,7 +48,7 @@ test('at home with only filler: the calm screen, one card near the bottom', () =
   assert.equal(l.calm, true);
   assert.equal(l.cards.length, 1);
   const c = l.cards[0];
-  assert.equal(c.id, C.ID.FEED, 'the more useful card (a tie with the weather goes to the pick)');
+  assert.equal(c.id, C.ID.WEATHER, 'the sky beats a middling pick');
   // As little room as it needs to show whole (the round face's bottom row is short: a sentence
   // that would glide by there gets two rows), at the bottom, under the clock.
   assert.ok(c.size === P.SIZE.S || c.size === P.SIZE.M, 'size ' + c.size);
@@ -83,7 +83,7 @@ test('weather: rain on its way makes it worth showing on its own, and says when'
   const now = at(13);
   const dry = C.weatherCard(wx(now, DRY), P.SIZE.S, now, true);
   const wet = C.weatherCard(wx(now, WET), P.SIZE.S, now, true);
-  assert.equal(dry.prio, 5);
+  assert.equal(dry.prio, 5.5);
   assert.ok(wet.prio >= 7);
   assert.equal(wet.body, 'Rain from 4pm');
   const l = C.compose({ ctx: P.CTX.IDLE, now, events: [], idleCards: 'none', weather: wx(now, WET) });

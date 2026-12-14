@@ -79,6 +79,11 @@ enum {
 #define TITLE_LEN 32
 #define BODY_LEN 256
 #define ITEMS_LEN 200
+#define VIZ_LEN 8
+// Card pictures (src/pkjs/viz.js): a calendar's timeline, one event's approach, a value's ring or
+// the sky, metrics' bars, the sun's height, the moon's phase.
+enum { VZ_NONE = 0, VZ_AGENDA = 1, VZ_APPROACH = 2, VZ_GLANCE = 3, VZ_PROGRESS = 4, VZ_SUN = 5, VZ_MOON = 6 };
+#define VZ_MARGIN 12   // px the margin pictures take from the words beside them
 #define MAP_MAX 4096
 #define MAX_ALTS 8          // the cards on screen, for "Dismiss a card?"
 
@@ -90,6 +95,7 @@ typedef struct {
   uint8_t color;   // GColor8 argb
   int16_t value;   // map: heading in degrees (-1 none); metrics: progress; rich: stars x10 (-1 none)
   uint8_t photo;   // rich: shows picture `photo` when its id is this card's
+  uint8_t viz[VIZ_LEN];   // a picture beside or instead of words: [VZ_*, ...] (src/pkjs/viz.js)
   char title[TITLE_LEN];
   char body[BODY_LEN];
   char items[ITEMS_LEN];

@@ -613,12 +613,23 @@ static int font_h(const char *font) {
   return 20;
 }
 
+// A picture down the margin (a calendar's timeline, an event's approach, the sun, the moon) takes
+// this much from the words beside it while they're drawn (src/pkjs/measure.js's inset).
+static int s_inset;
+static GRect tbox(GRect rc, int y, int h) {
+  GRect c = geom_content(rc, y, h, PAD);
+  c.origin.x += s_inset;
+  c.size.w -= s_inset;
+  if (c.size.w < 0) c.size.w = 0;
+  return c;
+}
+
 // One line of text in a card, its glyphs from row y, fitted to the card's shape at those rows.
 // Returns the row below it.
 static int line(GContext *ctx, GRect rc, int y, const char *s, const char *font, GTextAlignment al,
                 GColor col, int x_from) {
   int h = font_h(font);
-  GRect c = geom_content(rc, y, h, PAD);
+  GRect c = tbox(rc, y, h);
   if (x_from > c.origin.x) { c.size.w -= x_from - c.origin.x; c.origin.x = x_from; }
   TRACE("LAB %d line %d %d %d", s_tr_id, y, tr_w(s, font), c.size.w);
   if (c.size.w > 4)
@@ -825,12 +836,12 @@ static void para(GContext *ctx, GRect rc, int y, int bottom, const char *s, cons
   if (rows <= 0 || !*s) return;
   if (rows > MAX_LINES) rows = MAX_LINES;
   int16_t w[MAX_LINES];
-  for (int r = 0; r < rows; r++) w[r] = geom_content(rc, y + r * lh, h, PAD).size.w;
+  for (int r = 0; r < rows; r++) w[r] = tbox(rc, y + r * lh, h).size.w;
   const Layout *L = layout(s, f, w, rows);
   TRACE("LAB %d para %d %d %d", s_tr_id, y, L->n, rows);
   if (L->n <= rows) {
     for (int r = 0; r < L->n; r++) {
-      GRect c = geom_content(rc, y + r * lh, h, PAD);
+      GRect c = tbox(rc, y + r * lh, h);
       draw_span(ctx, s, L, r, font, GRect(c.origin.x, y + r * lh - dy, c.size.w, lh + 4), col, false);
     }
     return;
@@ -845,7 +856,7 @@ static void para(GContext *ctx, GRect rc, int y, int bottom, const char *s, cons
   int16_t bw = 999, minx = 999, maxx = 0;
   for (int yy = y; nr < WROWS; yy += step) {
     if (yy > last) yy = last;
-    GRect c = geom_content(rc, yy, h, PAD);
+    GRect c = tbox(rc, yy, h);
     rw[nr++] = c.size.w;
     if (c.size.w < bw) bw = c.size.w;
     if (c.origin.x < minx) minx = c.origin.x;
@@ -879,7 +890,7 @@ static void para(GContext *ctx, GRect rc, int y, int bottom, const char *s, cons
     bool whole = yi >= y && yi + h <= bottom;
     if (clip ? (yi <= y - lh || yi >= bottom) : !whole) continue;
     int at = yi < y ? y : yi > last ? last : yi;
-    int x = geom_content(rc, at, h, PAD).origin.x;
+    int x = tbox(rc, at, h).origin.x;
     draw_span(ctx, s, L, i, font, GRect(x, yi - dy, lw[i < MAX_LINES ? i : MAX_LINES - 1] + 2, lh + 4), col, false);
   }
   fb_restore(ctx, &below);
@@ -890,7 +901,7 @@ static void para(GContext *ctx, GRect rc, int y, int bottom, const char *s, cons
 static int line_scroll(GContext *ctx, GRect rc, int y, const char *s, const char *font, GTextAlignment al,
                        GColor col, int x_from) {
   int h = font_h(font), dy = font_dy(font);
-  GRect c = geom_content(rc, y, h, PAD);
+  GRect c = tbox(rc, y, h);
   if (x_from > c.origin.x) { c.size.w -= x_from - c.origin.x; c.origin.x = x_from; }
   GFont f = fonts_get_system_font(font);
   int tw = graphics_text_layout_get_content_size(s, f, GRect(0, 0, 3000, 40), GTextOverflowModeFill, GTextAlignmentLeft).w;
@@ -926,6 +937,110 @@ static void metric(GContext *ctx, GRect box, const char *label, const char *valu
   text(ctx, label, FONT_KEY_GOTHIC_14, GRect(box.origin.x, box.origin.y + vh + 4 - font_dy(FONT_KEY_GOTHIC_14), box.size.w, 18), al, tc);
 }
 
+// ---- Pictures (src/pkjs/viz.js) ---------------------------------------------------------------
+// The margin's middle at row y: just inside the card's edge there, so on a round face it follows
+// the curve like the words beside it.
+static int vz_x(GRect rc, int y) { return geom_content(rc, y, 1, PAD).origin.x + 4; }
+
+// A line down the margin from y0 to y1, following the card's edge; dotted, or solid in `col`.
+static void vz_track(GContext *ctx, GRect rc, int y0, int y1, GColor col, bool dotted) {
+  graphics_context_set_fill_color(ctx, col);
+  for (int y = y0; y <= y1; y += dotted ? 3 : 1)
+    graphics_fill_rect(ctx, GRect(vz_x(rc, y) - (dotted ? 0 : 1), y, dotted ? 1 : 2, 1), 0, GCornerNone);
+}
+
+static void vz_dot(GContext *ctx, GPoint p, bool filled, GColor accent, GColor fg) {
+  graphics_context_set_fill_color(ctx, fg);
+  graphics_fill_circle(ctx, p, 4);
+  graphics_context_set_fill_color(ctx, filled ? accent : ui_bg());
+  graphics_fill_circle(ctx, p, 2);
+}
+
+// Now, on a track: a small arrow pointing at the words.
+static void vz_now(GContext *ctx, GPoint p, GColor accent) {
+  GPathInfo info = { 3, (GPoint[]){ { p.x - 3, p.y - 4 }, { p.x + 3, p.y }, { p.x - 3, p.y + 4 } } };
+  GPath *path = gpath_create(&info);
+  if (!path) return;
+  graphics_context_set_fill_color(ctx, accent);
+  gpath_draw_filled(ctx, path);
+  gpath_destroy(path);
+}
+
+// A calendar's rows on a timeline: a dot at each row (filled while it's on), the track between
+// them, solid up to now and dotted after, and an arrow at now.
+static void vz_agenda(GContext *ctx, GRect rc, const Card *c, const int *cy, int n, int row_h, GColor accent, GColor fg) {
+  if (n <= 0) return;
+  int pos = (int8_t)c->viz[1], live = c->viz[2];
+  int now_y = cy[0] + pos * row_h / 32;
+  int top = cy[0] - row_h / 2;
+  if (now_y < top) now_y = top;
+  if (now_y > cy[n - 1]) now_y = cy[n - 1];
+  if (n > 1) vz_track(ctx, rc, cy[0], cy[n - 1], fg, true);
+  if (now_y < cy[0]) vz_track(ctx, rc, now_y, cy[0], fg, true);
+  if (now_y > cy[0]) vz_track(ctx, rc, cy[0], now_y, accent, false);
+  for (int k = 0; k < n; k++) vz_dot(ctx, GPoint(vz_x(rc, cy[k]), cy[k]), (live >> k) & 1, accent, fg);
+  vz_now(ctx, GPoint(vz_x(rc, now_y), now_y), accent);
+}
+
+// One thing coming (an event, bedtime): a track down to its dot, filled as it nears.
+static void vz_approach(GContext *ctx, GRect rc, const Card *c, int y0, int y1, GColor accent, GColor fg) {
+  int dot = y1 - 4, fill = c->viz[1];
+  int at = y0 + (dot - y0) * fill / 255;
+  vz_track(ctx, rc, y0, dot, fg, true);
+  if (at > y0) vz_track(ctx, rc, y0, at, accent, false);
+  vz_dot(ctx, GPoint(vz_x(rc, dot), dot), c->viz[2] != 0, accent, fg);
+  if (!c->viz[2]) vz_now(ctx, GPoint(vz_x(rc, at), at), accent);
+}
+
+// The sun over its horizon, as high as it is now.
+static void vz_sun(GContext *ctx, GRect rc, const Card *c, int y0, int y1, GColor fg) {
+  int hz = y1 - 2, x = vz_x(rc, hz);
+  graphics_context_set_fill_color(ctx, fg);
+  graphics_fill_rect(ctx, GRect(x - 5, hz, 11, 1), 0, GCornerNone);
+  int sy = hz - 4 - (hz - 4 - y0 - 4) * c->viz[1] / 255;
+  vz_track(ctx, rc, y0 + 2, hz - 1, fg, true);
+  graphics_context_set_fill_color(ctx, GColorChromeYellow);
+  graphics_fill_circle(ctx, GPoint(vz_x(rc, sy), sy), 4);
+}
+
+static void vz_moon(GContext *ctx, GRect rc, const Card *c, int y0, GColor fg) {
+  int y = y0 + 6;
+  moon_draw(ctx, GPoint(vz_x(rc, y), y), 5, c->viz[1] * 2, fg);
+}
+
+// The margin picture for a card of words, beside rows y0..y1.
+static bool vz_margin(const Card *c) {
+  return c->viz[0] == VZ_APPROACH || c->viz[0] == VZ_SUN || c->viz[0] == VZ_MOON;
+}
+static void vz_draw_margin(GContext *ctx, GRect rc, const Card *c, int y0, int y1, GColor accent, GColor fg) {
+  switch (c->viz[0]) {
+    case VZ_APPROACH: vz_approach(ctx, rc, c, y0, y1, accent, fg); break;
+    case VZ_SUN: vz_sun(ctx, rc, c, y0, y1, fg); break;
+    case VZ_MOON: vz_moon(ctx, rc, c, y0, fg); break;
+    default: break;
+  }
+}
+
+// A ring round a disc, `fill` of 255 of the way round from the top, clockwise.
+static void vz_ring(GContext *ctx, GPoint p, int r, int fill, GColor accent, GColor fg) {
+  GRect box = GRect(p.x - r, p.y - r, 2 * r + 1, 2 * r + 1);
+  graphics_context_set_fill_color(ctx, fg);
+  graphics_fill_radial(ctx, box, GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
+  if (fill > 0) {
+    graphics_context_set_fill_color(ctx, accent);
+    graphics_fill_radial(ctx, box, GOvalScaleModeFitCircle, 3, 0, TRIG_MAX_ANGLE * fill / 255);
+  }
+}
+
+// A bar under a value: how far to its goal.
+static void vz_bar(GContext *ctx, int x, int y, int w, int fill, GColor accent, GColor fg) {
+  if (fill == 255 || w < 8) return;
+  graphics_context_set_fill_color(ctx, fg);
+  for (int k = x; k < x + w; k += 3) graphics_fill_rect(ctx, GRect(k, y + 1, 1, 1), 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, accent);
+  graphics_fill_rect(ctx, GRect(x, y, w * fill / 255, 2), 0, GCornerNone);
+}
+
 // ---- Hourly weather -----------------------------------------------------------------------
 // Hour by hour, as the Weather app shows the day: each hour its time, its condition on a disc
 // (the moon in its phase on clear nights) and its temperature. As many hours as fit, in columns
@@ -941,12 +1056,45 @@ static const char *num(const char *p, int *v) {
 }
 
 #define WX_R 15   // the condition discs' radius
+#define HOUR_ROW 28   // an hour's row, standing tall (src/pkjs/measure.js)
 
 static void draw_hourly(GContext *ctx, GRect rc, const Card *c, int top, int bottom, GColor fg, GColor tc) {
   char label[12], spec[24];
   int n = 0;
   while (n < 8 && item_at(c->items, n, label, sizeof label, spec, sizeof spec)) n++;
   if (!n) return;
+  // Standing tall: an hour a row, its time, its sky and its temperature.
+  if (c->size == SZ_V3 || c->size == SZ_V4) {
+    int rows = (bottom - top) / HOUR_ROW;
+    if (rows > n) rows = n;
+    if (rows > 4) rows = 4;   // the next few hours, with room between them
+    int rh = (bottom - top) / (rows ? rows : 1);
+    if (rh > HOUR_ROW + 10) rh = HOUR_ROW + 10;
+    int y0 = top + (bottom - top - rows * rh) / 2;
+    char t[8];
+    for (int k = 0; k < rows; k++) {
+      item_at(c->items, k, label, sizeof label, spec, sizeof spec);
+      int temp = 0, cond = WX_GENERIC, moon = -1;
+      const char *p = num(spec, &temp);
+      p = num(p, &cond);
+      num(p, &moon);
+      snprintf(t, sizeof t, "%d\u00b0", temp);
+      int ry = y0 + k * rh, cy = ry + rh / 2;
+      GRect span = geom_content(rc, cy - 12, 24, PAD);
+      // The sky, and beside it the hour over its temperature: narrow enough for a round face's
+      // edge column, the block in the middle of the row.
+      int x = span.origin.x, w = span.size.w;
+      if (w < 52) continue;   // the round edge's last rows: no room for a whole hour
+      int bw = 26 + 2 + 28, bx = x + (w > bw ? (w - bw) / 2 : 0);
+      wx_draw(ctx, cond, moon, GPoint(bx + 13, cy), 12);
+      int tx = bx + 28, tw = x + w - tx + 4;
+      text(ctx, label, FONT_KEY_GOTHIC_14_BOLD, GRect(tx, cy - 12 - font_dy(FONT_KEY_GOTHIC_14_BOLD), tw, 18), GTextAlignmentLeft, tc);
+      graphics_context_set_text_color(ctx, fg);
+      graphics_draw_text(ctx, t, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(tx, cy + 1 - font_dy(FONT_KEY_GOTHIC_18_BOLD), tw, 24), GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+    }
+    return;
+  }
   bool one_row = c->size == SZ_S || c->size == SZ_T;
   int y = top;
   if (!one_row && c->title[0]) { line_scroll(ctx, rc, y + 1, c->title, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, tc, 0); y += HEADER_H; }
@@ -1133,7 +1281,14 @@ static void draw_rich(GContext *ctx, GRect rc, const Card *c, int top, int botto
   if (c->body[0]) para(ctx, rc, y + 2, bottom, c->body, (sz == SZ_FULL || sz == SZ_L) && y < (top + bottom) / 2 ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14, fg);
 }
 
+static void draw_card0(GContext *ctx, Card *c);
+#define TALL_NEED (DISC_R * 2 + 6 + 17 + 6 + 2 * 16)   // disc, value, two lines of label (measure.js)
 static void draw_card(GContext *ctx, Card *c) {
+  s_inset = 0;
+  draw_card0(ctx, c);
+  s_inset = 0;
+}
+static void draw_card0(GContext *ctx, Card *c) {
 #ifdef LAB_TRACE
   s_tr_id = c->id;
 #endif
@@ -1181,11 +1336,15 @@ static void draw_card(GContext *ctx, Card *c) {
       x = span.origin.x;
       int w = (span.origin.x + span.size.w - x) / 2;
       for (int k = 0; k < 2; k++)
-        if (item_at(c->items, k, left, sizeof left, right, sizeof right))
+        if (item_at(c->items, k, left, sizeof left, right, sizeof right)) {
           metric(ctx, GRect(x + k * w, mid - 14, w - 2, 30), left, right, FONT_KEY_GOTHIC_18_BOLD, fg, tc, GTextAlignmentLeft);
+          if (c->viz[0] == VZ_PROGRESS) vz_bar(ctx, x + k * w, mid, w - 10, c->viz[1 + k], accent, fg);
+        }
       return;
     }
     const char *a = c->title, *b = c->body;
+    bool marg = sz == SZ_S && c->kind == KIND_TEXT && vz_margin(c);
+    if (marg) { s_inset = VZ_MARGIN; vz_draw_margin(ctx, rc, c, mid - 13, mid + 15, accent, fg); }
     if (c->kind != KIND_TEXT && c->kind != KIND_RICH && item_at(c->items, 0, left, sizeof left, right, sizeof right)) {
       if (c->kind == KIND_METRICS) { a = left; b = right; }
       else { b = left; }
@@ -1196,7 +1355,7 @@ static void draw_card(GContext *ctx, Card *c) {
       line(ctx, rc, mid - 13, a, FONT_KEY_GOTHIC_14_BOLD, GTextAlignmentLeft, tc, x);
       if (c->kind == KIND_LIST && right[0]) {
         // The item's value on the right, its name in what is left of the row.
-        GRect span = geom_content(rc, mid + 2, 13, PAD);
+        GRect span = tbox(rc, mid + 2, 13);
         GSize rs = graphics_text_layout_get_content_size(right, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                                                          GRect(0, 0, span.size.w / 2, 22), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
         int rx = span.origin.x + span.size.w - rs.w - 1;
@@ -1209,12 +1368,19 @@ static void draw_card(GContext *ctx, Card *c) {
     return;
   }
 
-  // Quadrant: disc on top, a big value, its label.
-  if (sz == SZ_Q && c->kind != KIND_LIST) {
+  // Quadrant, or a value standing tall: disc on top (the sky itself for the weather, a ring round
+  // it for a countdown), a big value, its label.
+  bool tall = (sz == SZ_V3 || sz == SZ_V4) && c->kind == KIND_TEXT && c->viz[0] == VZ_GLANCE;
+  if ((sz == SZ_Q && c->kind != KIND_LIST) || tall) {
     const char *val = c->body, *lab = c->title;
+    if (tall && bottom - top > TALL_NEED) top += (bottom - top - TALL_NEED) / 2;   // the block in the middle
     if (c->kind == KIND_METRICS && item_at(c->items, 0, left, sizeof left, right, sizeof right)) { val = right; lab = left; }
     GRect row = geom_content(rc, top, DISC_R * 2, PAD);
-    if (c->icon) icon_disc(ctx, c->icon, GPoint(row.origin.x + row.size.w / 2, top + DISC_R), DISC_R, accent);
+    GPoint dc = GPoint(row.origin.x + row.size.w / 2, top + DISC_R);
+    bool glance = c->viz[0] == VZ_GLANCE;
+    if (glance && c->viz[1] != 255) vz_ring(ctx, dc, DISC_R + 3, c->viz[1], accent, fg);
+    if (glance && c->viz[2]) wx_draw(ctx, c->viz[2] - 1, c->viz[3] == 255 ? -1 : c->viz[3] * 2, dc, DISC_R);
+    else if (c->icon) icon_disc(ctx, c->icon, dc, DISC_R, accent);
     int y = line(ctx, rc, top + DISC_R * 2 + 6, val, FONT_KEY_GOTHIC_24_BOLD, GTextAlignmentCenter, fg, 0);
     para(ctx, rc, y + 6, bottom, lab, FONT_KEY_GOTHIC_14, tc);
     return;
@@ -1235,6 +1401,9 @@ static void draw_card(GContext *ctx, Card *c) {
       GRect span = geom_content(rc, ry, font_h(vf) + 14, PAD);
       int w = span.size.w / cols;
       metric(ctx, GRect(span.origin.x + (k % cols) * w, ry, w - 2, rh), left, right, vf, fg, tc, GTextAlignmentLeft);
+      int by = ry + font_h(vf) + 1;
+      if (c->viz[0] == VZ_PROGRESS && k < VIZ_LEN - 1)
+        vz_bar(ctx, span.origin.x + (k % cols) * w, by, w - 10, c->viz[1 + k], accent, fg);
     }
     return;
   }
@@ -1245,19 +1414,26 @@ static void draw_card(GContext *ctx, Card *c) {
   y += 7;
   if (c->kind == KIND_TEXT) {
     const char *font = (full || sz == SZ_L) ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_18;
+    if (vz_margin(c)) { s_inset = VZ_MARGIN; vz_draw_margin(ctx, rc, c, y, bottom, accent, fg); }
     para(ctx, rc, y, bottom, c->body, font, fg);
     return;
   }
+  // A calendar: its rows on a timeline down the margin.
+  bool agenda = c->kind == KIND_LIST && c->viz[0] == VZ_AGENDA;
+  int cy[8], nrow = 0, row_h = narrow ? 34 : 21;
+  if (agenda) s_inset = VZ_MARGIN;
   for (int k = 0; k < 8; k++) {
     if (!item_at(c->items, k, left, sizeof left, right, sizeof right)) break;
     if (narrow) {
       if (y + 30 > bottom) break;
+      cy[nrow++] = y + 12;
       line(ctx, rc, y, left, FONT_KEY_GOTHIC_14, GTextAlignmentLeft, tc, 0);
       line(ctx, rc, y + 13, right, FONT_KEY_GOTHIC_18_BOLD, GTextAlignmentLeft, fg, 0);
       y += 34;
     } else {
       if (y + 13 > bottom) break;
-      GRect span = geom_content(rc, y, 13, PAD);
+      cy[nrow++] = y + 6;
+      GRect span = tbox(rc, y, 13);
       GSize rs = graphics_text_layout_get_content_size(right, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                                                        GRect(0, 0, span.size.w / 2, 22), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
       text(ctx, right, FONT_KEY_GOTHIC_18_BOLD, GRect(span.origin.x + span.size.w - rs.w - 1, y - 6, rs.w + 2, 24), GTextAlignmentRight, tc);
@@ -1265,6 +1441,7 @@ static void draw_card(GContext *ctx, Card *c) {
       y += 21;
     }
   }
+  if (agenda) vz_agenda(ctx, rc, c, cy, nrow, row_h, accent, fg);
 }
 
 // ---- Rail ------------------------------------------------------------------------------

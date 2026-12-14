@@ -32,8 +32,19 @@ function screen(k) {
     var t = text.fitBytes(words(1 + Math.floor(rnd() * 5)), 31);
     var b = rnd() < 0.3 ? words(1) : words(2 + Math.floor(rnd() * 16));
     if (z === SIZE.Q && rnd() < 0.7) b = pick(['33°', '45m', '10:50pm', '12k', 'now', '8:40']);
-    cards.push({ id: id++, kind: KIND.TEXT, size: z, col: col, row: row, icon: 1, color: P.COLOR.cerulean, title: t,
-                 body: text.fitBytes(b, 255), items: '' });
+    var c = { id: id++, kind: KIND.TEXT, size: z, col: col, row: row, icon: 1, color: P.COLOR.cerulean, title: t,
+              body: text.fitBytes(b, 255), items: '' };
+    // Pictures: one down the margin, or a value standing tall with its ring or the sky.
+    var r = rnd();
+    if (r < 0.15) c.vz = { approach: { fill: rnd(), live: rnd() < 0.3 } };
+    else if (r < 0.22) c.vz = { sun: rnd() };
+    else if (r < 0.28) c.vz = { moon: Math.floor(rnd() * 360) };
+    if ((z === SIZE.V3 || z === SIZE.V4 || z === SIZE.Q) && rnd() < 0.5) {
+      c.body = pick(['33°', '45m', '10:50pm', '12k', 'now', '8:40']);
+      c.vizGlance = true;
+      c.vz = rnd() < 0.5 ? { ring: rnd() } : { wx: { cond: Math.floor(rnd() * 9), moon: -1 } };
+    }
+    cards.push(c);
   }
   if (k % 9 === 0) cards = [{ id: 1, kind: KIND.TEXT, size: SIZE.FULL, col: 0, row: 0, icon: 1, color: P.COLOR.cerulean,
                               title: text.fitBytes(words(3), 31), body: text.fitBytes(words(30), 255), items: '' }];
