@@ -63,6 +63,11 @@ server. Bring your own API keys.
   its answer back into *About you* (up to 4000 characters) and every AI the face uses gets it.
   For more than a one-off copy, connect your assistant to the relay (*Your assistant* in settings):
   it keeps what it knows about your day up to date on a schedule.
+  *Use the connector* turns it off without losing the link or what it stored. While it's off (or
+  never set up), your signed-in Gemini account is the one that keeps the face informed: the phone asks
+  it what matters in the next 48 hours (Gmail, Calendar, Keep, Tasks, saved info) every check-in
+  interval, sooner when you go somewhere else, and right away when you shake for new cards. Its
+  answers stay on the phone, apart from the relay's.
 - At your desk or at home, a **planner** works out what's next from your calendar, your places and
   your "About you" text: e.g. *leave at 2:50 for school*. The face then shows the route on a little
   Google map (with your Maps key; a drawn route without one) coloured by traffic, the drive time, and the weather for the hour you'll be out. The model only

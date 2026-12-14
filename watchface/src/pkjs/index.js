@@ -1001,10 +1001,11 @@ function render(force) {
   sendAlts(cardNames(layout), force);
 }
 
-// The relay (knowledge.js): tell it what the watch shows (and, if you allow it, roughly where you
-// are), take what your assistant has learned since, and show it.
+// What your assistant knows (knowledge.js): with the connector on, tell the relay what the watch
+// shows (and, if you allow it, roughly where you are) and take what your assistant has learned
+// since; with it off or not set up, ask your signed-in Gemini account when it's time. Then show it.
 function syncRelay(force) {
-  if (!knowledge.on()) return Promise.resolve(false);
+  if (!knowledge.source()) return force ? Promise.reject(new Error('Make a connector link, or sign in to your Gemini account')) : Promise.resolve(false);
   var cards = [];
   try { cards = (JSON.parse(S.lastLayout || '{}').cards || []).map(function (c) { return { title: c.title, body: c.body, about: c.about || '' }; }); } catch (e) {}
   var ctx = S.decision.ctx, named = S.plan2 && S.plan2.plan && S.plan2.plan.situation;
@@ -1120,7 +1121,7 @@ function beat(force) {
   }).then(function () {
     render();
     sendHb();
-    syncRelay(false);
+    syncRelay(false).catch(function (e) { log('knowledge: ' + e.message); });
   }).catch(function (e) {
     log('beat failed: ' + (e && e.message));
   }).then(function () {
@@ -1228,7 +1229,8 @@ function onEvent(evt, arg, payload) {
       planState().why = { fresh: true, previous: screenNow() };
       feed.forget(true);
       if (S.trip) S.trip.at = 0;
-      if (settings().demo) { S.demoIndex++; showDemo(true); } else { beat(true); maybeFeed(true); }
+      if (settings().demo) { S.demoIndex++; showDemo(true); }
+      else { beat(true); maybeFeed(true); if (knowledge.source() === 'gemini') syncRelay(true).catch(function (e) { log('knowledge: ' + e.message); }); }
       break;
     case P.EVT.DISMISS: {
       var ids = {};
@@ -1313,6 +1315,11 @@ function applySettings(prev) {
   composer.setCountdown(power.resolve(s).countdown);
   sendCfg();
   sendRail(true);
+  // The connector switched (or your Gemini sign-in changed): what the face knows comes from elsewhere now.
+  if (prev.relayOn !== s.relayOn || prev.myGemini !== s.myGemini) {
+    render();
+    syncRelay(false).catch(function (e) { log('knowledge: ' + e.message); });
+  }
   if (s.demo && !prev.demo) startDemo();
   if (!s.demo && prev.demo) { stopDemo(); S.lastLayout = ''; render(true); }
   if (!s.demo) { S.lastLayout = ''; render(true); }

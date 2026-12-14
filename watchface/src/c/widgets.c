@@ -53,8 +53,9 @@ static GDrawCommandImage *ts_image(int id, int size) {
   return *slot;
 }
 
-// TimeStyle's colouring: on a light rail the icons are white with dark outlines; on a dark one,
-// outlines in the text colour over the rail's own colour.
+// TimeStyle's colouring: white icons with dark outlines, on any rail and any face, so they read as
+// little white stickers whatever colour is under them (outlines in the rail's text colour let a
+// dark rail show through them, which looked hollow).
 typedef struct { GColor fill, stroke; } Ink;
 static bool recolor_it(GDrawCommand *c, uint32_t i, void *ctx) {
   Ink *ink = ctx;
@@ -64,8 +65,8 @@ static bool recolor_it(GDrawCommand *c, uint32_t i, void *ctx) {
 }
 
 static Ink ink_for(GColor text, GColor under) {
-  bool dark_text = gcolor_equal(text, GColorBlack);
-  return (Ink){ dark_text ? GColorWhite : under, text };
+  (void)text; (void)under;
+  return (Ink){ GColorWhite, GColorBlack };
 }
 
 // Draws TimeStyle icon `id` with its top-left at p.

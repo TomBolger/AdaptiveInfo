@@ -51,6 +51,7 @@ var DEFAULTS = {
   voiceOn: false,          // "Speak to the agent?" in the shake menu (dictation, experimental)
   agentDailyLimit: 120,
   composer: true,          // your AI lays out the screen (composer.js); off: the rules do
+  relayOn: true,           // use the connector (relay) when one is set up; off: ask your Gemini account instead
   graphhopperKey: '',
   mapsKey: '',             // Google Maps Platform (Routes + Geocoding): traffic on trip cards
   places: '',              // 'Name: address' per line

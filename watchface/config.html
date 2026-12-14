@@ -277,6 +277,10 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
     <input type="text" id="relayUrl" placeholder="https://adaptiveinfo-relay.tombolger.workers.dev" autocomplete="off" spellcheck="false">
     <p class="hint">Leave it as it is unless you run your own relay (see relay/README.md in the repository). Nothing is sent until you make a link below.</p>
   </div>
+  <div class="row"><label for="relayOn"><b>Use the connector</b></label><input type="checkbox" id="relayOn"></div>
+  <p class="hint">Off keeps the relay address, your links and what it stored; on again picks up where it was. While it's off or
+    not set up, the face asks your signed-in Gemini account instead (Your Gemini account, below): every check-in interval, sooner
+    when you go somewhere else, and right away when you shake for new cards.</p>
   <div class="row"><label for="relayShare">Also tell it roughly where I am and what I'm doing (home, work, driving…)</label><input type="checkbox" id="relayShare"></div>
   <div class="stack">
     <span><button class="ghost" id="relayConnector">Make a connector link</button> <button class="ghost" id="relaySync">Check now</button></span>
@@ -411,7 +415,7 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'checkinMin', 'relayUrl', 'relayShare', 'composer'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'checkinMin', 'relayUrl', 'relayShare', 'composer', 'relayOn'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -927,15 +931,21 @@ var DOC_PROMPT = [
 ].join('\n');
 el('docPrompt').value = DOC_PROMPT;
 function ago(t) { if (!t) return 'never'; var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; }
+var lastRelay = null;
 function renderRelay(r) {
   if (!r) return;
-  var t = !r.on ? (r.url ? 'Not connected: make a connector link to start.' : 'Set the relay address to start.') : 'Last check ' + ago(r.lastSync) + ' · ' + (r.items || []).length + ' items, ' + (r.notes || []).length + ' notes';
-  if (r.on && r.error) t += ' · problem: ' + r.error;
+  lastRelay = r;
+  el('relayWipe').textContent = r.source === 'gemini' ? 'Delete what Gemini told the face' : 'Delete everything on the relay';
+  var gem = r.source === 'gemini';
+  var off = r.configured && !r.relayOn ? 'Connector off' : !r.url ? 'No relay address' : 'No connector link yet';
+  var t = !r.source ? off + (r.gemini === 'off' ? '. Turn on Your Gemini account below, or make a connector link.' : '. Your Gemini account needs signing in again (below).')
+    : (gem ? off + ': asking your Gemini account. ' : '') + 'Last check ' + ago(r.lastSync) + ' · ' + (r.items || []).length + ' items, ' + (r.notes || []).length + ' notes';
+  if (r.source && r.error) t += ' · problem: ' + r.error;
   if (r.job && r.job.pending) t = 'Working…';
   else if (r.job && r.job.error) t += ' · ' + r.job.error;
   if (r.connector) { el('relayLinkBox').style.display = 'block'; el('relayLink').value = r.connector; el('relayIngest').value = r.ingest || ''; }
   var last = (r.syncs || [])[0];
-  if (r.on && last) t += ' · last from ' + (last.by || 'your assistant') + ' ' + ago(last.at) + (last.same ? ' (no change)' : ' (' + (last.saved || 0) + ' saved' + (last.errors && last.errors.length ? ', ' + last.errors.length + ' problems: ' + last.errors[0] : '') + ')') +
+  if (r.source && last) t += ' · last from ' + (last.by || 'your assistant') + ' ' + ago(last.at) + (last.same ? ' (no change)' : ' (' + (last.saved || 0) + ' saved' + (last.errors && last.errors.length ? ', ' + last.errors.length + ' problems: ' + last.errors[0] : '') + ')') +
     (last.coverage ? ' · ' + Object.keys(last.coverage).map(function (k) { return k + ' ' + last.coverage[k]; }).join(', ') : '');
   el('relayState').textContent = t;
   var act = r.active || [];
@@ -971,8 +981,12 @@ el('relayConnector').onclick = function () {
   if (el('relayLink').value && !confirm('Make a new link? The one your assistant has now will stop working.')) return;
   relayDo({ action: 'connector' });
 };
+el('relayOn').addEventListener('change', function () { setTimeout(loadRelay, 600); });
 el('relaySync').onclick = function () { relayDo({ action: 'sync' }); };
-el('relayWipe').onclick = function () { if (confirm('Delete everything your assistant stored for this watch, and its connector link?')) relayDo({ action: 'wipe' }); };
+el('relayWipe').onclick = function () {
+  var gem = lastRelay && lastRelay.source === 'gemini';
+  if (confirm(gem ? 'Delete what your Gemini account has told the face? (Kept on this phone only.)' : 'Delete everything your assistant stored for this watch, and its connector link?')) relayDo({ action: 'wipe' });
+};
 function copyFrom(id) {
   var box = el(id); box.select();
   try { document.execCommand('copy'); el('relayCopied').textContent = 'Copied'; } catch (e) { el('relayCopied').textContent = 'Select and copy it'; }
