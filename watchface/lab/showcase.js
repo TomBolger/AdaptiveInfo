@@ -49,13 +49,26 @@ var steps = C.card({ id: 63, kind: P.KIND.METRICS, size: SIZE.S, icon: P.ICON.ST
                      items: 'steps today\t6,240\ncadence\t104 spm', prio: 6 });
 steps.vz = { progress: [0.62, 0.87] };
 
+// An event hours away (the screen a far "Next" used to take two rows of words for), packed as the
+// composer's plan would have it.
+var far = C.build({ ctx: P.CTX.WALK, now: now, twelveHour: true, weather: null, ratings: {},
+                    events: [{ id: 'z', title: 'Zoe Pickup', location: 'Roosevelt Elementary, Spokane', start: now + 5 * H, end: now + 5.5 * H }] })
+  .filter(function (c) { return c.rate === 'next'; })[0];
+far.id = 71;
+var CM = require('../src/pkjs/composer');
+var pair = [far, wx];
+var packed = C.arrange({ ctx: P.CTX.HOME, now: now, platform: platform, plan: { cards: pair.map(function (c) { return { ref: CM.ref(c) }; }),
+                         offered: pair.map(CM.ref) } }, pair).cards;
+
 var screens = [
   { name: 'agenda M + sky Q + countdown Q', cards: [at(cal, SIZE.M, 0, 0), at(wx, SIZE.Q, 0, 2), at(one, SIZE.Q, 1, 2)] },
   { name: 'agenda L + approach S', cards: [at(cal, SIZE.L, 0, 0), at(one, SIZE.S, 0, 3, 1)] },
   { name: 'tall: hours, agenda, countdown', cards: [at(wx, SIZE.V4, 0, 0, 1), at(cal, SIZE.V4, 1, 0)] },
   { name: 'tall: sky, bedtime ring + approach S', cards: [at(wx, SIZE.V3, 0, 0, 0), at(bed, SIZE.V3, 1, 0), at(one, SIZE.S, 0, 3)] },
   { name: 'margins: approach, sun, moon, steps', cards: [at(one, SIZE.S, 0, 0, 1), at(gold, SIZE.S, 0, 1), at(moon, SIZE.M, 0, 2)] },
-  { name: 'hourly M + steps S + agenda M', cards: [at(wx, SIZE.M, 0, 0), at(steps, SIZE.S, 0, 2), at(cal, SIZE.S, 0, 3)] }
+  { name: 'hourly M + steps S + agenda M', cards: [at(wx, SIZE.M, 0, 0), at(steps, SIZE.S, 0, 2), at(cal, SIZE.S, 0, 3)] },
+  { name: 'sky S + approach S + sun S', cards: [at(wx, SIZE.S, 0, 0), at(far, SIZE.S, 0, 1), at(gold, SIZE.S, 0, 2), at(moon, SIZE.S, 0, 3)] },
+  { name: 'packed: next in 5h + the sky', cards: packed }
 ];
 
 fs.mkdirSync(OUT, { recursive: true });

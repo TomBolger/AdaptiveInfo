@@ -72,6 +72,8 @@ function forms(c, z) {
     var kept = parts.slice(0, n).join('');
     out.push({ d: Object.assign({}, c, base, { body: kept.replace(/\s*[·,;]\s*$/, '').trim() }), info: 0.6 + 0.4 * kept.length / body.length });
   }
+  // An hour-by-hour forecast in one row is only its first line: the hours are left off.
+  if (c.kind === KIND.HOURLY) out.forEach(function (f) { f.info *= 0.7; });
   return tall.concat(out);
 }
 // "a · b · c", "a, b" or "One. Two." into its parts, each with its separator.

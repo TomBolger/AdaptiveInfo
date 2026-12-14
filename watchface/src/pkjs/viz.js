@@ -11,14 +11,16 @@
 //   vz.progress [0..1, ...]    metrics: a bar under each value
 //   vz.sun      0..1           the sun's height, for golden hour and sunset
 //   vz.moon     0..360         the moon's elongation (its phase), for moon and meteor cards
+//   (vz.wx in one row: the sky drawn at the right end of the row, beside the words)
 //
 // Bytes: [type, ...]; 0 or none: no picture.
 
 var P = require('./protocol');
 var KIND = P.KIND, SIZE = P.SIZE;
 
-var VZ = { AGENDA: 1, APPROACH: 2, GLANCE: 3, PROGRESS: 4, SUN: 5, MOON: 6 };
+var VZ = { AGENDA: 1, APPROACH: 2, GLANCE: 3, PROGRESS: 4, SUN: 5, MOON: 6, SKY: 7 };
 var MARGIN = 12;   // px the margin pictures take from the words beside them (ui.c's VZ_MARGIN)
+var SKY_W = 30;    // px the sky takes from the right end of a one-row card (ui.c's VZ_SKY_W)
 
 function b8(f) { return Math.max(0, Math.min(255, Math.round(f * 255))); }
 function narrowSize(z) { return z === SIZE.T || z === SIZE.Q || z === SIZE.V3 || z === SIZE.V4; }
@@ -45,6 +47,7 @@ function pick(c, z) {
   if (vz.approach) return { type: VZ.APPROACH, bytes: [VZ.APPROACH, b8(vz.approach.fill), vz.approach.live ? 1 : 0] };
   if (vz.moon != null) return { type: VZ.MOON, bytes: [VZ.MOON, Math.round(((vz.moon % 360) + 360) % 360 / 2)] };
   if (vz.sun != null) return { type: VZ.SUN, bytes: [VZ.SUN, b8(vz.sun)] };
+  if (vz.wx && z === SIZE.S) return { type: VZ.SKY, bytes: [VZ.SKY, vz.wx.cond + 1, vz.wx.moon != null && vz.wx.moon >= 0 ? Math.round(vz.wx.moon / 2) : 255] };
   return null;
 }
 
@@ -54,6 +57,9 @@ function margin(c, z) {
   return p && (p.type === VZ.AGENDA || p.type === VZ.APPROACH || p.type === VZ.SUN || p.type === VZ.MOON) ? MARGIN : 0;
 }
 
+// Room it takes from the right end of the words (px).
+function right(c, z) { var p = pick(c, z); return p && p.type === VZ.SKY ? SKY_W : 0; }
+
 function bytes(c) { var p = pick(c, c.size); return p ? p.bytes : null; }
 
-module.exports = { VZ: VZ, MARGIN: MARGIN, pick: pick, margin: margin, bytes: bytes, narrowSize: narrowSize };
+module.exports = { VZ: VZ, MARGIN: MARGIN, SKY_W: SKY_W, pick: pick, margin: margin, right: right, bytes: bytes, narrowSize: narrowSize };

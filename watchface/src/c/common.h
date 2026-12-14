@@ -82,8 +82,9 @@ enum {
 #define VIZ_LEN 8
 // Card pictures (src/pkjs/viz.js): a calendar's timeline, one event's approach, a value's ring or
 // the sky, metrics' bars, the sun's height, the moon's phase.
-enum { VZ_NONE = 0, VZ_AGENDA = 1, VZ_APPROACH = 2, VZ_GLANCE = 3, VZ_PROGRESS = 4, VZ_SUN = 5, VZ_MOON = 6 };
+enum { VZ_NONE = 0, VZ_AGENDA = 1, VZ_APPROACH = 2, VZ_GLANCE = 3, VZ_PROGRESS = 4, VZ_SUN = 5, VZ_MOON = 6, VZ_SKY = 7 };
 #define VZ_MARGIN 12   // px the margin pictures take from the words beside them
+#define VZ_SKY_W 30    // px the sky takes from the right end of a one-row card (viz.js SKY_W)
 #define MAP_MAX 4096
 #define MAX_ALTS 8          // the cards on screen, for "Dismiss a card?"
 

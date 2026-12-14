@@ -146,3 +146,31 @@ test('generic advice is filler, and the desk leaves filler ideas out', () => {
   assert.ok(!desk.some(c => /^idea\./.test(c.rate)), 'no walk or lunch nudges at the desk');
   assert.match(feed.SYSTEM, /Generic advice/);
 });
+
+test('one card per weather story: fog in the sky, a fog advisory and a foggy idea are one weather card', () => {
+  const now = at(9);
+  const sky = C.card({ rate: 'weather', id: C.ID.WEATHER, kind: P.KIND.HOURLY, size: P.SIZE.M, icon: P.ICON.CLOUD, color: P.COLOR.cerulean,
+                       title: '39° Fog', body: 'H 42° L 33°', items: 'Now\t39 1 -1\n10a\t40 1 -1\n11a\t41 1 -1', prio: 5.5 });
+  sky.vz = { wx: { cond: 1, moon: -1 } };
+  const idea = C.card({ rate: 'composer', id: 80, size: P.SIZE.M, icon: P.ICON.SPARK, color: P.COLOR.purple, title: 'Foggy morning', body: 'Leave 10 min early for pickup', prio: 7 });
+  let out = C.mergeRelated([sky, idea]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].rate, 'weather');
+  assert.equal(out[0].kind, P.KIND.HOURLY);   // keeps its hours and its picture
+  assert.ok(out[0].vz && out[0].vz.wx);
+  assert.match(out[0].body, /Leave 10 min early/);
+  assert.ok(out[0].prio > 7);
+  // An alert names the card.
+  const alert = C.card({ rate: 'sig.alert', id: 50, size: P.SIZE.M, icon: P.ICON.ALERT || P.ICON.CLOUD, color: P.COLOR.red, title: 'Dense Fog Advisory', body: 'Until 11am', prio: 9 });
+  out = C.mergeRelated([sky, alert, idea]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].title, '39° Dense Fog Advisory');
+  assert.match(out[0].body, /^Until 11am/);
+  // An idea that only mentions the weather in passing is its own story.
+  const gym = C.card({ rate: 'composer', id: 81, size: P.SIZE.M, icon: P.ICON.SPARK, color: P.COLOR.purple, title: 'Climbing gym open late', body: 'Indoor option if the fog stays', prio: 6 });
+  assert.equal(C.mergeRelated([sky, gym]).length, 2);
+  // A clear sky has no story to merge.
+  const clear = Object.assign({}, sky, { title: '45° Clear' });
+  assert.equal(C.mergeRelated([clear, idea]).length, 2);
+  void now;
+});

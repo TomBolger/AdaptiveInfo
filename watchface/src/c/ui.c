@@ -615,11 +615,11 @@ static int font_h(const char *font) {
 
 // A picture down the margin (a calendar's timeline, an event's approach, the sun, the moon) takes
 // this much from the words beside it while they're drawn (src/pkjs/measure.js's inset).
-static int s_inset;
+static int s_inset, s_rinset;   // and from the right end of a row (the sky in a one-row card)
 static GRect tbox(GRect rc, int y, int h) {
   GRect c = geom_content(rc, y, h, PAD);
   c.origin.x += s_inset;
-  c.size.w -= s_inset;
+  c.size.w -= s_inset + s_rinset;
   if (c.size.w < 0) c.size.w = 0;
   return c;
 }
@@ -997,18 +997,18 @@ static void vz_sun(GContext *ctx, GRect rc, const Card *c, int y0, int y1, GColo
   int hz = y1 - 2, x = vz_x(rc, hz);
   graphics_context_set_fill_color(ctx, fg);
   graphics_fill_rect(ctx, GRect(x - 5, hz, 11, 1), 0, GCornerNone);
-  int sy = hz - 4 - (hz - 4 - y0 - 4) * c->viz[1] / 255;
-  vz_track(ctx, rc, y0 + 2, hz - 1, fg, true);
+  int sy = hz - 4 - (hz - 4 - y0) * c->viz[1] / 255;
+  vz_track(ctx, rc, y0, hz - 1, fg, true);
   graphics_context_set_fill_color(ctx, GColorChromeYellow);
   graphics_fill_circle(ctx, GPoint(vz_x(rc, sy), sy), 4);
 }
 
 static void vz_moon(GContext *ctx, GRect rc, const Card *c, int y0, GColor fg) {
-  int y = y0 + 6;
+  int y = y0;
   moon_draw(ctx, GPoint(vz_x(rc, y), y), 5, c->viz[1] * 2, fg);
 }
 
-// The margin picture for a card of words, beside rows y0..y1.
+// The margin picture for a card of words, from y0 (the middle of its first line) down to y1.
 static bool vz_margin(const Card *c) {
   return c->viz[0] == VZ_APPROACH || c->viz[0] == VZ_SUN || c->viz[0] == VZ_MOON;
 }
@@ -1284,9 +1284,9 @@ static void draw_rich(GContext *ctx, GRect rc, const Card *c, int top, int botto
 static void draw_card0(GContext *ctx, Card *c);
 #define TALL_NEED (DISC_R * 2 + 6 + 17 + 6 + 2 * 16)   // disc, value, two lines of label (measure.js)
 static void draw_card(GContext *ctx, Card *c) {
-  s_inset = 0;
+  s_inset = s_rinset = 0;
   draw_card0(ctx, c);
-  s_inset = 0;
+  s_inset = s_rinset = 0;
 }
 static void draw_card0(GContext *ctx, Card *c) {
 #ifdef LAB_TRACE
@@ -1344,7 +1344,14 @@ static void draw_card0(GContext *ctx, Card *c) {
     }
     const char *a = c->title, *b = c->body;
     bool marg = sz == SZ_S && c->kind == KIND_TEXT && vz_margin(c);
-    if (marg) { s_inset = VZ_MARGIN; vz_draw_margin(ctx, rc, c, mid - 13, mid + 15, accent, fg); }
+    // The picture starts level with the middle of the first line, so its arrow points at the words.
+    if (marg) { s_inset = VZ_MARGIN; vz_draw_margin(ctx, rc, c, mid - 13 + (font_h(FONT_KEY_GOTHIC_14_BOLD) + 1) / 2, mid + 15, accent, fg); }
+    // The sky at the right end of the row, beside the temperature.
+    if (sz == SZ_S && c->kind == KIND_TEXT && c->viz[0] == VZ_SKY) {
+      GRect span = geom_content(rc, mid - 13, 30, PAD);
+      s_rinset = VZ_SKY_W;
+      wx_draw(ctx, c->viz[1] - 1, c->viz[2] == 255 ? -1 : c->viz[2] * 2, GPoint(span.origin.x + span.size.w - 15, mid + 1), 12);
+    }
     if (c->kind != KIND_TEXT && c->kind != KIND_RICH && item_at(c->items, 0, left, sizeof left, right, sizeof right)) {
       if (c->kind == KIND_METRICS) { a = left; b = right; }
       else { b = left; }
@@ -1414,7 +1421,7 @@ static void draw_card0(GContext *ctx, Card *c) {
   y += 7;
   if (c->kind == KIND_TEXT) {
     const char *font = (full || sz == SZ_L) ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_18;
-    if (vz_margin(c)) { s_inset = VZ_MARGIN; vz_draw_margin(ctx, rc, c, y, bottom, accent, fg); }
+    if (vz_margin(c)) { s_inset = VZ_MARGIN; vz_draw_margin(ctx, rc, c, y + (font_h(font) + 1) / 2, bottom, accent, fg); }
     para(ctx, rc, y, bottom, c->body, font, fg);
     return;
   }

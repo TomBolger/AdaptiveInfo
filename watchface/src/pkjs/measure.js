@@ -157,12 +157,12 @@ function part(name, text, need, room, how) {
 }
 
 // Room a picture in the margin takes from the words of the part being measured (ui.c's s_inset).
-var inset = 0;
+var inset = 0, rinset = 0;   // and from the right end of a row (the sky in a one-row weather card)
 
 // A single line at row y (ui.c's line / line_scroll).
 function oneLine(g, rc, y, text, font, how, x0) {
   var c = content(g, rc, y, fontH(font), PAD);
-  c = { x: c.x + inset, w: c.w - inset };
+  c = { x: c.x + inset, w: c.w - inset - rinset };
   var w = c.w - (x0 && x0 > c.x ? x0 - c.x : 0);
   return part('line', text, width(text, font), w, how);
 }
@@ -190,8 +190,8 @@ function itemsOf(c) { return String(c.items || '').split('\n').filter(Boolean).m
 // can't read at a glance) }. Cards the measure doesn't model in detail (maps, the driving view,
 // hourly forecasts, metrics, lists) are judged by rows.
 function card(c, size, col, row, platform) {
-  inset = 0;
-  try { return card0(c, size, col, row, platform); } finally { inset = 0; }
+  inset = rinset = 0;
+  try { return card0(c, size, col, row, platform); } finally { inset = rinset = 0; }
 }
 var HOUR_ROW = 28;
 var TALL_NEED = DISC_R * 2 + 6 + 17 + 6 + 2 * 16;   // ui.c's draw_hourly, standing: an hour a row
@@ -223,6 +223,7 @@ function card0(c, size, col, row, platform) {
   if (size === SIZE.T || size === SIZE.S) {
     var a = title, b = body, x0 = 0;
     inset = margin;
+    if (size === SIZE.S && kind === KIND.TEXT) rinset = viz.right(c, size);
     if (kind !== KIND.TEXT && kind !== KIND.RICH && items.length) { if (kind === KIND.METRICS) { a = items[0][0]; b = items[0][1]; } else b = items[0][0]; }
     if (size === SIZE.T || !a) {
       parts.push(oneLine(g, rc, mid - 7, b || a, F18B, 'scroll', x0));

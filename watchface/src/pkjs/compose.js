@@ -208,6 +208,7 @@ function nextEventCard(events, now, twelve) {
   var title = live ? 'Now · until ' + clock(e.end, twelve) : 'Next · ' + until(e.start, now);
   var c = card({ rate: 'next', id: ID.NEXT, size: SIZE.S, icon: ICON.CALENDAR, color: COLOR.folly, title: title,
                 body: e.title + (text.placeName(e.location) ? ' · ' + text.placeName(e.location) : ''), prio: eventScore(e, now) });
+  if (c.body !== e.title) c.line = e.title;   // in one row, what it is; the place where there's room
   if (!dayWord(e.start, now)) glanceOf(c, live ? 'now' : untilShort(e.start, now), e.title);
   c.vz = eventViz(e, now);
   return about(c, e);
@@ -637,16 +638,27 @@ function dedupe(cards, events, now) {
 // more useful than either and sized for what it says.
 var TOPIC_OF = { 'sig.wind': 'wind', 'sig.frost': 'cold', 'sig.snow': 'snow', 'sig.rainSoon': 'rain', 'sig.air': 'air',
                  'sig.pollen': 'air', 'sig.uv': 'heat', 'sig.tide': 'sea' };
-var ALERT_TOPICS = [['wind', /wind|gust|gale/i], ['snow', /winter|snow|blizzard|ice storm|sleet/i], ['cold', /freez|frost|cold|chill/i],
-                    ['rain', /flood|rain|thunder|storm/i], ['air', /air quality|smoke|dust|pollen/i], ['heat', /heat|uv/i],
-                    ['sea', /coastal|surf|rip current|marine|tide|beach/i]];
+var ALERT_TOPICS = [['fog', /\b(fog|foggy|mist|misty|haze|hazy|visibility)\b/i], ['wind', /\b(wind|windy|gusts?|gusty|gales?)\b/i],
+                    ['snow', /\b(winter|snow|snowy|blizzard|ice storm|sleet)\b/i], ['cold', /\b(freez\w*|frost\w*|cold|wind ?chill)\b/i],
+                    ['rain', /\b(flood\w*|rain|rainy|drizzle|showers?|thunder\w*|storms?)\b/i], ['air', /\b(air quality|smoke|smoky|dust|pollen)\b/i],
+                    ['heat', /\b(heat|uv)\b/i], ['sea', /\b(coastal|surf|rip current|marine|tides?|beach)\b/i]];
 
+// Cards that are about something else (an event, a trip, the slopes) keep their own story even
+// when the weather comes into it.
+var OWN_STORY = ['next', 'agenda', 'free', 'trip', 'tripWeather', 'order', 'walkSteps', 'venue', 'skiSnow', 'lift'];
+function topicIn(t) {
+  for (var i = 0; i < ALERT_TOPICS.length; i++) if (ALERT_TOPICS[i][1].test(t)) return ALERT_TOPICS[i][0];
+  return null;
+}
 function topic(c) {
   if (TOPIC_OF[c.rate]) return TOPIC_OF[c.rate];
-  if (c.rate === 'sig.alert') {
-    for (var i = 0; i < ALERT_TOPICS.length; i++) if (ALERT_TOPICS[i][1].test(c.title + ' ' + c.body)) return ALERT_TOPICS[i][0];
-  }
-  return null;
+  if (c.rate === 'sig.alert') return topicIn(c.title + ' ' + c.body);
+  // The weather is the story of the sky it names: "39° Fog" and a fog advisory are one card.
+  if (c.rate === 'weather') return topicIn(String(c.title || '').replace(/^[-\d]+°\s*/, ''));
+  if (OWN_STORY.indexOf(c.rate) >= 0 || c.kind === KIND.NAV || c.kind === KIND.MAP || c.kind === KIND.METRICS || c.kind === KIND.LIST) return null;
+  if (c.key && /^event:/.test(c.key)) return null;
+  // An idea, a note or the composer's own card whose title is the weather ("Foggy morning").
+  return topicIn(String(c.title || ''));
 }
 
 function mergeRelated(cards) {
@@ -661,6 +673,22 @@ function mergeRelated(cards) {
     if (!Array.isArray(g)) return g;
     if (g.length === 1) return g[0];
     g.sort(function (a, b) { return (b.rate === 'sig.alert') - (a.rate === 'sig.alert') || b.prio - a.prio; });
+    var sky = g.filter(function (c) { return c.rate === 'weather'; })[0];
+    if (sky) {
+      // The weather card stays, with its picture and hours, and says the rest; an alert names it
+      // ("39° Dense Fog Advisory"), its words first.
+      var others = g.filter(function (c) { return c !== sky; });
+      var w = Object.assign({}, sky), alert = others[0].rate === 'sig.alert' ? others[0] : null;
+      if (alert) w.title = (String(sky.title).match(/^[-\d]+°/) || [''])[0] + ' ' + alert.title;
+      w.title = w.title.trim();
+      w.body = trim(others.map(function (c) { return c === alert ? c.body : c.title + (c.body ? ': ' + c.body : ''); })
+        .concat([sky.body]).filter(Boolean).join('. ').replace(/\.\./g, '.'), 255);
+      w.prio = Math.min(10, Math.max.apply(null, g.map(function (c) { return c.prio; })) + 0.5);
+      if (g.some(function (c) { return c.pin; })) { w.pin = true; w.prio = Math.max(w.prio, 10.5); }
+      if (g.some(function (c) { return c.planned; })) w.planned = true;
+      w.also = others.map(function (c) { return c.rate; });
+      return w;
+    }
     var lead = Object.assign({}, g[0]), rest = g.slice(1);
     var parts = [lead.body].concat(rest.map(function (c) { return c.title + (c.body ? ': ' + c.body : ''); }));
     lead.body = trim(parts.filter(Boolean).join('. ').replace(/\.\./g, '.'), 255);
@@ -736,6 +764,8 @@ function arrange(d, built) {
   var cards = plan ? composer.apply(plan, built, card) : built;
   var hidden = d.hidden || [];
   if (plan) {
+    // One card per story there too: the composer's own "Foggy morning" joins the weather card.
+    cards = mergeRelated(cards);
     // Its own cards you've dismissed or read go too.
     cards = packer.distinct(cards.filter(function (c) { return (!c.key || hidden.indexOf(c.key) < 0) && !(d.read && read.has(d.read, c, d.now)); }));
     // A plan that has lost cards since it was made (one read, an event over) leaves room: the
@@ -764,5 +794,5 @@ function arrange(d, built) {
   return { ctx: d.ctx, railColor: rail, calm: !!quiet, cards: placed, situation: plan ? plan.situation : '' };
 }
 
-module.exports = { setCountdown: setCountdown, compose: compose, arrange: arrange, card: card, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
+module.exports = { mergeRelated: mergeRelated, setCountdown: setCountdown, compose: compose, arrange: arrange, card: card, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
                    CALM_BELOW: CALM_BELOW, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };

@@ -39,6 +39,7 @@ function screen(k) {
     if (r < 0.15) c.vz = { approach: { fill: rnd(), live: rnd() < 0.3 } };
     else if (r < 0.22) c.vz = { sun: rnd() };
     else if (r < 0.28) c.vz = { moon: Math.floor(rnd() * 360) };
+    else if (r < 0.36) c.vz = { wx: { cond: Math.floor(rnd() * 9), moon: -1 } };   // the sky at a one-row card's right end
     if ((z === SIZE.V3 || z === SIZE.V4 || z === SIZE.Q) && rnd() < 0.5) {
       c.body = pick(['33°', '45m', '10:50pm', '12k', 'now', '8:40']);
       c.vizGlance = true;
