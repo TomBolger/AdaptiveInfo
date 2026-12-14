@@ -166,3 +166,28 @@ test('worker: the ingest link takes a Doc\'s text; a wrong secret is refused', a
   assert.equal(r.items[0].by, 'ChatGPT');
   assert.equal(r.syncs[0].saved, 1);
 });
+
+test('the lab mailbox: jobs out to the phone, answers back, retaken when lost, all wipeable', async () => {
+  var e = env(), S = 'ab'.repeat(24), u = (op) => 'https://relay.test/lab/' + S + '/' + op;
+  var post = async (op, b) => (await worker.fetch(new Request(u(op), { method: 'POST', body: JSON.stringify(b || {}) }), e)).json();
+  assert.equal((await post('jobs', { jobs: [{ id: 'a1', system: 'sys', user: 'u1' }, { id: 'bad id!', system: 'x' }, { id: 'a2', user: 'u2' }] })).queued, 2);
+  var t = await post('take', { agent: 'Gemini' });
+  assert.deepEqual(t.jobs.map((j) => j.id), ['a1', 'a2']);
+  assert.equal((await post('take')).jobs.length, 0, 'taken jobs are not offered again at once');
+  assert.ok((await post('result', { id: 'a1', text: '{"cards":[]}', ms: 900, agent: 'Gemini' })).ok);
+  assert.equal((await post('result', { id: 'zz', text: 'x' })).error, 'no such job');
+  var r = await post('results', {});
+  assert.equal(r.results.length, 1);
+  assert.equal(r.results[0].text, '{"cards":[]}');
+  await post('sample', { input: { now: 1 }, platform: 'gabbro' });
+  var st = await post('status');
+  assert.equal(st.jobs, 1);
+  assert.equal(st.samples, 1);
+  assert.equal(st.seen.agent, 'Gemini');
+  await post('wipe');
+  st = await post('status');
+  assert.equal(st.jobs + st.results + st.samples, 0);
+  var other = await worker.fetch(new Request('https://relay.test/lab/' + 'cd'.repeat(24) + '/status', { method: 'POST', body: '{}' }), e);
+  assert.equal((await other.json()).jobs, 0);
+  assert.equal((await worker.fetch(new Request('https://relay.test/lab/short/status', { method: 'POST', body: '{}' }), e)).status, 404);
+});

@@ -111,7 +111,7 @@ function gemini(system, contents, declarations, opts) {
   if (tools.length) body.tools = tools;
   var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-  spend();
+  if (!opts.uncounted) spend();
   return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: opts.timeoutMs || 30000 }).then(function (r) {
     var c = r.candidates && r.candidates[0] && r.candidates[0].content;
     return c && c.parts ? { role: 'model', parts: c.parts } : { role: 'model', parts: [] };
@@ -166,7 +166,7 @@ function claude(system, contents, declarations, opts) {
     body.fallbacks = 'default';     // if it declines, the API retries on another model in the same call
   }
   function send(n) {
-    spend();
+    if (!opts.uncounted) spend();
     return apiPost('Claude', 'https://api.anthropic.com/v1/messages', body, Object.assign({}, headers), opts.timeoutMs || 90000).then(function (r) {
       if (r.stop_reason === 'refusal') throw new Error('Claude declined to answer');
       // A long web search can pause the turn; send it back and it carries on.
@@ -220,7 +220,7 @@ function openai(system, contents, declarations, opts) {
     tools.push({ type: 'function', name: d.name, description: d.description, parameters: schema(d.parameters) });
   });
   if (tools.length) body.tools = tools;
-  spend();
+  if (!opts.uncounted) spend();
   return apiPost('ChatGPT', 'https://api.openai.com/v1/responses', body, { Authorization: 'Bearer ' + s.openaiKey }, opts.timeoutMs || 90000).then(function (r) {
     var parts = [];
     (r.output || []).forEach(function (o) {
@@ -244,13 +244,14 @@ var IMPL = { gemini: gemini, claude: claude, openai: openai };
 // ({role:'user'|'model', parts:[{text}|{functionCall:{id,name,args}}|{functionResponse:{id,name,response}}]}).
 // Resolves the model's content in that format; push it back verbatim. For Claude and ChatGPT it
 // also carries the provider's own reply (raw), which goes back unchanged on the next turn.
+// opts.uncounted: not against the daily budget (the layout lab's debug build only).
 // opts.quick: the fast model you chose for the shake menu (Claude and ChatGPT; Gemini's usual model is
 // already quick), retried once on your main model if the quick one fails.
 function turn(system, contents, declarations, opts) {
   var p = provider();
   opts = opts || {};
   if (!p) return Promise.reject(new Error('no AI key'));
-  if (budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
+  if (!opts.uncounted && budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
   var s = store.get(), quickModel = p === 'claude' ? s.claudeQuickModel : p === 'openai' ? s.openaiQuickModel : '';
   if (!opts.quick || !quickModel) return IMPL[p](system, contents, declarations, Object.assign({}, opts, { quick: false }));
   return IMPL[p](system, contents, declarations, opts).catch(function (e) {

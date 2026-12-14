@@ -8,3 +8,5 @@ watchface/lab/out/
 watchface/lab/cache/
 watchface/lab/secret.json
 watchface/lab/measure/build/
+watchface/lab/measure/build.log
+watchface/lab/build-phone/

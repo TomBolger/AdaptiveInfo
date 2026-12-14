@@ -6,12 +6,14 @@
 //   POST /v1/sync            the phone: send the screen, get the knowledge   (Authorization: Bearer <phone key>)
 //   POST /v1/connector       the phone: make or replace the connector token (the old one stops working)
 //   POST /v1/wipe            the phone: delete everything stored for this watch
+//   POST /lab/<secret>/<op>  the layout lab and a debug build of the face (lab.js); its own store
 //
 // The phone key never leaves the phone and is never shown; the device's id is a hash of it. No API
 // keys, sign-ins or email ever come here: only the Collector's short summaries, which expire.
 
 import * as kb from './kb.js';
 import { handle } from './mcp.js';
+import { lab } from './lab.js';
 
 var MAX_BODY = 256 * 1024;
 
@@ -79,6 +81,7 @@ export class Watch {
   async fetch(req) {
     var url = new URL(req.url), op = url.pathname.slice('/do/'.length), now = Date.now(), store = this.store;
     var input = req.method === 'POST' ? await req.json() : {};
+    if (op.indexOf('lab/') === 0) return json(await lab(store, op.slice(4), input, now));
     var m = await kb.meta(store);
 
     if (op === 'phone') {             // every phone call proves the phone key
@@ -158,6 +161,14 @@ export default {
         try { parsed = JSON.parse(raw); } catch (e) { parsed = null; }
         var who = req.headers.get('x-collector') || (/google-apps-script/i.test(req.headers.get('user-agent') || '') ? 'ChatGPT' : collectorOf(req));
         return forward(env, im[1], 'ingest', parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { secret: im[2], payload: parsed, collector: who } : { secret: im[2], text: raw, collector: who });
+      }
+
+      var lm = /^\/lab\/([a-f0-9]{48})\/(jobs|take|result|results|sample|samples|ping|status|wipe)$/.exec(path);
+      if (lm) {
+        if (req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+        var li;
+        try { li = await body(req); } catch (e) { return json({ error: 'bad body' }, 400); }
+        return forward(env, 'lab:' + (await sha256hex('lab:' + lm[1])).slice(0, 24), 'lab/' + lm[2], li);
       }
 
       var pm = /^\/v1\/(sync|connector|forget|retire|wipe)$/.exec(path);

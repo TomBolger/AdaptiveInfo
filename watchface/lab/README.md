@@ -56,3 +56,35 @@ itself to the SDK's `qemu-pebble`.
 | `dropped` | A card the composer planned was left off while a less useful one is on. |
 
 These are measured, so each one is a real defect on the screen.
+
+## With the real model
+
+The lab can try the composer's prompt on the wearer's own AI, with no one at the phone.
+
+1. **The debug build.** `lab/build-phone.sh` builds `adaptiveinfo-lab.pbw`, which runs on the
+   wearer's watch.
+   - It is the face as it is, plus `lab/phone.js`.
+   - It has the same app id, so settings and keys carry over.
+   - While the face runs, it takes composer prompts from the relay's lab mailbox
+     (`relay/src/lab.js`) and answers them with the wearer's AI. These calls don't count against
+     the face's daily budget, and are capped at 300 a day.
+   - It also uploads what the face's own composer was asked, as samples.
+2. **The mailbox.** The relay URL and the secret are in `lab/secret.json`, which is kept out of
+   git. Everything in the mailbox expires in a day; `node lab/run.js wipe` empties it.
+3. **The driver.** It runs here:
+
+```bash
+node lab/run.js send gabbro 40 [--samples]   # prompts from the current composer.js
+node lab/run.js collect <run> --wait 30 --render 12
+```
+
+`collect` checks:
+
+- how the answer used the forms: over budget, a value without a label, more than one hero;
+- the critic's verdict on the laid-out screen.
+
+It also draws the worst screens onto `lab/out/real-<run>/sheet.png`. Since prompts are built
+when they are sent, a change to `composer.js` is tried by sending again, with nothing to
+install.
+
+Reinstall the normal build to turn this off.

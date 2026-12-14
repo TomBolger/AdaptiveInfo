@@ -1068,7 +1068,7 @@ function maybePlan(data, cands) {
                  weather: w ? w.temp + '° ' + w.text : '' },
     previous: why ? why.previous : screenNow(), dismissed: why && why.dismissed, fresh: !!(why && why.fresh)
   };
-  agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true }).then(function (json) {
+  agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 2500 }).then(function (json) {
     var plan = screenPlan.clean(json, cands, now(), platform());
     if (!plan) { log('composer: no usable plan'); return; }
     st.plan = plan;
