@@ -37,7 +37,7 @@ function outDir(run) { return path.join(__dirname, 'out', 'real-' + run); }
 // What the face's composer is told about a made-up moment (index.js's maybePlan, without the phone).
 function inputOf(m) {
   var d = m.data, w = d.weather;
-  return { now: d.now, cands: m.cands, about: [], likes: [], dislikes: [], previous: [],
+  return { now: d.now, twelve: !!d.twelveHour, cands: m.cands, about: [], likes: [], dislikes: [], previous: [],
            situation: { ctx: P.CTX_NAMES ? P.CTX_NAMES[d.ctx] : String(d.ctx), place: '', moving: '', weather: w ? w.temp + '° ' + w.text : '' } };
 }
 
@@ -108,7 +108,7 @@ async function collect() {
     if (r.error) { rows.push({ it: it, error: r.error }); tally.error = (tally.error || 0) + 1; return; }
     ms.push(r.ms);
     var json = agent.extractJson(r.text), raw = rawChecks(json, b);
-    var plan = composer.clean(json, it.input.cands, it.input.now, man.platform);
+    var plan = composer.clean(json, it.input.cands, it.input.now, man.platform, (it.input.about || []).concat([(it.input.situation || {}).weather || '']));
     if (!plan) { rows.push({ it: it, raw: raw, error: 'no usable plan', text: r.text }); tally.unusable = (tally.unusable || 0) + 1; return; }
     var cands = it.input.cands.map(function (c) { return Object.assign({}, c); });
     var L = C.arrange({ ctx: it.ctx, plan: plan, platform: man.platform }, cands);

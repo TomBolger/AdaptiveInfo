@@ -8,6 +8,7 @@
 //   gap          an empty row between cards, or empty cells while a card was left off
 //   dup          two cards showing the same value or the same words
 //   untitled     a card with a header and nothing in it
+//   hollow       a card with a title and nothing under it
 //   sendsoff     a card that sends you off to find something out
 //   dropped      a planned card left off while a less important one is on
 var P = require('../src/pkjs/protocol');
@@ -16,7 +17,7 @@ var pack = require('../src/pkjs/pack');
 var text = require('../src/pkjs/text');
 var SIZE = P.SIZE, KIND = P.KIND;
 
-var BAD = { unreadable: 5, lost: 2, cramped: 2, gap: 3, dup: 3, untitled: 4, sendsoff: 4, dropped: 2 };
+var BAD = { hollow: 4, unreadable: 5, lost: 2, cramped: 2, gap: 3, dup: 3, untitled: 4, sendsoff: 4, dropped: 2 };
 
 function lint(layout, opts) {
   opts = opts || {};
@@ -37,6 +38,7 @@ function lint(layout, opts) {
     });
     var header = c.size !== SIZE.T && c.size !== SIZE.Q && c.kind !== KIND.MAP && c.kind !== KIND.NAV;
     if (header && !String(c.title || '').trim() && c.kind !== KIND.METRICS) add('untitled', c, 'no title at ' + name(c.size));
+    if (header && (c.kind === KIND.TEXT || !c.kind) && !String(c.body || '').trim()) add('hollow', c, 'nothing under its title at ' + name(c.size));
     if (text.sendsOff && text.sendsOff(c.title, c.body)) add('sendsoff', c, 'sends you off');
   });
 

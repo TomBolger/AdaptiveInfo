@@ -57,7 +57,8 @@ function forms(c, z) {
   var base = z === SIZE.S ? { kind: KIND.TEXT, items: '' } : {};
   var out = [];
   if (z === SIZE.S && c.line && c.line !== c.body) out.push({ d: Object.assign({}, c, base, { body: c.line }), info: 0.9 });
-  var body = String(c.body || '');
+  // A card that is only a value and its label says them in its line.
+  var body = String(c.body || '') || (c.kind === KIND.TEXT || !c.kind ? String(c.line || '') || (g ? (g.value + ' ' + (g.label || '')).trim() : '') : '');
   out.push({ d: Object.assign({}, c, base, { body: body }), info: 1 });
   var parts = splitParts(body);
   for (var n = parts.length - 1; n >= 1; n--) {

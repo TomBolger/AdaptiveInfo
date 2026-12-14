@@ -119,3 +119,12 @@ test('the composer writes to budgets measured from the watch fonts', () => {
   assert.ok(g.value >= 6 && g.value <= 10, 'gabbro value ' + g.value);
   assert.ok(e.M < g.M, 'emery holds less');
 });
+
+test('a card that is only a value and its label says them under its title', () => {
+  const c = { id: 1, prio: 6, kind: P.KIND.TEXT, size: S.S, title: 'Weather', body: '', glance: { value: '39°', label: 'Partly cloudy' } };
+  const placed = K.pack([c, text(2, 5, 'Arrives by 8pm', S.S)]).map(x => K.shortForm(x));
+  const w = placed.find(x => x.id === 1);
+  assert.ok(w.size === S.Q || /39° Partly cloudy/.test(w.body), w.size + ' ' + w.body);
+  const s = K.shortForm(Object.assign({}, c, { size: S.S, col: 0, row: 1 }));
+  assert.strictEqual(s.body, '39° Partly cloudy');
+});

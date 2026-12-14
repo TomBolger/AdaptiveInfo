@@ -234,7 +234,8 @@ function card(c, size, col, row, platform) {
   if (kind === KIND.LIST || kind === KIND.RICH) {
     var rowH = narrow ? 34 : 21, fitRows = 0;
     items.slice(0, 8).forEach(function () { if (y + (narrow ? 30 : 13) <= bottom) { fitRows++; y += rowH; } });
-    if (items.length) parts.push(part('items', 'rows', items.length, fitRows, 'hidden'));
+    // A rich card's rows (stars, distance) are what it is known by; its words are what it says.
+    if (items.length) parts.push(part(kind === KIND.RICH ? 'meta' : 'items', 'rows', items.length, fitRows, 'hidden'));
     if (kind === KIND.RICH && body) parts.push(paragraph(g, rc, y + 2, bottom, body, F14));
     return result(parts);
   }
@@ -248,7 +249,7 @@ function card(c, size, col, row, platform) {
 
 // How much a card says at a glance, 0..1: its body and value count most, its title next; text
 // that scrolls by is worth a little, text cut off or never drawn nothing.
-var WEIGHT = { value: 3, body: 3, line: 3, label: 1.5, title: 2, items: 3, values: 3, hours: 3 };
+var WEIGHT = { value: 3, body: 3, line: 3, label: 1.5, title: 2, items: 3, values: 3, hours: 3, meta: 1.5 };
 function result(parts, fixed) {
   var tot = 0, got = 0, lost = [];
   parts.forEach(function (p) {

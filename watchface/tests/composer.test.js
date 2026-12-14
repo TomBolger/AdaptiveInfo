@@ -62,7 +62,7 @@ test('one full-screen card is alone', () => {
 
 test('its own cards carry what they are about, so dismissing one works', () => {
   const cands = C.build(desk());
-  const plan = A.clean({ cards: [{ own: { title: 'Leave by 10:40', body: 'Review is across town', icon: 'car', about: 'event:design-review' }, size: 'S' }] }, cands, NOW);
+  const plan = A.clean({ cards: [{ own: { title: 'Leave by 10:40', body: 'Review is across town', icon: 'car', about: 'event:design-review' }, size: 'S' }] }, cands, NOW, 'gabbro', ['Leave by 10:40 for the review']);
   const out = A.apply(plan, cands, C.card);
   assert.strictEqual(out[0].key, 'own:event:design-review');
   assert.strictEqual(out[0].id, A.ID_OWN);
@@ -77,7 +77,7 @@ test('the signature ignores live values but not what is on offer', () => {
 
 test('forms that overrun their room on this watch are dropped, not cut', () => {
   const cands = C.build(desk());
-  const plan = A.clean({ cards: [{ own: { title: 'Bedtime', line: 'x'.repeat(60), value: '10:50pm tonight', label: 'Bed', body: 'Sleep by 10:50pm', icon: 'moon' } }] }, cands, NOW);
+  const plan = A.clean({ cards: [{ own: { title: 'Bedtime', line: 'x'.repeat(60), value: '10:50pm tonight', label: 'Bed', body: 'Sleep by 10:50pm', icon: 'moon' } }] }, cands, NOW, 'gabbro', ['Bedtime 10:50pm']);
   const o = plan.cards[0].own;
   assert.strictEqual(o.line, undefined);
   assert.strictEqual(o.value, undefined);
@@ -87,4 +87,21 @@ test('forms that overrun their room on this watch are dropped, not cut', () => {
 test('the instructions carry the room measured for each watch', () => {
   assert.ok(A.system('emery').indexOf('rectangular') >= 0);
   assert.ok(A.system('gabbro').indexOf('at most ' + require('../src/pkjs/pack').budgets('gabbro').line + ' characters') >= 0);
+});
+
+test('a card of its own stating a number found nowhere in the facts is dropped', () => {
+  const cands = C.build(desk());
+  const plan = A.clean({ cards: [
+    { own: { title: 'Bedtime', value: '22:00', label: 'Bedtime', icon: 'moon' } },
+    { own: { title: 'REI box', line: 'By 8pm today', icon: 'gift' } },
+    { own: { title: 'Snow tomorrow', line: 'Light snow all day', icon: 'snow' } }] }, cands, NOW);
+  assert.deepStrictEqual(plan.cards.map(p => p.own.title), ['REI box', 'Snow tomorrow']);
+  assert.ok(A.madeUp({ value: '22:00' }, A.factsOf(cands)));
+  assert.ok(!A.madeUp({ line: 'Review at 11:00' }, A.factsOf(cands, ['Design review 11:00'])));
+});
+
+test('likes are offered as preferences, not as facts', () => {
+  const text = A.prompt({ now: NOW, situation: { ctx: 'home' }, cands: C.build(desk()), likes: ['Snow tomorrow'], twelve: true });
+  assert.match(text, /preferences only, NOT facts/);
+  assert.match(text, /12-hour/);
 });

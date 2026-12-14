@@ -34,7 +34,12 @@ function system(platform) {
   'You compose the screen of a ' + (platform === 'emery' ? 'small rectangular' : 'small round') + ' smartwatch face for its wearer, right now.',
   'You get the situation, what is known about them, their feedback, and candidate cards the watch can show (each with a ref).',
   'Decide what matters most at this moment: pick the cards, order them (most useful first), and write their words. You may',
-  'reword a card marked "words: yours", and add up to ' + MAX_OWN + ' cards of your own from the facts given (never invent facts).',
+  'reword a card marked "words: yours", and add up to ' + MAX_OWN + ' cards of your own, but only to say something the facts given',
+  '(the candidates, the situation, what is known about them) already contain: every time, number and amount on a card of your',
+  'own must appear in those facts. Their likes and dislikes are only kinds of card they prefer, never facts about today.',
+  'Keep every candidate with usefulness 8 or more unless another card already says the same thing.',
+  'The watch already shows the time, the date and the weather now in its own corner: never a card that only says what time it',
+  'is, where they are or what they are doing ("Evening at home", "It is 6:23pm").',
   'Situations are personal: work out what is going on from the facts (a ski day, a school run, a flight), not from a fixed list.',
   'You do not choose sizes or places. The watch measures every card in every size against its real screen (a grid two',
   'cards wide and four rows tall) and lays them out so that what you write shows whole: a card gets a size where its',
@@ -44,7 +49,7 @@ function system(platform) {
   '(e.g. title "Dentist with Zoe", line "7:50am · bring the form").',
   '"value" and "label": when the card is about one number, time, countdown, temperature or count: value at most',
   b.value + ' characters ("4°", "8:40", "45m", "12k"), label at most ' + b.label + ' characters ("Bedtime", "Dentist", "Steps");',
-  'shown big in one cell, so the label must say what the value is.',
+  'shown big in one cell, so the label must say on its own what the value is ("Bedtime", not "Target").',
   '"body": everything worth knowing, shown when the card gets two rows (about ' + b.M + ' characters) or three (about ' + b.L + ');',
   'put the most important part first, and separate parts with " · " so the watch can leave the last ones off.',
   'Mark at most one card "hero": true, the thing that matters far more than the rest now; it gets the most room.',
@@ -93,8 +98,10 @@ function prompt(input) {
   L.push('Situation the phone senses: ' + [s.ctx && 'mode ' + s.ctx, s.place && 'at ' + s.place, s.moving && s.moving,
                                            s.weather && 'weather ' + s.weather].filter(Boolean).join(', ') + '.');
   if (input.about && input.about.length) L.push('About the wearer: ' + input.about.join('; ') + '.');
-  if (input.likes && input.likes.length) L.push('They want more of: ' + input.likes.join(', ') + '.');
-  if (input.dislikes && input.dislikes.length) L.push('They want less of: ' + input.dislikes.join(', ') + '.');
+  if (input.twelve != null) L.push('Their watch shows ' + (input.twelve ? '12-hour times: write times like 7:35am or 10pm.' : '24-hour times: write times like 07:35 or 22:00.'));
+  // Preferences, not facts: "Snow tomorrow" here means they like such cards when there is snow.
+  if (input.likes && input.likes.length) L.push('Kinds of card they rate up (preferences only, NOT facts about now): ' + input.likes.join(', ') + '.');
+  if (input.dislikes && input.dislikes.length) L.push('Kinds of card they rate down (preferences only): ' + input.dislikes.join(', ') + '.');
   L.push('Candidate cards:');
   input.cands.forEach(function (c) {
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
@@ -126,19 +133,42 @@ function words(x, b) {
   return w;
 }
 
+// The numbers a text states ("7:35", "150", "34"), to check a card of the model's own against
+// the facts it was given: one stating a number found nowhere in them was made up.
+function numbers(t) { return (String(t || '').match(/\d+(?:[:.,]\d+)?/g) || []).map(function (n) { return n.replace(/^0+(?=\d)/, ''); }); }
+function factsOf(cands, extra) {
+  var all = {};
+  cands.map(function (c) { return [c.title, c.body, c.items, c.line, c.glance && c.glance.value, c.glance && c.glance.label].join(' '); })
+    .concat(extra || []).forEach(function (t) {
+      numbers(t).forEach(function (n) { all[n] = true; n.split(/[:.,]/).forEach(function (p) { all[p.replace(/^0+(?=\d)/, '')] = true; }); });
+    });
+  return all;
+}
+// The time now, as the model was told it and as it might write it.
+function nowText(now) {
+  if (!now) return [];
+  var d = new Date(now), h = d.getHours(), m = (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+  return [hhmm(now), (h % 12 || 12) + ':' + m, String(d.getDate()), String(d.getFullYear())];
+}
+function madeUp(w, facts) {
+  return numbers([w.title, w.line, w.body, w.value, w.label].join(' ')).some(function (n) { return !facts[n] && !n.split(/[:.,]/).every(function (p) { return facts[p.replace(/^0+(?=\d)/, '')]; }); });
+}
+
 // The model's answer, checked against the candidates. Returns null if there's nothing usable.
-function clean(o, cands, now, platform) {
+// extra: other facts it was given (what's known about the wearer, the situation), as text.
+function clean(o, cands, now, platform, extra) {
   if (!o || !Array.isArray(o.cards)) return null;
   var b = packer.budgets(platform);
   var refs = {};
   cands.forEach(function (c) { refs[ref(c)] = c; });
-  var cards = [], seen = {}, owns = 0, hero = false;
+  var cards = [], seen = {}, owns = 0, hero = false, facts = null;
   o.cards.forEach(function (x) {
     if (!x || cards.length >= MAX_CARDS) return;
     var p;
     if (x.own) {
       var w = words(x.own, b);
       if (!w.title || owns >= MAX_OWN || text.sendsOff(w.title, [w.body, w.line].join(' '))) return;
+      if (madeUp(w, facts || (facts = factsOf(cands, (extra || []).concat(nowText(now)))))) return;   // a number from nowhere
       owns++;
       w.icon = ICONS.indexOf(String(x.own.icon || '').toLowerCase()) >= 0 ? String(x.own.icon).toLowerCase() : 'spark';
       w.about = trim(x.own.about, 60);
@@ -208,5 +238,5 @@ function apply(plan, cands, card) {
 // The plan's colour for the rail, if it chose one.
 function railColor(plan) { return plan && plan.color ? P.COLOR[plan.color] : null; }
 
-module.exports = { SYSTEM: SYSTEM, system: system, prompt: prompt, clean: clean, apply: apply, ref: ref, own: own, signature: signature,
+module.exports = { SYSTEM: SYSTEM, system: system, factsOf: factsOf, madeUp: madeUp, prompt: prompt, clean: clean, apply: apply, ref: ref, own: own, signature: signature,
                    railColor: railColor, SIZE_NAME: SIZE_NAME, ID_OWN: ID_OWN };

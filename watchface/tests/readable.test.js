@@ -28,7 +28,7 @@ test('cards that send you off to find something out are caught; check-in and che
 test('the composer\'s own send-off cards are dropped', () => {
   const plan = Cm.clean({ cards: [{ own: { title: 'Check local forecast', body: 'Check local forecasts for snow', icon: 'cloud' }, size: 'T' },
                                   { own: { title: ' ', body: 'No title', icon: 'spark' }, size: 'S' },
-                                  { own: { title: 'Snow by 6am', body: '3 to 5 inches overnight', icon: 'snow' }, size: 'S' }] }, [], 0);
+                                  { own: { title: 'Snow by 6am', body: '3 to 5 inches overnight', icon: 'snow' }, size: 'S' }] }, [], 0, 'gabbro', ['Snow 3-5 inches by 6am']);
   assert.equal(plan.cards.length, 1);
   assert.equal(plan.cards[0].own.title, 'Snow by 6am');
 });

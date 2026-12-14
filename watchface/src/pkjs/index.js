@@ -1063,13 +1063,13 @@ function maybePlan(data, cands) {
   var w = S.weather;
   var input = {
     now: t, cands: cands, about: aboutMe.slice(0, 30), likes: likes.slice(0, 12), dislikes: dislikes.slice(0, 12),
-    situation: { ctx: P.CTX_NAMES[data.ctx], place: placeNow() || (data.ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ''),
+    twelve: !!data.twelveHour, situation: { ctx: P.CTX_NAMES[data.ctx], place: placeNow() || (data.ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ''),
                  moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still',
                  weather: w ? w.temp + '° ' + w.text : '' },
     previous: why ? why.previous : screenNow(), dismissed: why && why.dismissed, fresh: !!(why && why.fresh)
   };
   agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 2500 }).then(function (json) {
-    var plan = screenPlan.clean(json, cands, now(), platform());
+    var plan = screenPlan.clean(json, cands, now(), platform(), input.about.concat([input.situation.weather || '']));
     if (!plan) { log('composer: no usable plan'); return; }
     st.plan = plan;
     st.sig = sig;
