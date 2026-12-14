@@ -332,7 +332,9 @@ S.bedtime = function (st) {
   if (!e) return null;
   var bed = e.start - 3600000 - 8 * 3600000;
   if (bed < st.now - 30 * 60000) return null;
-  return { title: 'First up: ' + e.title, body: clock(e.start, st.twelve) + '. For 8 hours of sleep, bed by ' + clock(bed, st.twelve),
+  // A time, really: small on the screen ("10:50pm" / "Bedtime"), the reason one line under it.
+  return { title: 'Bed by ' + clock(bed, st.twelve), body: '8 h before ' + e.title + ' at ' + clock(e.start, st.twelve),
+           glance: { value: clock(bed, st.twelve), label: 'Bedtime' },
            icon: ICON.SLEEP, type: 'sleep', score: bed - st.now < 3600000 ? 5 : 4 };
 };
 

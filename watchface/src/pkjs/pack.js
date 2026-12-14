@@ -7,7 +7,9 @@
 //   - a card bigger than it needs costs a little, so cards only grow into space nobody else wants;
 //   - the more useful cards read first, and a card stays where it was when nothing better comes up,
 //     so the screen doesn't reshuffle every minute;
-//   - a size asked for (the composer's choice) is worth keeping.
+//   - a size asked for (the composer's choice) is worth keeping;
+//   - a size where the card can't say what it's for ("Zoe d…" in a one-cell card) is never tried:
+//     a cell left empty, or a neighbour grown into it, beats a card nobody can read.
 // A screen-filling card (driving, a full map) takes the whole screen.
 var P = require('./protocol');
 var SIZE = P.SIZE, KIND = P.KIND;
@@ -88,7 +90,9 @@ function fit(c, z) {
   if (c.kind === KIND.METRICS) return Math.min(1, (METRIC_ROOM[z] || 2) / Math.max(1, lines));
   if (c.kind === KIND.LIST) return Math.min(1, (LIST_ROOM[z] || 1) / Math.max(1, lines)) * (ONE_COL.indexOf(z) >= 0 ? 0.85 : 1);
   var g = glance(c);
-  if (c.kind === KIND.HOURLY) return z === SIZE.L || z === SIZE.M ? 1 : z === SIZE.S ? 0.8 : g && z === SIZE.Q ? 0.75 : 0.2;
+  // In one row the hours lose their times (and on the round face only two or three fit), so an S
+  // hourly card says less than its own short form at Q: the sky and the temperature, labelled.
+  if (c.kind === KIND.HOURLY) return z === SIZE.L || z === SIZE.M ? 1 : g && z === SIZE.Q ? 0.75 : z === SIZE.S ? 0.6 : 0.2;
   if (c.kind === KIND.RICH && c.photo) return z === SIZE.L || z === SIZE.M ? 1 : z === SIZE.S ? 0.7 : 0.3;
   var title = String(c.title || ''), body = String(c.body || '');
   if (z === SIZE.T) {
@@ -126,6 +130,14 @@ function enough(c, list) {
   return best;
 }
 
+// The sizes at which the card shows at least half of what it has to say; if none, its best one.
+var READABLE = 0.5;
+function readable(c, list) {
+  if (c.fixed) return list;
+  var ok = list.filter(function (z) { return fit(c, z) >= READABLE; });
+  return ok.length ? ok : [enough(c, list)];
+}
+
 var EMPTY_CELL = 1.2, EMPTY_ROW = 2.5, OVERSIZE = 0.15, INVERT = 0.35, STAY = 0.4, ASKED = 0.25, OWN = 0.1;
 var ONE_COL = [SIZE.T, SIZE.Q, SIZE.V3, SIZE.V4];
 
@@ -139,7 +151,7 @@ function pack(cards, opts) {
   list = list.slice(0, 6);   // six cards is a crowded watch already; past that it's only search time
   var prev = opts.prev || {};
   var opt = list.map(function (c) {
-    var sz = sizesFor(c), need = enough(c, sz), w = Math.max(0.5, c.prio + 1);
+    var sz = readable(c, sizesFor(c)), need = enough(c, sz), w = Math.max(0.5, c.prio + 1);
     return sz.map(function (z) {
       var v = w * (0.35 + 0.65 * fit(c, z));
       if (c.asked != null && z === c.asked && fit(c, z) >= 0.7) v += ASKED * w;   // the composer's call: room on purpose
@@ -228,6 +240,9 @@ function positions(cards) {
 // A card going into a half-width cell shows its short form there: the value in the body, the
 // label as its title (Q draws the body big and the title under it; T draws the body alone).
 function shortForm(c) {
+  // An hour-by-hour forecast in one row would be two or three discs without their times: there
+  // it says the temperature and sky in its title and what's coming in its line ("Snow from 3pm").
+  if (c.kind === KIND.HOURLY && c.size === SIZE.S) return Object.assign({}, c, { kind: KIND.TEXT, items: '' });
   if (c.size !== SIZE.Q && c.size !== SIZE.T) return c;
   var g = c.glance && c.glance.value ? c.glance : null;
   if (!g || c.kind === KIND.METRICS || c.kind === KIND.LIST) return c;

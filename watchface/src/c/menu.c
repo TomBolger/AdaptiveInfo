@@ -239,8 +239,9 @@ static void tap(AccelAxisType axis, int32_t direction) {
   if (s_last_tap && since(s_last_tap) < BURST_MS) { s_last_tap = now; return; }
   s_last_tap = now;
   if (s_state == M_IDLE) {
-    if (!awake(now)) {   // the first shake: just the backlight, and the hint
+    if (!awake(now)) {   // the first shake: the backlight, the hint, and long text scrolls
       s_woke_at = now;
+      ui_scroll_now();
       if (s_wake_timer) app_timer_cancel(s_wake_timer);
       s_wake_timer = app_timer_register(WAKE_MS, wake_over, NULL);
       ui_dirty();
@@ -428,9 +429,14 @@ void menu_draw(GContext *ctx) {
     graphics_draw_text(ctx, "Wait: skip", hf, GRect(cx - tw / 2, cy + 58, tw, 24), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-void menu_init(void) { accel_tap_service_subscribe(tap); }
+// The backlight coming on (the back button, a flick of the wrist, a notification): you're looking,
+// so text too long for its card scrolls once.
+static void lit(bool on) { if (on && s_state == M_IDLE) ui_scroll_now(); }
+
+void menu_init(void) { accel_tap_service_subscribe(tap); backlight_service_subscribe(lit); }
 void menu_deinit(void) {
   accel_tap_service_unsubscribe();
+  backlight_service_unsubscribe();
 #if defined(PBL_MICROPHONE)
   if (s_dict) { dictation_session_destroy(s_dict); s_dict = NULL; }
 #endif

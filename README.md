@@ -152,6 +152,9 @@ server. Bring your own API keys.
 - With no cards, the rail shows up to three widgets with TimeStyle's own icons (its calendar page,
   battery, weather). With cards up, the first two ride beside the clock in the top bar.
 - Bouncing dots at the bottom while the agent is working on cards.
+- **Long text scrolls when you look**: whenever the backlight comes on (the back button, a flick
+  of the wrist, the first shake), text too long for its card scrolls through once, as well as every
+  few minutes on its own.
 - **Shake**: the first only turns the backlight on and shows *Shake for menu*. A second opens a
   pop-up over the middle of the face: *Dismiss a card?* → *Chat with the agent?* with cards up,
   *Show cards?* → *Chat with the agent?* with none, and over driving *Exit driving mode?* → *Chat

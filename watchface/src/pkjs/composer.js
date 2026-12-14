@@ -12,6 +12,7 @@
 // set of things to show changes, when you dismiss a card (keeping the spirit of the rest), when
 // you ask for new cards, or when it gets old. Without an AI key, the rules' own ranking stands.
 var P = require('./protocol');
+var text = require('./text');
 var SIZE = P.SIZE, KIND = P.KIND;
 
 var SIZES = { T: SIZE.T, Q: SIZE.Q, S: SIZE.S, M: SIZE.M, L: SIZE.L, V3: SIZE.V3, V4: SIZE.V4, FULL: SIZE.FULL };
@@ -36,7 +37,12 @@ var SYSTEM = [
   'a 2-line label under it; T (1x1) shows only one value of at most 8 characters; V3 (1x3) and V4 (1x4) are columns 10',
   'characters wide (about 4 and 6 short lines). Use a half-width size only for a card that is a value with a label (give',
   'its "value"), or a few short words, and only when the card beside it also needs little room. Sentences go in S, M or L.',
-  'Fill the screen without leaving empty rows; a few good cards beat many.',
+  'A time, a countdown, a temperature or a count is a value: show it small (Q, or T beside another small card) with its',
+  'label, using its short form ("10:50pm" Bedtime, "33°" Cloudy, "45m" Dentist), never as a sentence in a big card.',
+  'An hour-by-hour forecast needs M (its hours with their times); in a single cell use its short form, never S.',
+  'Fill the screen without leaving empty rows, but never by cramming: a card whose words do not fit its size is worse',
+  'than one fewer card and a bigger neighbour. A few good cards beat many; never two cards showing the same value.',
+  'Every card names what it is in its title (a card without one reads as blank). ' + text.NO_SEND_OFF,
   'Never show the same thing twice (an event and a note about it are one card: keep the better one). Leave out what does',
   'not matter now. Cards marked "live" keep their own words (they update every minute); you choose only whether, where and',
   'how big. Titles at most 24 characters, bodies at most 120, no emoji, no markdown.',
@@ -108,7 +114,7 @@ function clean(o, cands, now) {
   var cards = [], seen = {}, owns = 0;
   o.cards.forEach(function (x) {
     if (!x || cards.length >= MAX_CARDS) return;
-    if (x.own && x.own.title && owns < MAX_OWN) {
+    if (x.own && String(x.own.title || '').trim() && owns < MAX_OWN && !text.sendsOff(x.own.title, x.own.body)) {
       owns++;
       cards.push({ own: { title: trim(x.own.title, 31), body: trim(x.own.body, 127), value: short(x.own.value || x.value),
                           icon: ICONS.indexOf(String(x.own.icon || '').toLowerCase()) >= 0 ? String(x.own.icon).toLowerCase() : 'spark',
@@ -120,9 +126,9 @@ function clean(o, cands, now) {
     seen[r] = true;
     var p = { ref: r, size: sizeOf(x.size) };
     if (short(x.value)) p.value = short(x.value);
-    if (own(refs[r])) {
-      if (x.title) p.title = trim(x.title, 31);
-      if (x.body) p.body = trim(x.body, 127);
+    if (own(refs[r]) && !text.sendsOff(x.title, x.body)) {
+      if (trim(x.title, 31)) p.title = trim(x.title, 31);
+      if (trim(x.body, 127)) p.body = trim(x.body, 127);
     }
     cards.push(p);
   });

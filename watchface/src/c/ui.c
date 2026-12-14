@@ -629,6 +629,8 @@ static uint32_t s_frame_need;       // ... worked out as this frame's cards are 
 static uint32_t s_frame_wait;       // ms until any text on this frame next moves
 static uint32_t s_wait;             // ... from the last frame
 static AppTimer *s_scroll_timer;
+#define LIT_HOLD 500        // the wait at the start when the screen has just lit
+static uint32_t s_hold_start = HOLD_START;
 
 static uint32_t ms_now(void) {
   time_t t; uint16_t ms;
@@ -658,22 +660,31 @@ static void scroll_start(void *ctx) {
 // restart: a new layout starts over (after a pause); otherwise a pass under way carries on.
 static void scroll_pass(int delay, bool restart) {
   if (!restart && (s_scroll_timer || s_pass_at)) return;
+  s_hold_start = HOLD_START;
   if (s_scroll_timer) app_timer_cancel(s_scroll_timer);
   s_pass_at = 0;
   s_scroll_timer = app_timer_register(delay, scroll_start, NULL);
+}
+
+// The screen just lit (the back button, a flick of the wrist, a shake): text too long for its card
+// scrolls now, while you're looking, starting sooner than the periodic pass. One under way goes on.
+void ui_scroll_now(void) {
+  if (s_scroll_timer || s_pass_at) return;
+  s_hold_start = LIT_HOLD;
+  s_scroll_timer = app_timer_register(150, scroll_start, NULL);
 }
 
 // How far (px) text that runs `over` px past its window has scrolled, now.
 static int scroll_off(int over, int speed) {
   if (over <= 0) return 0;
   uint32_t run = (uint32_t)over * 1000 / speed, back = run / BACK_FASTER + 1;
-  uint32_t need = HOLD_START + run + HOLD_END + back;
+  uint32_t need = s_hold_start + run + HOLD_END + back;
   if (need > s_frame_need) s_frame_need = need;
   if (!s_pass_at || g.animating) return 0;
   uint32_t t = ms_now() - s_pass_at;
 #define WAIT(ms) do { if ((ms) < s_frame_wait) s_frame_wait = (ms); } while (0)
-  if (t < HOLD_START) { WAIT(HOLD_START - t); return 0; }
-  t -= HOLD_START;
+  if (t < s_hold_start) { WAIT(s_hold_start - t); return 0; }
+  t -= s_hold_start;
   if (t < run) { WAIT(0); return (int)((uint32_t)over * t / run); }
   t -= run;
   if (t < HOLD_END) { WAIT(HOLD_END - t); return over; }

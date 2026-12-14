@@ -159,6 +159,7 @@ static void copy(char *dst, int n, DictionaryIterator *it, uint32_t key) {
   if (!t) { dst[0] = 0; return; }
   strncpy(dst, t->value->cstring, n - 1);
   dst[n - 1] = 0;
+  utf8_cut(dst);
 }
 static int32_t num(DictionaryIterator *it, uint32_t key, int32_t def) {
   Tuple *t = dict_find(it, key);

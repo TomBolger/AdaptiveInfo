@@ -38,6 +38,7 @@ var notes = require('./notes');
 var talk = require('./talk');
 var gplaces = require('./gplaces');
 var power = require('./power');
+var text = require('./text');
 var knowledge = require('./knowledge');
 
 var CTX = P.CTX;
@@ -121,6 +122,19 @@ function sendRail(force) {
   sender.send(msg, 'rail');
 }
 
+// A list's lines, as many whole ones as fit in the watch's 199 bytes (the last one cut if need be).
+function itemBytes(items, max) {
+  var out = '';
+  String(items || '').split('\n').some(function (l) {
+    var next = out ? out + '\n' + l : l;
+    if (text.bytes(next) <= max) { out = next; return false; }
+    var room = max - text.bytes(out ? out + '\n' : '');
+    if (room > 6) out = (out ? out + '\n' : '') + text.fitBytes(l, room);
+    return true;
+  });
+  return out;
+}
+
 function sendLayout(layout, force) {
   var key = JSON.stringify(layout);
   if (!force && key === S.lastLayout) return;
@@ -129,7 +143,8 @@ function sendLayout(layout, force) {
                driveOff: layout.driveOff ? 1 : 0 }];
   layout.cards.forEach(function (c) {
     msgs.push({ cmd: P.CMD.CARD, cid: c.id, kind: c.kind, size: c.size, col: c.col, row: c.row, icon: c.icon,
-                color: c.color, value: c.value, title: c.title, body: c.body, items: c.items, photo: c.photo || 0 });
+                color: c.color, value: c.value, title: text.fitBytes(c.title, 31), body: text.fitBytes(c.body, 255),
+                items: itemBytes(c.items, 199), photo: c.photo || 0 });
   });
   msgs.push({ cmd: P.CMD.COMMIT });
   sender.sendAll(msgs, 'layout', null, retryLater('lastLayout', key));
@@ -1093,7 +1108,7 @@ function cardNames(layout) {
     .sort(function (a, b) { return a.row - b.row || a.col - b.col; }).map(function (c) {
       var lab = c.rate && !/^(idea|sig|know)\./.test(c.rate) ? label(c.rate) : null;
       var n = c.name || lab || c.title || 'this card';
-      return c.id + ':' + String(n).replace(/[\t:]/g, ' ').slice(0, 24);
+      return c.id + ':' + text.fitBytes(String(n).replace(/[\t:]/g, ' ').slice(0, 24), 31);
     });
 }
 

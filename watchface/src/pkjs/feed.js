@@ -55,7 +55,7 @@ var GUIDE = [
   'last resort, if nothing personal fits, and then only on a subject I care about. Name places, never their',
   'street address. Be specific (names, dishes, titles, times) and only say what you know is true. One or two short',
   'sentences per card, no greetings, no emoji, no markdown.'
-].join(' ') + ' ' + SCORING;
+].join(' ') + ' ' + text.NO_SEND_OFF + ' ' + SCORING;
 
 // How a check-in works, for both askers.
 var RULES = [
@@ -186,7 +186,7 @@ function clock(v, now) {
 
 function clean(obj, now) {
   var list = obj && Array.isArray(obj.cards) ? obj.cards : [];
-  return list.filter(function (c) { return c && c.title && c.body && !otherDay(c, now); }).slice(0, 6).map(function (c) {
+  return list.filter(function (c) { return c && c.title && c.body && !otherDay(c, now) && !text.sendsOff(c.title, c.body); }).slice(0, 6).map(function (c) {
     var until = clock(c.until, now), from = clock(c.from, now);
     if (until != null && until < now - 3600000) until += 86400000;   // "until 01:00" late in the evening
     if (from != null && until != null && from > until) from -= 86400000;

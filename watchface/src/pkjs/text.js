@@ -33,4 +33,29 @@ function placeName(loc) {
   return first.length > 28 ? '' : first;
 }
 
-module.exports = { noAddress: noAddress, placeName: placeName };
+// The watch keeps a title in 31 bytes, a body in 255: text longer than that is cut here, between
+// characters and with an ellipsis, rather than there, in the middle of a "…" or "·" (Pebble draws
+// none of a string with half a character in it).
+function bytes(s) { return unescape(encodeURIComponent(s)).length; }
+function fitBytes(s, max) {
+  s = String(s == null ? '' : s);
+  if (bytes(s) <= max) return s;
+  var chars = Array.from ? Array.from(s) : s.split('');
+  while (chars.length && bytes(chars.join('') + '…') > max) chars.pop();
+  return chars.join('').replace(/\s+$/, '') + '…';
+}
+
+// A card that sends you off to find something out ("Check local forecasts", "Monitor road
+// conditions", "Look up the store's hours") instead of telling you: the watch is where you look,
+// so an AI that doesn't know the fact leaves the card out. "Check in" (a flight) and "check out"
+// (a place worth trying) are not that.
+var SEND_OFF = /^\s*(please\s+)?(be sure to |remember to |make sure to |don'?t forget to )?(check(?!\s*(-|\s)\s*(in|out)\b)|look (up|into)|verify|confirm|consult|monitor|keep an eye|stay (updated|informed|tuned|alert)|refer to|research|search)\b/i;
+var SEND_OFF_ANY = /\b(check|consult|monitor|look up|refer to|keep an eye on|stay (updated|informed) (on|about|with))\b[^.;]{0,30}\b(local|official|the latest|latest|forecasts?|news|websites?|apps?|updates?|conditions|reports?|advisories|sources?|your (email|inbox|calendar|account|phone))\b/i;
+function sendsOff(title, body) {
+  return SEND_OFF.test(String(title || '')) || SEND_OFF.test(String(body || '')) || SEND_OFF_ANY.test(String(title || '') + '. ' + String(body || ''));
+}
+// The rule as the AIs read it.
+var NO_SEND_OFF = 'Every card states the fact itself. Never a card telling me to check, look up, monitor, verify or stay ' +
+  'updated on something (no "Check local forecasts", no "Monitor road conditions"): if you do not know the fact, leave the card out.';
+
+module.exports = { noAddress: noAddress, placeName: placeName, fitBytes: fitBytes, bytes: bytes, sendsOff: sendsOff, NO_SEND_OFF: NO_SEND_OFF };

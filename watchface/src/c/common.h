@@ -187,6 +187,18 @@ static inline GColor contrast(GColor c) {
   int l = 2 * ((c.argb >> 4) & 3) + 3 * ((c.argb >> 2) & 3) + (c.argb & 3);
   return l >= 9 ? GColorBlack : GColorWhite;
 }
+// Text cut to fit must be cut between characters: one cut in half (the phone's "…" is three bytes)
+// makes the whole string invalid UTF-8, and Pebble then draws none of it. Drops a last character
+// that isn't whole.
+static inline void utf8_cut(char *s) {
+  int len = strlen(s), i = len;
+  while (i > 0 && ((uint8_t)s[i - 1] & 0xC0) == 0x80) i--;   // back over continuation bytes
+  if (i == 0 || !((uint8_t)s[i - 1] & 0x80)) return;          // ends in plain ASCII
+  uint8_t lead = s[i - 1];
+  int need = (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 1;
+  if (len - (i - 1) < need) s[i - 1] = 0;
+}
+
 static inline GColor color8(uint8_t argb) { return (GColor){ .argb = argb ? argb : GColorBlueMoonARGB8 }; }
 
 // geom.c
@@ -248,6 +260,7 @@ void ui_dismiss_all(void);
 void ui_dismiss_card(uint8_t id);
 bool ui_card_live(uint8_t id);
 void ui_restore(void);
+void ui_scroll_now(void);   // the screen just lit: scroll long text now
 bool ui_has_cards(void);
 void ui_card_shape(GContext *ctx, GRect rc, GColor fill, GColor stroke);
 void ui_card_frame(GContext *ctx, GRect rc);

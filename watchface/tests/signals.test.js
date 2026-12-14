@@ -124,7 +124,9 @@ test('rain in 20 minutes, frost, gusts; the car, the watch, steps, bed', () => {
   assert.match(one('steps', st({ now: at(2026, 12, 10, 19), steps: 3000 })).title, /^5,000 steps to 8k$/);
   const bed = one('bedtime', st({ now: at(2026, 12, 10, 21, 30),
                                   events: [{ title: 'Standup', start: at(2026, 12, 11, 8), end: at(2026, 12, 11, 8, 15) }] }));
-  assert.equal(bed.body, '8am. For 8 hours of sleep, bed by 11pm');
+  assert.equal(bed.title, 'Bed by 11pm');
+  assert.equal(bed.body, '8 h before Standup at 8am');
+  assert.deepEqual(bed.glance, { value: '11pm', label: 'Bedtime' });
   assert.ok(Sig.isFlight('Flight to Lisbon (TP 202)'));
   assert.ok(Sig.isFlight('UA123 SFO-JFK'));
   assert.ok(!Sig.isFlight('Design review · Room 4B'));

@@ -14,6 +14,7 @@ static void copy_str(char *dst, int n, Tuple *t) {
   if (!t) { dst[0] = 0; return; }
   strncpy(dst, t->value->cstring, n - 1);
   dst[n - 1] = 0;
+  utf8_cut(dst);
 }
 
 static int32_t i32(DictionaryIterator *it, uint32_t key, int32_t def) {
@@ -36,6 +37,7 @@ static void parse_alts(const char *s) {
       if (m >= TITLE_LEN) m = TITLE_LEN - 1;
       memcpy(g.alts[g.alt_count], name, m);
       g.alts[g.alt_count][m] = 0;
+      utf8_cut(g.alts[g.alt_count]);
       g.alt_ids[g.alt_count] = (uint8_t)id;
       g.alt_count++;
     }

@@ -352,6 +352,7 @@ function signalCards(list) {
                    prio: x.score, fallback: SIZE.S });
     c.type = x.type || '';
     c.rate = 'sig.' + x.key;
+    if (x.glance) glanceOf(c, x.glance.value, x.glance.label);
     return c;
   });
 }
@@ -365,7 +366,8 @@ var KNOW_ICON = { event: ICON.CALENDAR, meeting: ICON.CALENDAR, flight: ICON.FLI
 var KNOW_PRIO = [0, 3, 4, 5.5, 7, 9];
 
 function knowledgeCards(list, joined, now, twelve) {
-  return (list || []).slice(0, 6).map(function (it, i) {
+  list = (list || []).filter(function (it) { return !text.sendsOff(it.title, it.detail); });
+  return list.slice(0, 6).map(function (it, i) {
     var kind = String(it.about || '').split(':')[0], e = joined[it.about];
     var body = it.detail || it.why || '';
     if (it.detail && it.why && (it.detail + ' · ' + it.why).length <= 160) body = it.detail + ' · ' + it.why;

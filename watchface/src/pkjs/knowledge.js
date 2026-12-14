@@ -12,6 +12,7 @@
 var net = require('./net');
 var store = require('./store');
 var mygemini = require('./mygemini');
+var text = require('./text');
 
 var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs';
 var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs';
@@ -123,7 +124,8 @@ function question(now, snapshot, have) {
     ' (' + localIso(now) + ')' + (where ? '; I am ' + where : '') + '. Check my Gmail, Google Calendar, Keep and Tasks, and use what ' +
     'you know about me (saved info, our past chats, places I go). List what is coming up or worth knowing: appointments and plans ' +
     'and what to bring, deliveries, bills and deadlines, travel, reservations, people\'s birthdays, anything time-sensitive. Facts ' +
-    'only, no advice; never account numbers, codes or passwords. ' +
+    'only, no advice; never account numbers, codes or passwords. Leave out the weather (the watch has its own forecast). ' +
+    text.NO_SEND_OFF + ' ' +
     (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep those that are still true (same "about"), mark finished ones "done": true. ' : '') +
     'Reply with only this JSON and nothing else: {"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, ' +
     'bill:electric>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
@@ -151,7 +153,7 @@ function merge(prev, o, now) {
   (prev.items || []).forEach(function (it) { if (it.until >= now) items[it.about] = it; });
   var saved = 0;
   ((o && o.items) || []).slice(0, 20).forEach(function (x) {
-    if (!x || !x.title) return;
+    if (!x || !x.title || text.sendsOff(x.title, x.detail)) return;
     var about = slug(x.about) || 'note:' + slug(x.title);
     if (about.indexOf(':') < 0) about = 'note:' + about;
     if (x.done === true) { delete items[about]; return; }
