@@ -1,60 +1,69 @@
-// The agent's check-in (feed.js): when it checks in, what it may change, and the cards it builds
-// from parts (compose.js, photo.js).
+// Gather (knowledge.js): when each pass asks, how ideas and trips are saved, and that "Check in now"
+// never stays stuck; and the idea cards it makes (ideas.js, compose.js, photo.js).
 const test = require('node:test');
 const assert = require('node:assert');
 global.localStorage = { _d: {}, getItem(k) { return this._d[k] || null; }, setItem(k, v) { this._d[k] = String(v); } };
 const C = require('../src/pkjs/compose');
 const P = require('../src/pkjs/protocol');
 const R = require('../src/pkjs/ratings');
-const feed = require('../src/pkjs/feed');
+const K = require('../src/pkjs/knowledge');
+const ideas = require('../src/pkjs/ideas');
 const photo = require('../src/pkjs/photo');
 const gplaces = require('../src/pkjs/gplaces');
 const store = require('../src/pkjs/store');
 
 const at = (h, m) => new Date(2026, 11, 10, h, m || 0).getTime();
-const W = { temp: 41, text: 'Cloudy', icon: P.ICON.CLOUDY, wx: P.WX.CLOUDY, moon: -1, high: 46, low: 33 };
+const keys = list => list.map(p => p.key);
 
-test('checks in at your interval, sooner after a failure or when you move', () => {
-  const hit = { at: at(12), ctx: 'desk', place: 'work' };
-  assert.equal(feed.due({ now: at(12, 3), ctx: 'desk', place: 'work', force: true }, hit), true, 'New cards');
-  assert.equal(feed.due({ now: at(12, 3), ctx: 'walk', place: '' }, hit), false, 'never twice in 5 minutes');
-  assert.equal(feed.due({ now: at(12, 20), ctx: 'desk', place: 'work' }, hit), false);
-  assert.equal(feed.due({ now: at(12, 30), ctx: 'desk', place: 'work' }, hit), true, 'the default 30 minutes');
-  assert.equal(feed.due({ now: at(12, 12), ctx: 'walk', place: '' }, hit), true, 'out for a walk');
-  assert.equal(feed.due({ now: at(12, 16), ctx: 'desk', place: 'work' }, Object.assign({ error: 'x' }, hit)), true, 'retry');
-  store.set({ checkinMin: 120 });
-  assert.equal(feed.due({ now: at(13), ctx: 'desk', place: 'work' }, hit), false, 'your interval');
-  assert.equal(feed.due({ now: at(14), ctx: 'desk', place: 'work' }, hit), true);
-  store.set({ checkinMin: 30 });
+test('each pass asks at its own pace: email often, ideas rarely, trips often before you leave', () => {
+  const t = at(12);
+  const k = { items: [], last: { mail: t, calendar: t, trips: t, life: t }, failed: {} };
+  assert.deepEqual(keys(K.duePasses(k, at(12, 10), 'gemini')), []);
+  assert.deepEqual(keys(K.duePasses(k, at(12, 15), 'gemini')), ['mail']);
+  assert.deepEqual(keys(K.duePasses(k, at(12, 31), 'gemini')), ['mail', 'calendar', 'trips'], 'most overdue first');
+  assert.deepEqual(keys(K.duePasses(k, at(13, 31), 'gemini')).slice(-1), ['life']);
+  // A departure within the hour: trips every 10 minutes.
+  const soon = Object.assign({}, k, { items: [{ about: 'trip:school', leave: at(12, 50), until: at(15) }] });
+  assert.deepEqual(keys(K.duePasses(soon, at(12, 11), 'gemini')), ['trips']);
+  // Without your Gemini account, your AI key asks only about trips and ideas.
+  assert.deepEqual(keys(K.duePasses({ last: {} }, at(12), 'api')), ['trips', 'life']);
+  // A failure waits 10 minutes; going somewhere else brings trips and ideas forward.
+  assert.deepEqual(keys(K.duePasses(Object.assign({}, k, { failed: { mail: at(12, 12) } }), at(12, 16), 'gemini')), []);
+  assert.deepEqual(keys(K.duePasses(k, at(12, 12), 'gemini', true)).sort(), ['life', 'trips']);
+  store.set({ gatherPace: 'light' });
+  assert.deepEqual(keys(K.duePasses(k, at(12, 20), 'gemini')), [], 'a lighter pace: email every 30');
+  store.set({ gatherPace: 'normal' });
 });
 
-test('its cards say when and where they belong; never two of a topic', () => {
-  const cards = feed.clean({ cards: [
-    { topic: 'Maps review', label: 'Google Maps reviews', title: 'Trattoria Lucia', body: 'Cacio e pepe night.', useful: 7,
-      place: "Trattoria Lucia, 12 Mott St", show: ['photo', 'stars', 'bogus'], where: ['home', 'walk'], until: '21:00' },
-    { topic: 'maps review', title: 'Another place', body: 'Also good.', useful: 7, where: ['any'] },
-    { topic: 'run tip', title: 'Easy pace', body: 'Keep it conversational today.', useful: 6, where: ['run'] }] }, at(17));
-  assert.equal(cards[0].type, 'maps-review');
-  assert.equal(cards[0].place, 'Trattoria Lucia, 12 Mott St');
-  assert.deepEqual(cards[0].show, ['photo', 'stars']);
-  const set = { at: at(17), cards };
-  assert.deepEqual(feed.pick(set, at(17, 5), 3, {}, 'home').map(c => c.title), ['Trattoria Lucia']);
-  assert.deepEqual(feed.pick(set, at(17, 5), 3, {}, 'run').map(c => c.title), ['Another place', 'Easy pace']);
-  assert.deepEqual(feed.pick(set, at(21, 5), 3, {}, 'home').map(c => c.title), ['Another place'], 'past its time');
-  assert.deepEqual(feed.pick(set, at(17, 5), 3, { 'idea.maps-review': -10 }, 'home').map(c => c.title), [], 'you said never');
+test('an answer is merged: trips keep when to leave, ideas replace last time\'s ideas', () => {
+  const now = at(12);
+  const first = K._merge({}, { items: [
+    { about: 'trip:school-pickup', title: 'Zoe pickup', place: 'Wilson Elementary', time: '2026-12-10T15:15', leave: '2026-12-10T14:55', source: 'maps' },
+    { about: 'idea:recipe', title: 'Miso salmon', detail: 'You have salmon.', source: 'chats', importance: 3, icon: 'fork' }
+  ] }, now, 'life');
+  const trip = first.kb.items.find(i => i.about === 'trip:school-pickup');
+  assert.equal(new Date(trip.leave).getHours(), 14);
+  assert.equal(first.kb.items.find(i => i.about === 'idea:recipe').icon, 'fork');
+  const next = K._merge(first.kb, { items: [{ about: 'idea:board-games', title: 'Bellwether games', detail: 'Friday 5:30.', source: 'chats' }] }, now + 1, 'life');
+  assert.deepEqual(next.kb.items.map(i => i.about).sort(), ['idea:board-games', 'trip:school-pickup']);
+  const split = K.split(next.kb, now + 2, []);
+  assert.deepEqual(split.ideas.map(i => i.about), ['idea:board-games'], 'ideas go to ideas.js, not knowledge cards');
+  assert.ok(!split.cards.some(i => /^idea:/.test(i.about)));
 });
 
-test('it nudges the face\'s own cards, within limits and only for a while', () => {
-  R.topic('Maps review', 'Google Maps reviews');
-  const set = { at: at(12), boost: { weather: 3, 'sig.moon': -9, 'idea.maps-review': 4, 'made.up': 2 } };
-  // get() cleans what the agent sends; here, what a clean boost does to the face's own cards
-  const built = C.build({ ctx: P.CTX.IDLE, now: at(12, 5), weather: W, events: [], idleCards: 'weather', feed: [], signals: [] });
-  const plain = built.find(c => c.rate === 'weather').prio;
-  const boosted = C.build({ ctx: P.CTX.IDLE, now: at(12, 5), weather: W, events: [], idleCards: 'weather', feed: [], signals: [],
-                            boost: { weather: 3 } }).find(c => c.rate === 'weather').prio;
-  assert.equal(boosted, Math.min(10, plain + 3));
-  assert.deepEqual(feed.boost(set, at(13)), set.boost, 'within three check-ins');
-  assert.deepEqual(feed.boost(set, at(14)), {}, 'then the rules alone');
+test('ideas say when and where they belong; never two of a topic', () => {
+  const items = [
+    { about: 'idea:maps-review', title: 'Trattoria Lucia', detail: 'Cacio e pepe night.', importance: 4, place: 'Trattoria Lucia', until: at(21) },
+    { about: 'idea:maps-review-2', title: 'Another place', detail: 'Also good.', importance: 4, until: at(23) },
+    { about: 'idea:run-tip', title: 'Easy pace', detail: 'Keep it conversational today.', importance: 3, until: at(23), where: ['run'] }];
+  const list = ideas.fromItems(items, at(17));
+  assert.equal(list[0].type, 'maps');
+  assert.equal(list[0].place, 'Trattoria Lucia');
+  assert.deepEqual(list[0].show, ['photo', 'stars', 'distance']);
+  assert.deepEqual(ideas.pick(list, at(17, 5), 3, {}, 'home').map(c => c.title), ['Trattoria Lucia']);
+  assert.deepEqual(ideas.pick(list, at(17, 5), 3, {}, 'run').map(c => c.title), ['Trattoria Lucia', 'Easy pace']);
+  assert.deepEqual(ideas.pick(list, at(21, 5), 3, {}, 'home').map(c => c.title), ['Another place'], 'past its time');
+  assert.deepEqual(ideas.pick(list, at(17, 5), 3, { 'idea.maps': -10 }, 'home').map(c => c.title), [], 'you said never');
 });
 
 test('a place card is built from parts: photo, stars, distance, then what the agent wrote', () => {
@@ -76,13 +85,11 @@ test('a place card is built from parts: photo, stars, distance, then what the ag
   assert.equal(noPhoto.photo, 0);
 });
 
-test('dismissing and hiding its cards is what the agent hears next time', () => {
+test('dismissing and hiding ideas is counted per topic', () => {
   const key = R.topic('Recipe ideas');
   R.feedback(key, 'dismissed'); R.feedback(key, 'dismissed'); R.feedback(key, 'hidden');
   const t = R.list(null, {}).find(x => x.key === key);
   assert.deepEqual(t.stats, { shown: 0, dismissed: 2, hidden: 1 });
-  const said = feed.situation({ now: at(12), ctx: 'home', place: 'home', topics: [{ key, label: t.label, shown: 3, dismissed: 2, hidden: 1, score: 0 }] });
-  assert.match(said, /recipe-ideas \(Recipe ideas: shown 3, dismissed 2, hidden 1\)/);
 });
 
 test('a photo becomes 16 Pebble colours, 4 bits a pixel, cropped to fill', () => {
@@ -103,50 +110,45 @@ test('Google resizes the photo to a PNG the watch can decode', () => {
   assert.equal(gplaces.sized('https://lh3.googleusercontent.com/p/AB12', 100, 50), 'https://lh3.googleusercontent.com/p/AB12=w100-h50-c-rp');
 });
 
-test('a check-in never stays stuck: a hung answer is dropped with a reason, and a broken one says what broke', async () => {
+test('Check in now asks every pass, shows each step, and never stays stuck', async () => {
   const mg = require('../src/pkjs/mygemini');
-  const keep = { enabled: mg.enabled, status: mg.status, ask: mg.ask };
-  store.set({ myGemini: true, feed: true, agentProvider: 'mygemini' });
+  const agent = require('../src/pkjs/agent');
+  const keep = { enabled: mg.enabled, status: mg.status, ask: mg.ask, ready: agent.ready };
+  store.set({ myGemini: true, feed: true, relayOn: false });
   mg.enabled = () => true;
   mg.status = () => ({ state: 'working' });
-  feed._stuckMs(200);
+  agent.ready = () => false;   // no key: Gemini answers in JSON itself
+  K._stuckMs(200);
   try {
-    const d = { now: Date.now(), ctx: 'idle', place: '', force: true, events: [], ratings: {}, candidates: [], topics: [] };
     mg.ask = () => new Promise(() => {});   // never answers
-    const p = feed.get(d);
-    assert.ok(feed.progress().running, 'under way');
-    assert.match(feed.progress().running.step, /Gemini/);
-    const set = await p;
-    assert.match(set.error, /No answer/);
-    assert.equal(feed.progress().running, null);
-    assert.equal(feed.progress().last.ok, false);
+    const p = K.sync(null, {}, 'all');
+    assert.ok(K.progress().running, 'under way');
+    assert.match(K.progress().running.step, /email/);
+    assert.equal(K.progress().running.of, 4);
+    await new Promise(r => setTimeout(r, 250));
     // The next one isn't held up by it.
-    mg.ask = () => Promise.resolve({ text: '{"cards":[{"topic":"food","title":"Pho near you","body":"Open until 10pm.","useful":6,"where":["any"]}]}' });
-    const ok = await feed.get(Object.assign({}, d, { now: Date.now() }));
-    assert.equal(ok.error, null);
-    assert.equal(ok.cards[0].title, 'Pho near you');
-    assert.equal(feed.progress().last.ok, true);
-    // A rejected ask is the check-in's problem, shown as it is.
+    const asked = [];
+    mg.ask = q => { asked.push(q); return Promise.resolve({ text: '{"items":[{"about":"idea:food","title":"Pho near you","detail":"Open until 10pm.","source":"maps","importance":3}]}' }); };
+    const changed = await K.sync(null, {}, 'all');
+    assert.equal(changed, true);
+    assert.equal(asked.length, 4);
+    assert.match(asked[0], /^@Gmail/);
+    assert.equal(K.progress().running, null);
+    assert.equal(K.progress().last.ok, true);
+    assert.ok(K.kb().items.some(i => i.title === 'Pho near you'));
+    // A rejected ask says so, and the next pass still goes.
     mg.ask = () => Promise.reject(new Error('Your Gemini account is signed out (paste fresh cookies in settings).'));
-    const bad = await feed.get(Object.assign({}, d, { now: Date.now() }));
-    assert.match(bad.error, /signed out/);
-    assert.equal(bad.cards[0].title, 'Pho near you', 'keeps the last good cards');
+    await K.sync(null, {}, 'all');
+    assert.match(K.progress().last.error, /signed out/);
+    assert.ok(K.kb().items.some(i => i.title === 'Pho near you'), 'keeps what it knew');
+    // Nobody to ask: says why.
+    mg.status = () => ({ state: 'needs_attention' });
+    await assert.rejects(K.sync(null, {}, 'all'), /signing in again/);
+    K.note('Not while driving.');
+    assert.equal(K.progress().last.error, 'Not while driving.');
   } finally {
-    Object.assign(mg, keep);
-    feed._stuckMs(3 * 60000);
-    store.set({ myGemini: false, agentProvider: 'auto' });
+    Object.assign(mg, keep); agent.ready = keep.ready;
+    K._stuckMs(6 * 60000);
+    store.set({ myGemini: false });
   }
-});
-
-test('a check-in asked for by hand that cannot start says why', async () => {
-  const keep = store.get();
-  store.set({ feed: false });
-  try {
-    const set = await feed.get({ now: Date.now(), ctx: 'idle', force: true, events: [], ratings: {}, candidates: [], topics: [] });
-    assert.equal(set, null);
-    assert.equal(feed.progress().last.ok, false);
-    assert.ok(feed.progress().last.error.length > 0);
-    feed.note('Not while driving.');
-    assert.equal(feed.progress().last.error, 'Not while driving.');
-  } finally { store.set({ feed: keep.feed }); }
 });

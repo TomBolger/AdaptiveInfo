@@ -3,7 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const C = require('../src/pkjs/compose');
 const P = require('../src/pkjs/protocol');
-const feed = require('../src/pkjs/feed');
+const ideas = require('../src/pkjs/ideas');
+const item = (type, title, body, importance) => ({ about: 'idea:' + type, title, detail: body, importance, until: at(23) });
 const W = require('../src/pkjs/weather');
 
 const at = (h, m) => new Date(2026, 11, 10, h, m || 0).getTime();
@@ -17,14 +18,10 @@ function wx(now, sky, extra) {
 const DRY = [0, 0, 1, 1, 2, 2, 1, 0];
 const WET = [1, 2, 3, 4, 3, 2, 1, 0];
 
-test('the agent scores its picks; news never above 3; types are kept', () => {
-  const cards = feed.clean({ cards: [
-    { title: 'Shelf', body: 'Sand before staining.', icon: 'home', type: 'project', useful: 6 },
-    { title: 'Markets', body: 'Stocks flat.', type: 'news', useful: 9 },
-    { title: 'Odd', body: 'No type or score.' }
-  ] }, at(15));
-  assert.deepEqual(cards.map(c => [c.type, c.useful]), [['project', 6], ['news', 3], ['other', 4]]);
-  assert.match(feed.SYSTEM, /"useful"/);
+test('ideas keep their importance as usefulness; news never above 3; types are kept', () => {
+  const cards = ideas.fromItems([item('project', 'Shelf', 'Sand before staining.', 4), item('news', 'Markets', 'Stocks flat.', 5),
+                                 { about: 'idea:', title: 'Odd', detail: 'No type or score.', until: at(23) }], at(15));
+  assert.deepEqual(cards.map(c => [c.type, c.useful]), [['project', 7], ['news', 3], ['other', 4]]);
 });
 
 test('pick: the most useful first, never two of a type', () => {
@@ -34,9 +31,9 @@ test('pick: the most useful first, never two of a type', () => {
     { title: 'News B', body: 'c', type: 'news', useful: 3 },
     { title: 'Game', body: 'd', type: 'play', useful: 5 }
   ];
-  const two = feed.pick({ cards }, at(18), 2);
+  const two = ideas.pick(cards, at(18), 2);
   assert.deepEqual(two.map(c => c.title), ['Recipe', 'Game']);
-  const three = feed.pick({ cards }, at(18), 3);
+  const three = ideas.pick(cards, at(18), 3);
   assert.equal(three.filter(c => c.type === 'news').length, 1, 'one news card at most');
 });
 
@@ -137,15 +134,14 @@ test('a wind advisory, the gust warning and frost are one weather story: one big
 });
 
 test('generic advice is filler, and the desk leaves filler ideas out', () => {
-  const cards = feed.clean({ cards: [
-    { title: 'Get some air', body: 'Take a short walk around the block before your 2pm.', type: 'health', useful: 6 },
-    { title: 'Lunch', body: 'Time for lunch: grab something nearby.', type: 'outing', useful: 5 },
-    { title: 'PR review', body: 'Your pull request on the parser has two new comments.', type: 'project', useful: 6 }
-  ] }, at(12));
-  assert.deepEqual(cards.map(c => c.useful), [1, 1, 6]);
+  const cards = ideas.fromItems([
+    item('health', 'Get some air', 'Take a short walk around the block before your 2pm.', 4),
+    item('outing', 'Lunch', 'Time for lunch: grab something nearby.', 3),
+    item('project', 'PR review', 'Your pull request on the parser has two new comments.', 4)
+  ], at(12));
+  assert.deepEqual(cards.map(c => c.useful), [1, 1, 7]);
   const desk = C.build({ ctx: P.CTX.DESK, now: at(12), events: [], workEnd: 17, feed: cards.slice(0, 2) });
   assert.ok(!desk.some(c => /^idea\./.test(c.rate)), 'no walk or lunch nudges at the desk');
-  assert.match(feed.SYSTEM, /Generic advice/);
 });
 
 test('one card per weather story: fog in the sky, a fog advisory and a foggy idea are one weather card', () => {

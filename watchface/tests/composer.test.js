@@ -105,3 +105,28 @@ test('likes are offered as preferences, not as facts', () => {
   assert.match(text, /preferences only, NOT facts/);
   assert.match(text, /12-hour/);
 });
+
+test('the composer chooses each card\'s size; the packer keeps it when the words fit', () => {
+  const cands = C.build(desk());
+  const cal = cands.find(c => c.rate === 'next'), pkg = cands.find(c => c.about === 'package:rei');
+  const plan = A.clean({ cards: [
+    { ref: A.ref(cal), size: '2x2' },
+    { ref: A.ref(pkg), size: '2x2', line: 'By 8pm', body: 'Arrives by 8pm: someone needs to be home to sign.' }] }, cands, NOW);
+  assert.deepStrictEqual(plan.cards.map(p => p.size), [S.M, S.M]);
+  const layout = C.arrange(Object.assign(desk(), { plan }), cands);
+  assert.deepStrictEqual(layout.cards.map(c => c.size), [S.M, S.M], 'two half screens, as asked');
+  assert.match(A.system('gabbro'), /"size" is "<columns>x<rows>"/);
+  assert.strictEqual(A.sizeOf('1x2'), S.Q);
+  assert.strictEqual(A.sizeOf('L'), S.L, 'the old names still read');
+  assert.strictEqual(A.sizeOf('3x9'), null);
+});
+
+test('a size the words cannot fill is not forced: too small a size falls back to one that reads', () => {
+  const cands = C.build(desk());
+  const pkg = cands.find(c => c.about === 'package:rei');
+  const plan = A.clean({ cards: [{ ref: A.ref(pkg), size: '1x1',
+    body: 'Arrives by 8pm today: someone needs to be home to sign for it, or it goes back to the depot.' }] }, cands, NOW);
+  const layout = C.arrange(Object.assign(desk(), { plan }), cands);
+  const k = layout.cards.find(c => c.about === 'package:rei');
+  assert.notStrictEqual(k.size, S.T, 'a sentence has no one-cell form');
+});

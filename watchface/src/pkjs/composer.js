@@ -5,8 +5,9 @@
 // situation, what it knows about you and your feedback, and answers with a plan: which cards, in
 // what order, sometimes in better words, and a card or two of its own. It writes each card in the
 // forms it can take (a title, a one-row line, a value with its label, a body), within the room each
-// has on this watch, and marks the one that matters most. It doesn't pick sizes: the packer
-// (pack.js) measures every form at every size and spot and lays the screen out so the words show.
+// has on this watch, and gives each card its size on the 2x4 grid: how much room it is worth now.
+// The packer (pack.js) is only the ruler: it measures the words at that size, places the cards,
+// and uses a smaller form the composer wrote when the words don't fit.
 //
 // The plan names cards by what they're about, not by their numbers, so it stays good while their
 // live values (countdowns, traffic, temperature) change every minute: each render applies the
@@ -21,6 +22,16 @@ var SIZE = P.SIZE, KIND = P.KIND;
 var SIZES = { T: SIZE.T, Q: SIZE.Q, S: SIZE.S, M: SIZE.M, L: SIZE.L, V3: SIZE.V3, V4: SIZE.V4, FULL: SIZE.FULL };
 var SIZE_NAME = {};
 Object.keys(SIZES).forEach(function (k) { SIZE_NAME[SIZES[k]] = k; });
+// The composer's sizes, columns x rows, and the old names.
+var GRID = { '1x1': SIZE.T, '1x2': SIZE.Q, '2x1': SIZE.S, '1x3': SIZE.V3, '2x2': SIZE.M, '1x4': SIZE.V4, '2x3': SIZE.L, '2x4': SIZE.FULL };
+var GRID_NAME = {};
+Object.keys(GRID).forEach(function (k) { GRID_NAME[GRID[k]] = k; });
+function sizeOf(v) {
+  var t = String(v == null ? '' : v).toLowerCase().replace(/\s+/g, '').replace('×', 'x');
+  if (GRID[t] != null) return GRID[t];
+  var u = t.toUpperCase();
+  return SIZES[u] != null ? SIZES[u] : null;
+}
 var COLORS = ['blue', 'cerulean', 'picton', 'green', 'jaeger', 'purple', 'indigo', 'orange', 'red', 'folly', 'yellow', 'teal'];
 var ICONS = ['spark', 'calendar', 'sun', 'cloud', 'rain', 'snow', 'run', 'walk', 'car', 'mountain', 'fork', 'briefcase', 'home',
              'pin', 'alert', 'lift', 'clock', 'wind', 'gift', 'money', 'flight', 'tide', 'moon'];
@@ -41,9 +52,14 @@ function system(platform) {
   'The watch already shows the time, the date and the weather now in its own corner: never a card that only says what time it',
   'is, where they are or what they are doing ("Evening at home", "It is 6:23pm").',
   'Situations are personal: work out what is going on from the facts (a ski day, a school run, a flight), not from a fixed list.',
-  'You do not choose sizes or places. The watch measures every card in every size against its real screen (a grid two',
-  'cards wide and four rows tall) and lays them out so that what you write shows whole: a card gets a size where its',
-  'words fit. So write each card in the forms it can take, each one complete on its own:',
+  'You choose each card\'s size on the screen, a grid two cells wide and four rows tall. "size" is "<columns>x<rows>":',
+  '"1x1" one line (its value and label), "1x2" a value shown big with its label, "2x1" a title and a line,',
+  '"1x3" or "1x4" a half-width column (a value under its picture, or a few words), "2x2" a title and about ' + b.M + ' characters,',
+  '"2x3" a title and about ' + b.L + ', "2x4" the whole screen alone. Fill the screen: the cards\' cells add up to 8, no empty',
+  'row or half-row left over. Give room by what matters now: the most important thing gets the most room; a card bigger',
+  'than its words need is wasted room, and weather with an alert, or an event with a note about it, is one bigger card,',
+  'not two small ones. The watch places the cards and measures your words at your size: when they do not fit, it uses a',
+  'shorter form you wrote. So write each card in the forms it can take, each one complete on its own:',
   '"title": what the card is, at most ' + b.head + ' characters (a card without one reads as blank).',
   '"line": the point of the card in at most ' + b.line + ' characters, shown under the title when the card gets one row',
   '(e.g. title "Dentist with Zoe", line "7:50am · bring the form").',
@@ -52,10 +68,8 @@ function system(platform) {
   'shown big in one cell, so the label must say on its own what the value is ("Bedtime", not "Target").',
   '"body": everything worth knowing, shown when the card gets two rows (about ' + b.M + ' characters) or three (about ' + b.L + ');',
   'put the most important part first, and separate parts with " · " so the watch can leave the last ones off.',
-  'Mark at most one card "hero": true, the thing that matters far more than the rest now; it gets the most room.',
-  '"full": true shows one card alone across the whole screen: only when nothing else matters at all.',
   'Room is the cost of a card: a card taking half the screen must be worth more than the two or three cards that room would',
-  'hold, and the whole screen more than all of them together (the watch checks, and shrinks a "full" card that is not).',
+  'hold, and "2x4" (the whole screen) only when nothing else matters at all.',
   'Pictures say more than words on a watch, so favour the cards that draw one (each candidate says what it draws): the',
   'calendar draws its events on a timeline with a marker at now; an event or a deadline draws a track that fills as it nears,',
   'and its value a ring that fills; the weather draws the sky hour by hour, or big beside its temperature; metrics draw bars',
@@ -74,8 +88,8 @@ function system(platform) {
   'Cards marked "live" keep their own words (they update every minute); you choose only whether and in what order.',
   text.NO_SEND_OFF + ' No emoji, no markdown.',
   'Reply with JSON only: {"situation":"<=24 chars, what is going on, e.g. Ski day at Crystal","color":"<one of ' + COLORS.join('|') + '>",',
-  '"calm":false,"cards":[{"ref":"<a candidate ref>","hero":false,"title":"<words: yours only>","line":"...","body":"...",',
-  '"value":"...","label":"..."},{"own":{"title":"...","line":"...","body":"...","value":"...","label":"...",',
+  '"calm":false,"cards":[{"ref":"<a candidate ref>","size":"2x2","title":"<words: yours only>","line":"...","body":"...",',
+  '"value":"...","label":"..."},{"size":"2x1","own":{"title":"...","line":"...","body":"...","value":"...","label":"...",',
   '"icon":"<one of ' + ICONS.join('|') + '>","about":"<what it is about, e.g. event:dentist or package:rei>"}}]}.',
   'Leave out any form that does not suit the card. At most ' + MAX_CARDS + ' cards.',
   '"calm":true means nothing needs attention: then give one card and the face shows it small under a big clock.'
@@ -216,7 +230,9 @@ function clean(o, cands, now, platform, extra) {
       else if (v.value && !refs[r].glance) { p.value = v.value; if (v.label) p.label = v.label; }   // a live card's value is still its own
     }
     if (x.hero === true && !hero) { p.hero = hero = true; }
-    if (x.full === true || String(x.size || '').toUpperCase() === 'FULL') p.full = true;
+    var z = sizeOf(x.size != null ? x.size : x.own && x.own.size);
+    if (z === SIZE.FULL || x.full === true) p.full = true;
+    else if (z != null) p.size = z;
     cards.push(p);
   });
   if (!cards.length) return null;
@@ -259,7 +275,8 @@ function apply(plan, cands, card) {
       if (p.line) c.line = p.line;
       if (p.value) c.glance = { value: p.value, label: p.label || (c.glance && c.glance.label) || c.name || c.title };
     }
-    if (p.full) c.size = SIZE.FULL;
+    if (p.full) { c.size = SIZE.FULL; c.want = SIZE.FULL; }
+    else if (p.size != null) { c.want = p.size; c.size = p.size; }
     if (p.hero) c.hero = true;
     c.planned = true;
     out.push(c);
@@ -276,4 +293,4 @@ function apply(plan, cands, card) {
 function railColor(plan) { return plan && plan.color ? P.COLOR[plan.color] : null; }
 
 module.exports = { SYSTEM: SYSTEM, system: system, factsOf: factsOf, madeUp: madeUp, prompt: prompt, clean: clean, apply: apply, ref: ref, own: own, signature: signature,
-                   railColor: railColor, SIZE_NAME: SIZE_NAME, ID_OWN: ID_OWN };
+                   railColor: railColor, SIZE_NAME: SIZE_NAME, GRID_NAME: GRID_NAME, sizeOf: sizeOf, ID_OWN: ID_OWN };

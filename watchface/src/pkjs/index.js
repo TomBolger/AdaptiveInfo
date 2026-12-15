@@ -19,14 +19,13 @@ var agent = require('./agent');
 var route = require('./route');
 var directions = require('./directions');
 var places = require('./places');
-var planner = require('./planner');
 var mygemini = require('./mygemini');
 var ratings = require('./ratings');
 var staticmap = require('./staticmap');
 var nettest = require('./nettest');
 var net = require('./net');
 var drive = require('./drive');
-var feed = require('./feed');
+var ideas = require('./ideas');
 var demo = require('./demo');
 var sender = require('./sender');
 var busy = require('./busy');
@@ -56,8 +55,8 @@ var S = {
   ski: null, skiMap: null, roads: null,
   venues: [], venueCheckPos: null,
   run: null, route: null, routeTried: false,
-  agent: { key: null, cards: [], error: null },
-  trip: null, plan: null, planError: null, feed: null,
+  agentError: null,
+  trip: null,
   lastLayout: '', lastHb: 0, lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
   dismissed: null,          // { ctx, ids }: cards you dismissed stay away until there's a new reason
   nextDest: null,           // { name, lat, lon, until } or { none: true, until }: what you said about your next drive
@@ -325,7 +324,6 @@ function onContextChange(from, to) {
     var arrivedAt = S.driveTo && geo.distance(S.driveTo, S.pos) < 300 ? S.driveTo.name : '';
     trips.record({ lat: S.pos.lat, lon: S.pos.lon }, now(), arrivedAt);   // learn where you drive to
   }
-  S.agent = { key: null, cards: [], error: null };
 }
 
 // ---- Signals: where you are and what's coming (signals.js, fetchers.js) ----------------------
@@ -403,13 +401,12 @@ function contextData() {
   }
   jobs.push(planTrip());
   if (ctx === CTX.DRIVE) jobs.push(pickDriveDest());
-  try { maybeFeed(); } catch (e) { feed.note('Could not start: ' + e.message); log('feed: ' + e.message); }
   if (ctx !== CTX.DRIVE) trips.nameStops(streetAt, now());
-  return Promise.all(jobs).then(maybeAgent);
+  return Promise.all(jobs);
 }
 
-// ---- the agent's check-in (feed.js): it sets the rules and builds its own cards -------------------
-// How many of its cards each context has room for. Where you're busy only its 8+ cards show (compose.js).
+// ---- ideas picked for you (Gather's life pass: knowledge.js, ideas.js) -------------------------
+// How many ideas each context has room for. Where you're busy only the 8+ ones show (compose.js).
 var FEED_CTX = {};
 FEED_CTX[CTX.IDLE] = 3; FEED_CTX[CTX.HOME] = 3; FEED_CTX[CTX.DESK] = 2; FEED_CTX[CTX.WALK] = 2;
 FEED_CTX[CTX.RUN] = 1; FEED_CTX[CTX.SKI] = 1; FEED_CTX[CTX.VENUE] = 1;
@@ -422,36 +419,16 @@ function placeNow() {
   return '';
 }
 
-// What the face would show on its own right now, for the agent to weigh: its own cards, not the agent's.
-function candidates() {
-  if (!S.lastData) return [];
-  var seen = {};
-  return composer.build(Object.assign({}, S.lastData, { feed: [], boost: {}, hidden: [] })).filter(function (c) {
-    if (!c.rate || /^idea\./.test(c.rate) || seen[c.rate]) return false;
-    seen[c.rate] = true;
-    return true;
-  }).map(function (c) {
-    return { key: c.rate, title: String(c.title || (c.items || '').split('\t')[0] || '').slice(0, 40), body: c.body || '', prio: c.prio };
-  });
+// The ideas Gather saved that are open now, as idea cards (none when you turned ideas off).
+function ideaList(split) {
+  if (settings().feed === false) return [];
+  var list = ideas.fromItems(split.ideas, now());
+  lookUpPlaces(list);
+  return list;
 }
 
-// Doesn't hold up the beat: a check-in can take half a minute. Its cards show when they arrive.
-// Returns why it did not ask, or nothing. Asked by hand ("Check in now"), it asks even at night.
-function maybeFeed(force) {
-  var ctx = S.decision ? S.decision.ctx : null;
-  if (drive.active()) return 'Not while driving.';
-  if (ctx === CTX.SLEEP && !force) return 'Asleep.';
-  var R = settings().ratings || {};
-  feed.get({ now: now(), ctx: P.CTX_NAMES[ctx], pos: S.pos, place: placeNow(), weather: S.weather, force: !!force,
-             events: calendar.upcoming(now(), 12 * 3600000), ratings: R, candidates: candidates(), topics: ratings.agentTopics(R) }).then(function (set) {
-    var before = JSON.stringify(S.feed);
-    S.feed = set;
-    if (set && JSON.stringify(set) !== before) { render(); lookUpPlaces(set.cards); }
-  }).catch(function (e) { log('feed: ' + e.message); });
-}
-
-// A card that names a place gets what Google Maps knows about it (rating, reviews, how far, a photo)
-// when you have a Maps key. The agent chose the place and what to show; this only fetches it.
+// An idea that names a place gets what Google Maps knows about it (rating, reviews, how far, a photo)
+// when you have a Maps key. The AI chose the place; this only fetches it.
 S.found = {};
 function lookUpPlaces(cards) {
   if (!settings().mapsKey) return;
@@ -465,9 +442,9 @@ function lookUpPlaces(cards) {
   });
 }
 
-// The agent's picks for now, with what Google Maps found for their places.
-function feedNow(ctx, n, R) {
-  return feed.pick(S.feed, now(), n, R, P.CTX_NAMES[ctx]).map(function (c) {
+// The ideas for now, with what Google Maps found for their places.
+function feedNow(list, ctx, n, R) {
+  return ideas.pick(list, now(), n, R, P.CTX_NAMES[ctx]).map(function (c) {
     var info = c.place && S.found[c.place];
     if (!info) return c;
     var km = S.pos && info.lat != null ? geo.distance(S.pos, { lat: info.lat, lon: info.lon }) / 1000 : null;
@@ -484,7 +461,10 @@ function gemTrouble() {
   return { title: 'Gemini link needs you', body: st.lastError || 'Paste fresh cookies in settings.', icon: 'alert' };
 }
 
-// ---- trips (the desk planner) ------------------------------------------------------------------
+// ---- trips: where you're going next ------------------------------------------------------------
+// Gather's trips pass asks your Gemini account (with Google Maps and your calendar) where you need to
+// go and when to leave; this code fetches the real route, traffic and map for it, and keeps the
+// traffic fresh as the time nears. Without such a trip, the next event with a place is one.
 var TRIP_CTX = [CTX.DESK, CTX.HOME, CTX.IDLE];
 
 // Events worth thinking about: today and tomorrow, without all-day items or shift-long blocks.
@@ -492,10 +472,22 @@ function planEvents() {
   return calendar.upcoming(now(), 30 * 3600000).filter(function (e) { return e.end - e.start < 4 * 3600000; }).slice(0, 8);
 }
 
-// Without an AI key: the next event within 3 hours that has a location is the trip.
+// The next event within 3 hours that has a location.
 function ruleTrip(events) {
   var e = events.filter(function (x) { return x.location && x.start > now() && x.start - now() < 3 * 3600000; })[0];
   return e ? { to: e.location, label: e.title.slice(0, 14), leave: e.start - 20 * 60000, arrive: e.start, why: e.title, event: e.title } : null;
+}
+
+// The trip Gather found: leaving within 3 hours, or left under 20 minutes ago.
+function gatherTrip(events) {
+  var t = now();
+  var it = (knowledge.kb().items || []).filter(function (x) {
+    return /^trip:/.test(x.about) && x.leave && x.place && x.leave - t < 3 * 3600000 && t - x.leave < 20 * 60000;
+  }).sort(function (a, b) { return a.leave - b.leave; })[0];
+  if (!it) return null;
+  var e = knowledge.eventFor(it, events);
+  return { to: it.place, label: it.title.slice(0, 14), leave: it.leave, arrive: it.time || (e ? e.start : null), why: it.detail || it.title,
+           event: e ? e.title : '', about: it.about };
 }
 
 function destination(trip) {
@@ -511,13 +503,7 @@ function planTrip() {
   if (S.decision.ctx === CTX.DRIVE) return Promise.resolve();   // the trip you're on stays
   if (TRIP_CTX.indexOf(S.decision.ctx) < 0 || !S.pos) { S.trip = null; return Promise.resolve(); }
   var events = planEvents();
-  var planned = agent.ready()
-    ? planner.plan({ now: now(), ctx: P.CTX_NAMES[S.decision.ctx], events: events, weather: S.weather })
-        .catch(function (e) { S.planError = e.message; log('planner: ' + e.message); return { trip: ruleTrip(events), insight: null }; })
-    : Promise.resolve({ trip: ruleTrip(events), insight: null });
-  return planned.then(function (plan) {
-    S.plan = plan;
-    var t = plan.trip;
+  return Promise.resolve(gatherTrip(events) || ruleTrip(events)).then(function (t) {
     if (!t || now() > t.leave + 20 * 60000) { S.trip = null; return; }
     var same = S.trip && S.trip.to === t.to && S.trip.leave === t.leave;
     var soon = t.leave - now() < 40 * 60000;
@@ -528,7 +514,7 @@ function planTrip() {
       return directions.drive(S.pos, dest.pos, t.leave, s.mapsKey).then(function (r) {
         succeeded('trip');
         var pic = S.trip && S.trip.to === t.to ? S.trip.pic : null;
-        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, event: t.event, dest: dest, route: r, at: now(), pic: pic };
+        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, event: t.event, about: t.about || '', dest: dest, route: r, at: now(), pic: pic };
         log('trip to ' + dest.name + ': ' + Math.round(r.durationS / 60) + ' min (' + r.source + ')');
         return tripPicture(S.trip);
       });
@@ -880,50 +866,7 @@ function act(a, cards) {
 function sendAsk(msg) { sender.send(Object.assign({ cmd: P.CMD.ASK }, msg), 'ask'); }
 
 talk.init({ screen: screen, act: act, send: sendAsk });
-
-function agentRequest() {
-  var ctx = S.decision.ctx, w = S.weather;
-  var wx = w ? w.temp + '° ' + w.text + ', high ' + w.high + '°, wind ' + w.wind + (w.imperial ? ' mph' : ' km/h') : 'unknown';
-  var day = new Date().toDateString();
-  if (ctx === CTX.VENUE && S.venues[0]) {
-    var v = S.venues[0];
-    return { key: 'venue:' + v.id, ttlMin: 24 * 60, search: true,
-             prompt: 'I just sat down at "' + v.name + '" (' + v.amenity + (v.cuisine ? ', ' + v.cuisine : '') + ') near ' +
-                     v.lat.toFixed(4) + ',' + v.lon.toFixed(4) + '. What should I order? Use what this exact place is known for. One card, title "What to order", size L.' };
-  }
-  if (ctx === CTX.SKI) {
-    var name = (S.ski && S.ski.name) || 'the ski area near ' + S.pos.lat.toFixed(3) + ',' + S.pos.lon.toFixed(3);
-    return { key: 'ski:' + name + ':' + day + ':' + new Date().getHours(), ttlMin: 90, search: true,
-             prompt: 'I am skiing at ' + name + ' today (' + day + '). Weather now: ' + wx + '. Give today\'s most useful mountain news: openings, closures, lift holds, avalanche or wind warnings, where the best snow is. 1-2 cards.' };
-  }
-  if (ctx === CTX.DESK && !agent.ready()) return null;
-  if (ctx === CTX.DESK && S.plan) return null;   // the planner covers the desk
-  if (ctx === CTX.DESK) {
-    var evs = calendar.upcoming(now(), 6 * 3600000).slice(0, 4).map(function (e) {
-      return composer.fmt.clock(e.start, true) + ' ' + e.title + (e.location ? ' @ ' + e.location : '');
-    });
-    if (!evs.length) return null;
-    return { key: 'desk:' + day + ':' + evs[0], ttlMin: 60, search: false,
-             prompt: 'It is ' + new Date().toTimeString().slice(0, 5) + '. My next meetings: ' + evs.join('; ') +
-                     '. Give one short card to prepare for the next meeting or to use the free time before it well. Size M.' };
-  }
-  return null;
-}
-
-function maybeAgent() {
-  if (!agent.ready()) return;
-  var req = agentRequest();
-  if (!req || req.key === S.agent.key) return;
-  S.agent = { key: req.key, cards: [], error: null };
-  return agent.cards(req.key, req.prompt, { search: req.search, ttlMin: req.ttlMin }).then(function (cards) {
-    if (S.agent.key !== req.key) return;
-    S.agent.cards = cards;
-    render();
-  }).catch(function (e) {
-    S.agent.error = e.message;
-    log('agent: ' + e.message);
-  });
-}
+knowledge.onChange(function () { render(); });   // each of Gather's answers shows as it comes
 
 // ---- compose + map ---------------------------------------------------------------------------
 function mapFor(ctx) {
@@ -989,21 +932,22 @@ function render(force) {
   var m = mapFor(ctx);
   var venue = S.venues[0] ? Object.assign({}, S.venues[0]) : null;
   if (venue) venue.hoursText = osm.hoursToday(venue.hours, now(), units.imperial()).text;
+  var known = knowledge.split(knowledge.kb(), now(), calendar.all()), idea = ideaList(known);
   var data = {
     ctx: ctx, now: now(), imperial: units.imperial(), twelveHour: units.imperial(),
     weather: S.weather, events: calendar.upcoming(now(), 12 * 3600000), steps: S.steps, cadence: S.cadence,
     speed: S.speed, run: S.run, venue: venue,
     ski: { name: S.ski && S.ski.name, lifts: nearestLifts() },
-    map: m ? m.card : null, agent: S.agent.cards, idleCards: S.showAll === ctx ? 'both' : s.idleCards,
+    map: m ? m.card : null, idleCards: S.showAll === ctx ? 'both' : s.idleCards,
     drive: drive.active() ? { to: drive.dest() ? drive.dest().name : '' } : null,
-    feed: FEED_CTX[ctx] || S.showAll === ctx ? feedNow(ctx, FEED_CTX[ctx] || 2, s.ratings) : [],
-    feedAll: feed.live(S.feed, now(), s.ratings), boost: feed.boost(S.feed, now()), ratings: s.ratings || {}, linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
-    trip: S.trip, insight: (S.plan && S.plan.insight) || gemTrouble(), tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
+    feed: FEED_CTX[ctx] || S.showAll === ctx ? feedNow(idea, ctx, FEED_CTX[ctx] || 2, s.ratings) : [],
+    feedAll: ideas.live(idea, now(), s.ratings), ratings: s.ratings || {}, linkTrouble: FEED_CTX[ctx] && ctx !== CTX.DESK ? gemTrouble() : null,
+    trip: S.trip, insight: ctx === CTX.DESK ? gemTrouble() : null, tripWeather: S.trip ? weather.at(S.weather, S.trip.leave) : null,
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
     signals: s.signals === false ? [] : signals.collect(signalState()),
     hidden: hiddenNow().map(function (h) { return h.key; }),
     read: readNow(),
-    knowledge: knowledge.split(knowledge.kb(), now(), calendar.all()).cards
+    knowledge: known.cards.filter(function (it) { return !S.trip || !S.trip.about || it.about !== S.trip.about; })   // the trip card says it
   };
   data.prev = S.prevPos;
   data.platform = platform();
@@ -1032,8 +976,17 @@ function syncRelay(force) {
   var cards = [];
   try { cards = (JSON.parse(S.lastLayout || '{}').cards || []).map(function (c) { return { title: c.title, body: c.body, about: c.about || '' }; }); } catch (e) {}
   var ctx = S.decision.ctx, named = S.plan2 && S.plan2.plan && S.plan2.plan.situation;
-  var snap = { place: placeNow() || (ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ''),
+  var snap = { place: placeNow() || (ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ctx === CTX.SKI && S.ski && S.ski.name ? S.ski.name : ''),
                moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still', situation: named || P.CTX_NAMES[ctx] || '' };
+  // For Gather on the phone (never sent to the relay): roughly where, and for an AI key, your calendar and notes.
+  var gather = knowledge.source() === 'gemini' ? {
+    pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null, asleep: ctx === CTX.SLEEP || drive.active(),
+    events: calendar.upcoming(now(), 12 * 3600000).slice(0, 8).map(function (e) {
+      return composer.fmt.clock(e.start, true) + ' ' + e.title + (e.location ? ' @ ' + e.location : '');
+    }),
+    about: (settings().profile ? [String(settings().profile).slice(0, 600)] : []).concat(notes.all().map(function (n) { return n.text; })).slice(0, 12)
+  } : {};
+  snap = Object.assign(gather, snap);
   return knowledge.sync({ cards: cards, situation: named || P.CTX_NAMES[ctx] || '' }, snap, force).then(function (changed) {
     if (changed) render();
     return changed;
@@ -1055,7 +1008,7 @@ function planState() { return S.plan2 || (S.plan2 = { plan: null, sig: '', busy:
 function screenNow() {
   try {
     return (JSON.parse(S.lastLayout || '{}').cards || []).map(function (c) {
-      return { title: c.name || c.title, size: screenPlan.SIZE_NAME[c.size] || 'S' };
+      return { title: c.name || c.title, size: screenPlan.GRID_NAME[c.size] || '2x1' };
     });
   } catch (e) { return []; }
 }
@@ -1096,7 +1049,7 @@ function maybePlan(data, cands) {
     st.plan = plan;
     st.sig = sig;
     log('composer: ' + (plan.situation || '') + ' · ' + plan.cards.map(function (p) {
-      return (p.own ? 'own:' + p.own.title : p.ref) + (p.hero ? ' (hero)' : '');
+      return (p.own ? 'own:' + p.own.title : p.ref) + (p.size != null ? ' ' + screenPlan.GRID_NAME[p.size] : p.full ? ' 2x4' : '');
     }).join(', '));
     render();
   }).catch(function (e) { log('composer: ' + e.message); }).then(function () { st.busy = false; });
@@ -1247,13 +1200,10 @@ function onEvent(evt, arg, payload) {
       if (S.weather) S.weather.at = 0;
       if (S.ski) S.ski.at = 0;
       S.venueCheckPos = null;
-      S.agent = { key: null, cards: [], error: null };
-      store.setJson('ai.plan', null);
       planState().why = { fresh: true, previous: screenNow() };
-      feed.forget(true);
       if (S.trip) S.trip.at = 0;
       if (settings().demo) { S.demoIndex++; showDemo(true); }
-      else { beat(true); maybeFeed(true); if (knowledge.source() === 'gemini') syncRelay(true).catch(function (e) { log('knowledge: ' + e.message); }); }
+      else { beat(true); if (knowledge.source() === 'gemini') syncRelay(true).catch(function (e) { log('knowledge: ' + e.message); }); }
       break;
     case P.EVT.DISMISS: {
       var ids = {};
@@ -1269,7 +1219,6 @@ function onEvent(evt, arg, payload) {
       S.showAll = S.decision.ctx;
       if (settings().demo) { showDemo(true); break; }
       render(true);
-      maybeFeed();
       break;
     case P.EVT.DISMISS_ONE:   // "Dismiss <card>?": that card goes; the rest are laid out again without it
       dismissOne(arg);
@@ -1324,10 +1273,10 @@ function status() {
     ski: S.ski ? { ski: S.ski.ski, name: S.ski.name } : null,
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
-    agent: { id: agent.provider(), provider: agent.name(), using: agent.using(), used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
+    agent: { id: agent.provider(), provider: agent.name(), using: agent.using(), used: agent.usage(), left: agent.budgetLeft(), error: S.agentError },
     mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
-    drive: drive.status(), feed: feed.status(),
-    plan: S.plan, trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
+    drive: drive.status(), gather: knowledge.status(),
+    trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
     version: '0.1.0'
   };
 }
@@ -1466,10 +1415,10 @@ if (typeof Pebble !== 'undefined') {
         }
         case 'checkin':    // "Check in now"
           try {
-            feed.forget(true);
-            var skipped = maybeFeed(true);
-            if (skipped) feed.note(skipped);
-          } catch (err) { feed.note('Could not start: ' + err.message); log('checkin: ' + err.message); }
+            if (drive.active()) knowledge.note('Not while driving.');
+            else if (knowledge.source() !== 'gemini') knowledge.note(knowledge.source() === 'relay' ? 'Your assistant writes to the connector on its own schedule; turn the connector off to gather on the phone.' : 'No AI to ask: sign in to your Gemini account or add a key.');
+            else syncRelay('all').catch(function (err) { log('checkin: ' + err.message); });
+          } catch (err) { knowledge.note('Could not start: ' + err.message); log('checkin: ' + err.message); }
           e.respond(status());
           return;
         case 'netTest':     // "Test connections"
@@ -1501,8 +1450,8 @@ if (typeof Pebble !== 'undefined') {
           return;
         }
         case 'testAgent':
-          agent.test().then(function (c) { S.agent.error = c.length ? null : 'empty answer'; })
-            .catch(function (err) { S.agent.error = err.message; });
+          agent.test().then(function (c) { S.agentError = c.length ? null : 'empty answer'; })
+            .catch(function (err) { S.agentError = err.message; });
           e.respond({ pending: true });
           return;
         default:

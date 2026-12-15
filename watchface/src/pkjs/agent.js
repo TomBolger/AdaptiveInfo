@@ -359,23 +359,6 @@ function call(prompt, opts) {
   return ask(SYSTEM, prompt, opts).then(validate);
 }
 
-// key: what this content is about (e.g. "venue:node/123"); ttlMin: how long it stays good.
-function cards(key, prompt, opts) {
-  var cache = store.getJson(CACHE_KEY, {});
-  var hit = cache[key];
-  if (hit && hit.until > Date.now()) return Promise.resolve(hit.cards);
-  if (budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
-  return call(prompt, opts).then(function (list) {
-    cache = store.getJson(CACHE_KEY, {});
-    // keep the cache small
-    var keys = Object.keys(cache);
-    if (keys.length > 30) keys.sort(function (a, b) { return cache[a].until - cache[b].until; }).slice(0, keys.length - 30).forEach(function (k) { delete cache[k]; });
-    cache[key] = { until: Date.now() + ((opts && opts.ttlMin) || 120) * 60000, cards: list };
-    store.setJson(CACHE_KEY, cache);
-    return list;
-  });
-}
-
 function test() {
   return call('Say hello as one card titled "Agent ready" with a 6-word body.', {});
 }
@@ -414,4 +397,4 @@ function models(who) {
   return p.then(function (list) { modelCache[who] = { at: Date.now(), list: list.slice(0, 60) }; return modelCache[who].list; });
 }
 
-module.exports = { geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+module.exports = { geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };

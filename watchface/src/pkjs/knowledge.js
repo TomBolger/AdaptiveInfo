@@ -15,14 +15,15 @@ var mygemini = require('./mygemini');
 var text = require('./text');
 var noteBook = require('./notes');
 var agent = require('./agent');
+var ideas = require('./ideas');
+var ratings = require('./ratings');
 
 var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs';
 var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs', GEM_HELD = 'ai.gem.held', HELD_FOR = 2 * 3600000;
 var SYNC_EVERY = 5 * 60000;
-var GEM_MOVED_MIN = 10, GEM_RETRY_MIN = 10, GEM_MIN = 15;
 
 var st = { last: 0, busy: false, error: null };
-var gst = { busy: false, error: null, situation: '' };
+var gst = { busy: false, error: null, situation: '', since: 0, step: '', pass: '', n: 0, of: 0, last: null, run: null, onChange: null };
 
 function randomHex(n) {
   var out = '', a = null;
@@ -47,8 +48,9 @@ function hasBase() { return /^https:\/\/[^\s/]+/.test(base()); }
 function configured() { return hasBase() && !!connector(); }
 function relayOn() { return store.get().relayOn !== false; }
 function on() { return configured() && relayOn(); }
-function gemini() { return !on() && mygemini.enabled(); }
-// Where the face's knowledge comes from now: 'relay', 'gemini' or null.
+function gemini() { return !on() && (mygemini.enabled() || agent.ready()); }
+// Where the face's knowledge comes from now: 'relay' (your assistant writes to it), 'gemini' (Gather
+// asks on the phone: your Gemini account, or your AI key) or null.
 function source() { return on() ? 'relay' : gemini() ? 'gemini' : null; }
 
 function post(op, body) {
@@ -109,8 +111,15 @@ function wipe() {
   return post('wipe').then(function () { store.setJson(KB, { rev: null, items: [], notes: [] }); store.setJson(CONNECTOR, ''); store.setJson(SYNCS, []); });
 }
 
-// ---- your Gemini account as the Collector -----------------------------------------------------
-function every() { var m = Number(store.get().checkinMin); return Math.max(GEM_MIN, m >= 5 ? m : 30); }
+// ---- Gather: your own AI, asked on the phone -----------------------------------------------------
+// Without the connector, the phone gathers what the face knows itself, one question ("pass") at a
+// time. Each pass has its own pace, by how fast what it asks about changes: your email every 15
+// minutes, your calendar every 30, your trips every 30 (every 10 in the hour before you leave), your
+// interests and ideas for the next few hours every 90. "Check in now" asks them all.
+//
+// Who answers: your signed-in Gemini account (it reads your Gmail, Calendar, Keep and Maps), or, while
+// it isn't working, the AI key you set (which knows only what the phone tells it, so it asks only
+// about trips and ideas). With an API key, Gemini's answer is turned into a list by your API model.
 
 function pad(n) { return (n < 10 ? '0' : '') + n; }
 function localIso(ms) {
@@ -121,29 +130,86 @@ function localIso(ms) {
 
 // Written as you would type it into the Gemini app. One broad question ("check my Gmail, Calendar,
 // Keep...") got answers from memory: Gemini opens an app when the question is about that app. So
-// each pull asks one focused pass, naming its app, and they take turns; the first pull asks all
-// three. Every item says where it was found ("source"): one that can't is dropped, since a fact
-// with no source is the kind a model makes up.
+// each pass asks one focused question, naming its app. Every item says where it was found
+// ("source"): one that can't is dropped, since a fact with no source is the kind a model makes up.
+// every: minutes between asks; soon: the trips pass while a departure is under an hour away.
 var PASSES = [
-  { key: 'mail', ask: '@Gmail Search my Gmail from the last two weeks for what matters to me in the next 48 hours: deliveries ' +
+  { key: 'mail', name: 'Email', every: 15, gemini: true, ask: '@Gmail Search my Gmail from the last two weeks for what matters to me in the next 48 hours: deliveries ' +
       'and the day they arrive, orders ready to pick up, bills and deadlines, reservations and tickets, appointments and what to ' +
       'bring, trips, and messages from real people (not newsletters or ads) waiting for my reply.' },
-  { key: 'calendar', ask: '@Google Calendar What is on my calendar today and tomorrow, where each one is, who is coming and what ' +
+  { key: 'calendar', name: 'Calendar', every: 30, gemini: true, ask: '@Google Calendar What is on my calendar today and tomorrow, where each one is, who is coming and what ' +
       'needs preparing. Then @Google Tasks and @Google Keep: reminders, to-dos and lists due in the next 48 hours.' },
-  { key: 'life', ask: 'From what you know about me (my saved info, our past chats, my recent Google searches if you can see them, ' +
-      'and @Google Maps: the places I go): what I have been into, buying, planning or asking about lately, the places I go ' +
-      'regularly and when, and anything coming up in the next 48 hours that matters to me.' }
+  { key: 'trips', name: 'Trips', every: 30, soon: 10, ask: '@Google Maps @Google Calendar Where do I need to go in the next few hours: events with a place, pickups and ' +
+      'drop-offs, appointments, and the trips I usually make at this time of day. For each: the place (its name and address as ' +
+      'saved in Maps or on the event), when I need to be there, and when I should leave from where I am now, with traffic as it ' +
+      'usually is then. List each as an item with about "trip:<short-name>", "time" when I need to be there, "leave" when to leave.' },
+  { key: 'life', name: 'Interests and ideas', every: 90, ask: 'From what you know about me (my saved info, our past chats, my recent Google searches if you can see ' +
+      'them, and @Google Maps: the places I go): what I have been into, buying, planning or asking about lately, and the places I go ' +
+      'regularly and when. Then ideas for the next few hours that fit me and this moment, each an item with about ' +
+      '"idea:<topic>" (a short topic you name, e.g. idea:recipe, idea:board-games) and "from"/"until" when it fits today: at dinner ' +
+      'time a recipe I would like tonight; in the evening something to watch, play or read in a genre I enjoy; a next step for a ' +
+      'project I am working on; something to do near me; where I am, what it is known for. Only today. Name places, never street ' +
+      'addresses; be specific (names, dishes, titles, times); never generic advice anyone could get (take a walk, drink water).' }
 ];
-var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive/i;
+var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive|phone|web/i;
+var PACE = { often: 0.67, normal: 1, light: 2 };
+var RETRY_MIN = 10, MOVED_MIN = 10, STUCK_MS = 6 * 60000;
+
+function passOf(key) { return PASSES.filter(function (p) { return p.key === key; })[0] || null; }
+function pace() { return PACE[store.get().gatherPace] || 1; }
+
+// A departure from what Gather found, within the hour.
+function leavingSoon(k, now) {
+  return ((k && k.items) || []).some(function (it) { return it.leave && it.leave > now - 15 * 60000 && it.leave - now < 3600000; });
+}
+// Minutes between asks for a pass, at your pace.
+function everyMin(pass, k, now) {
+  var base = pass.soon && leavingSoon(k, now) ? pass.soon : pass.every;
+  return Math.max(5, Math.round(base * pace()));
+}
+
+// Who answers now: 'gemini' (all passes), 'api' (trips and ideas), or null.
+function asker() {
+  if (mygemini.enabled() && mygemini.status().state === 'working') return 'gemini';
+  return agent.ready() ? 'api' : null;
+}
+function passesFor(who) { return PASSES.filter(function (p) { return who === 'gemini' || !p.gemini; }); }
+
+// The passes due now, most overdue first. A pass that failed waits RETRY_MIN before another try; one
+// whose answer is kept (held) goes as soon as it may. Going somewhere else makes trips and ideas due
+// once they're MOVED_MIN old.
+function duePasses(k, now, who, moved) {
+  var last = k.last || {}, failed = k.failed || {}, held = store.getJson(GEM_HELD, null);
+  return passesFor(who).map(function (p) {
+    var age = now - (last[p.key] || 0), every = everyMin(p, k, now) * 60000;
+    var retry = failed[p.key] && now - failed[p.key] < RETRY_MIN * 60000;
+    var due = !retry && (age >= every || (held && held.pass === p.key && now - held.at < HELD_FOR) ||
+                         (moved && (p.key === 'trips' || p.key === 'life') && age >= MOVED_MIN * 60000));
+    return { p: p, due: due, over: age / every };
+  }).filter(function (x) { return x.due; }).sort(function (a, b) { return b.over - a.over; }).map(function (x) { return x.p; });
+}
+
+// When each pass last went and goes next, for settings.
+function schedule(k, now) {
+  var who = asker(), syncs = store.getJson(GEM_SYNCS, []);
+  return PASSES.map(function (p) {
+    var last = (k.last || {})[p.key] || 0, mine = syncs.filter(function (s) { return s.pass === p.key; })[0] || null;
+    var on = !!who && passesFor(who).indexOf(p) >= 0;
+    return { key: p.key, name: p.name, every: everyMin(p, k, now), last: last || null, next: on ? Math.max(now, last + everyMin(p, k, now) * 60000) : null,
+             on: on, needs: p.gemini && who !== 'gemini' ? 'your Gemini account' : '',
+             saved: mine && mine.saved != null ? mine.saved : null, error: mine && mine.error || null };
+  });
+}
 
 // The shape of the list. "from"/"until" is when it is worth a glance on my watch, not how long it
 // is true: a trip in February matters the day before, not today.
-var SHAPE = '{"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, ' +
-  'bill:electric>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
+var SHAPE = '{"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, bill:electric, trip:school-pickup, ' +
+  'idea:recipe>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
   '"source":"<where it was found: gmail, calendar, tasks, keep, maps, chats, saved info, search>",' +
   '"from":"<ISO time it is first worth a glance on my watch: for something days away, the day before>",' +
   '"until":"<ISO time it stops mattering: when it is over>",' +
-  '"time":"<ISO time it happens, when it happens at a set time (a pickup, a delivery window, a reservation), or empty>","importance":<1-5>,' +
+  '"time":"<ISO time it happens, when it happens at a set time (a pickup, a delivery window, a reservation), or empty>",' +
+  '"leave":"<for a trip: ISO time to leave, or empty>","importance":<1-5>,"icon":"<' + ideas.ICONS.join('|') + '>",' +
   '"place":"<place name exactly as found, or empty>","done":false}],"notes":["<a lasting fact about me, useful for my ' +
   'watch, e.g. I ski at Crystal most winter Saturdays>"]}';
 
@@ -152,36 +218,55 @@ var SHAPE = '{"items":[{"about":"<kind:short-name, e.g. package:rei-order, event
 // answer into the list: it adds nothing.
 var STRUCTURE = 'You turn what someone\'s own Gemini assistant found in their Google apps into a list for their ' +
   'smartwatch. Use only what the text says: never add, guess or complete a name, address, time or number. Drop anything ' +
-  'that does not say where it was found, anything already over, and anything that is not about this person. Reply with only ' +
+  'that does not say where it was found, anything already over, and anything that is not about this person. A place to go ' +
+  'with a time to leave is a "trip:" item with "leave"; a suggestion for today is an "idea:<topic>" item. Reply with only ' +
   'this JSON: ' + SHAPE + '. At most 12 items and 5 notes.';
 
+// Without your Gemini account: your API model, told what the phone knows, for trips and ideas.
+var API_SYSTEM = 'You help run someone\'s smartwatch face. You know only what you are told about them here (their calendar, ' +
+  'what they told you, notes, where they are) and what a web search finds. Answer the question with only this JSON: ' + SHAPE +
+  '. At most 8 items and 3 notes. "source" is "calendar", "saved info" or "web" for what you used. Never make up a place, ' +
+  'name, time or number; with nothing worth saying, reply with an empty list.';
+
+// What a pass asks. snapshot: { place, moving, situation, pos, events: [line], about: [line] }.
 function question(now, snapshot, have, pass, prose) {
   pass = pass || PASSES[0];
   var where = snapshot ? [snapshot.place && 'at ' + snapshot.place, snapshot.moving, snapshot.situation].filter(Boolean).join(', ') : '';
+  var near = snapshot && snapshot.pos && (pass.key === 'trips' || pass.key === 'life')
+    ? ' (near ' + snapshot.pos.lat.toFixed(3) + ', ' + snapshot.pos.lon.toFixed(3) + ')' : '';
   var known = (have.items || []).filter(function (it) { return (it.pass || 'mail') === pass.key; }).slice(0, 12)
     .map(function (it) { return it.about + ' (' + it.title + ')'; });
-  return pass.ask + ' It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ')' + (where ? '; I am ' + where : '') +
-    '. This is for my smartwatch. Only list what you actually found just now, with where you found it in "source" (gmail, calendar, ' +
-    'tasks, keep, maps, chats, saved info, search): never guess, never fill a gap with something likely, never make up a name, ' +
-    'address, time or number. If you found nothing, reply with an empty list. Facts only, no advice; never account numbers, ' +
+  var taste = pass.key === 'life' ? ideas.tasteLines(store.get().ratings || {}).join(' ') : '';
+  return pass.ask + ' It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ')' + (where ? '; I am ' + where + near : '') +
+    '. ' + (taste ? taste + ' ' : '') + 'This is for my smartwatch. Only list what you actually found just now, with where you found it in "source" ' +
+    '(gmail, calendar, tasks, keep, maps, chats, saved info, search): never guess, never fill a gap with something likely, never make ' +
+    'up a name, address, time or number. If you found nothing, reply with an empty list. Facts only, no advice; never account numbers, ' +
     'codes or passwords. Leave out the weather (the watch has its own forecast). ' + text.NO_SEND_OFF + ' ' +
     (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep those that are still true (same "about"), mark finished ones "done": true. ' : '') +
     (prose ? 'Reply as a plain list, one line per thing: what it is, when (date and time), where, and which app or chat you ' +
-             'found it in. At most 12 lines, nothing else.'
+             'found it in' + (pass.key === 'trips' ? ', and when to leave' : '') + '. At most 12 lines, nothing else.'
            : 'Reply with only this JSON and nothing else: ' + SHAPE + '. At most 12 items and 5 notes.');
+}
+
+// The API model's question for a pass, with what the phone knows.
+function apiQuestion(now, snapshot, have, pass) {
+  var lines = [question(now, snapshot, have, pass, false)];
+  if (snapshot && snapshot.events && snapshot.events.length) lines.push('My calendar (next 12 hours): ' + snapshot.events.join('; ') + '.');
+  if (snapshot && snapshot.about && snapshot.about.length) lines.push('About me: ' + snapshot.about.join('; ') + '.');
+  return lines.join('\n');
 }
 
 // What came back when it couldn't be read, without what it says: how long, whether there was a list.
 function shape(t) {
   t = String(t || '');
-  t = t.replace(/[\u2018\u2019]/g, "'");   // Gemini writes can\u2019t
+  t = t.replace(/[‘’]/g, "'");   // Gemini writes can’t
   return { len: t.length, brace: t.indexOf('{') >= 0,
            refused: /\b(can't|cannot|unable|don't have access|do not have access|not able|isn't available|turn on|connect|enable)\b/i.test(t),
            nothing: /\b(nothing|no (events|plans|appointments|emails?|messages|deliveries|items|reminders|tasks)|don't see any|didn't find|couldn't find|no upcoming)\b/i.test(t) };
 }
 
 function extract(text) {
-  var t = String(text || '').replace(/\\_/g, '_').replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'");
+  var t = String(text || '').replace(/\\_/g, '_').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
   var a = t.indexOf('{'), b = t.lastIndexOf('}');
   if (a < 0 || b <= a) return null;
   try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { return null; }
@@ -191,12 +276,17 @@ function clip(v, n) { v = String(v == null ? '' : v).replace(/\s+/g, ' ').trim()
 function when(v) { if (v == null || v === '') return null; var t = typeof v === 'number' ? v : Date.parse(v); return isFinite(t) ? t : null; }
 function slug(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9:._-]+/g, '-').replace(/-*:-*/g, ':').replace(/^-+|-+$/g, '').slice(0, 60); }
 
-// Gemini's answer merged into what it said before: items by `about` (an item it leaves out stays
-// until its window closes; "done" ends it), notes added once.
-function merge(prev, o, now, pass) {
+// An answer merged into what the face knew: items by `about` (an item it leaves out stays until its
+// window closes, except a pass's own ideas, which each answer replaces; "done" ends it), notes added once.
+function merge(prev, o, now, pass, by) {
   var items = {}, retired = prev.retired || {};
   Object.keys(retired).forEach(function (k) { if (retired[k] < now) delete retired[k]; });
-  (prev.items || []).forEach(function (it) { if (it.until >= now) items[it.about] = it; });
+  var fresh = o && Array.isArray(o.items);
+  (prev.items || []).forEach(function (it) {
+    if (it.until < now) return;
+    if (fresh && pass === 'life' && /^idea:/.test(it.about)) return;   // last time's ideas give way to this time's
+    items[it.about] = it;
+  });
   var saved = 0, dropped = 0;
   ((o && o.items) || []).slice(0, 20).forEach(function (x) {
     if (!x || !x.title || text.sendsOff(x.title, x.detail)) return;
@@ -205,96 +295,142 @@ function merge(prev, o, now, pass) {
     if (about.indexOf(':') < 0) about = 'note:' + about;
     if (x.done === true) { delete items[about]; return; }
     if (retired[about]) return;
-    var from = when(x.from), until = when(x.until), time = when(x.time);
-    if (until == null || until <= now) until = now + 86400000;
+    var from = when(x.from), until = when(x.until), time = when(x.time), leave = when(x.leave);
+    if (until == null || until <= now) until = /^idea:/.test(about) ? now + 4 * 3600000 : now + 86400000;
     until = Math.min(until, now + 7 * 86400000);
     var imp = Math.round(Number(x.importance) || 3);
-    items[about] = { about: about, title: clip(x.title, 60), detail: clip(x.detail, 200), why: clip(x.why, 120),
-                     from: from, until: until, time: time, importance: Math.max(1, Math.min(5, imp)), place: clip(x.place, 80),
-                     source: 'gemini', by: 'Gemini', at: now, pass: pass || '', src: clip(x.source, 30) };
+    var it = { about: about, title: clip(x.title, 60), detail: clip(x.detail, 200), why: clip(x.why, 120),
+               from: from, until: until, time: time, importance: Math.max(1, Math.min(5, imp)), place: clip(x.place, 80),
+               source: 'gemini', by: by || 'Gemini', at: now, pass: pass || '', src: clip(x.source, 30) };
+    if (leave && /^trip:/.test(about)) it.leave = leave;
+    if (x.icon) it.icon = clip(x.icon, 12).toLowerCase();
+    if (/^idea:/.test(about)) ratings.topic(ratings.slug(about.slice(5).split(/[-:]/)[0]), '');
+    items[about] = it;
     saved++;
   });
   var notes = (prev.notes || []).slice();
   ((o && o.notes) || []).slice(0, 5).forEach(function (n) {
     var t = clip(typeof n === 'string' ? n : n && n.text, 200);
     if (!t || noteBook.vague(t) || notes.some(function (m) { return m.text.toLowerCase() === t.toLowerCase(); })) return;
-    notes.push({ id: 'g' + now.toString(36) + notes.length, text: t, by: 'Gemini', at: now });
+    notes.push({ id: 'g' + now.toString(36) + notes.length, text: t, by: by || 'Gemini', at: now });
   });
   var list = Object.keys(items).map(function (k) { return items[k]; })
     .sort(function (a, b) { return b.importance - a.importance || a.until - b.until; }).slice(0, 40);
-  return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now, pass: prev.pass || 0 }, saved: saved, dropped: dropped };
+  return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now, last: prev.last || {}, failed: prev.failed || {} },
+           saved: saved, dropped: dropped };
 }
 
 function logGem(entry) {
   var list = store.getJson(GEM_SYNCS, []);
   list.unshift(entry);
-  store.setJson(GEM_SYNCS, list.slice(0, 5));
+  store.setJson(GEM_SYNCS, list.slice(0, 12));
 }
 
-// Asks your Gemini account when it's time. Resolves true when what the face knows changed.
-function pullGemini(screen, snapshot, force) {
-  if (gst.busy) return Promise.resolve(false);
-  var have = store.getJson(GEM_KB, EMPTY), now = Date.now(), age = now - (have.at || 0);
-  var last = store.getJson(GEM_SYNCS, [])[0], failed = last && last.error && now - last.at < GEM_RETRY_MIN * 60000;
-  var where = snapshot ? (snapshot.place || '') + '|' + (snapshot.situation || '') : '';
-  var moved = gst.situation && where && where !== gst.situation && age >= GEM_MOVED_MIN * 60000;
-  if (!force && (failed || (age < every() * 60000 && !moved))) return Promise.resolve(false);
-  if (mygemini.status().state !== 'working') {
-    return force ? Promise.reject(new Error('Your Gemini account needs signing in again (settings, Your Gemini account)')) : Promise.resolve(false);
+// Where Gather stands, for settings: under way (and doing what, since when), and how the last went.
+function progress() {
+  return { running: gst.busy ? { since: gst.since, step: gst.step, pass: gst.pass, n: gst.n, of: gst.of } : null, last: gst.last };
+}
+function note(error) { gst.last = { at: Date.now(), ok: false, error: String(error || 'Did not start.') }; }
+
+// One pass: ask, make the list, save it. Resolves true when it saved something.
+function runPass(pass, who, now, snapshot) {
+  var kbNow = store.getJson(GEM_KB, EMPTY), seen = null, by = who === 'gemini' ? 'Gemini' : agent.name() || 'your AI';
+  var asking;
+  if (who === 'api') {
+    gst.step = 'asking ' + by + ' about ' + pass.name.toLowerCase();
+    asking = agent.ask(API_SYSTEM, apiQuestion(now, snapshot, kbNow, pass), { search: pass.key === 'life', maxTokens: 2500 });
+  } else {
+    var prose = agent.ready(), q = question(now, snapshot, kbNow, pass, prose);
+    var ask = function () {   // a connection that drops mid-answer gets one more try straight away
+      return mygemini.ask(q, { full: true }).catch(function (e) { if (/dropped|too long/.test(e.message)) return mygemini.ask(q, { full: true }); throw e; });
+    };
+    // An answer whose list-making failed is kept a while: the next try makes the list from it
+    // instead of asking Gemini again.
+    var kept = store.getJson(GEM_HELD, null);
+    var held = prose && kept && kept.pass === pass.key && now - kept.at < HELD_FOR ? kept : null;
+    gst.step = held ? 'making the list from Gemini\'s last answer about ' + pass.name.toLowerCase() : 'asking your Gemini account about ' + pass.name.toLowerCase();
+    asking = (held ? Promise.resolve({ text: held.text, held: true }) : ask()).then(function (r) {
+      seen = shape(r.text);
+      if (r.partial) seen.partial = true;
+      if (r.held) seen.held = true;
+      if (!prose) return extract(r.text);
+      if (!String(r.text || '').trim()) return null;
+      store.setJson(GEM_HELD, { pass: pass.key, at: held ? held.at : now, text: String(r.text).slice(0, 6000) });
+      gst.step = 'making a list of what Gemini found about ' + pass.name.toLowerCase();
+      return agent.ask(STRUCTURE, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
+                       String(r.text).slice(0, 6000), { maxTokens: 2500 }).then(function (o) {
+        if (o) store.setJson(GEM_HELD, null);
+        return o;
+      });
+    });
   }
-  gst.busy = true;
+  return asking.then(function (o) {
+    if (!o) { var err = new Error((who === 'api' ? by : 'Gemini') + '\'s answer had no list I could read'); err.seen = seen; throw err; }
+    var m = merge(store.getJson(GEM_KB, EMPTY), o, Date.now(), pass.key, by);
+    m.kb.last[pass.key] = now;
+    delete m.kb.failed[pass.key];
+    store.setJson(GEM_KB, m.kb);
+    logGem({ by: by, pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length, prose: who !== 'api', seen: seen });
+    return { saved: m.saved };
+  }).catch(function (e) {
+    var k = store.getJson(GEM_KB, EMPTY);
+    k.last = k.last || {}; k.failed = k.failed || {};
+    k.failed[pass.key] = Date.now();
+    k.last[pass.key] = now;   // its pace starts again; a failure is retried after RETRY_MIN
+    store.setJson(GEM_KB, k);
+    logGem({ by: by, pass: pass.key, at: Date.now(), error: e.message, errors: [e.message], prose: who !== 'api', seen: e.seen || seen });
+    return { error: e.message };
+  });
+}
+
+// Asks what's due. force: true asks for ideas now plus whatever is due; 'all' asks every pass.
+// Resolves true when what the face knows changed. Never stays stuck: a run past STUCK_MS is let go.
+function pullGemini(screen, snapshot, force) {
+  var now = Date.now();
+  if (gst.busy && now - gst.since < STUCK_MS) return Promise.resolve(false);
+  var who = asker();
+  if (!who) {
+    if (force) {
+      var why = mygemini.enabled() ? 'Your Gemini account needs signing in again (settings, Your AI).' : 'No AI to ask: sign in to your Gemini account or add a key.';
+      note(why);
+      return Promise.reject(new Error(why));
+    }
+    return Promise.resolve(false);
+  }
+  if (snapshot && snapshot.asleep && !force) return Promise.resolve(false);
+  var have = store.getJson(GEM_KB, EMPTY);
+  var where = snapshot ? (snapshot.place || '') + '|' + (snapshot.situation || '') : '';
+  var moved = !!(gst.situation && where && where !== gst.situation);
+  var list = duePasses(have, now, who, moved);
+  if (force === 'all') list = passesFor(who);
+  else if (force) list = [passOf('life')].concat(list.filter(function (p) { return p.key !== 'life'; }));
+  else list = list.slice(0, 1);   // one pass a beat: each can take a minute
+  if (!list.length) return Promise.resolve(false);
   gst.situation = where;
-  // The first pull asks every pass, one after another; after that one pass a pull, in turn.
-  var first = !have.at, order = first ? PASSES.map(function (p, i) { return i; }) : [(have.pass || 0) % PASSES.length];
-  var changed = false, errors = [];
+  var run = { since: now };
+  gst.busy = true; gst.since = now; gst.of = list.length; gst.run = run;
+  gst.n = 1; gst.pass = list[0].key; gst.step = 'starting: ' + list[0].name.toLowerCase();
+  var changed = false, errors = [], saved = 0;
   var chain = Promise.resolve();
-  order.forEach(function (i) {
+  list.forEach(function (pass, i) {
     chain = chain.then(function () {
-      var pass = PASSES[i], kbNow = store.getJson(GEM_KB, EMPTY), prose = agent.ready(), seen = null;
-      var q = question(now, snapshot, kbNow, pass, prose);
-      function ask() {   // a connection that drops mid-answer gets one more try straight away
-        return mygemini.ask(q, { full: true }).catch(function (e) { if (/dropped|too long/.test(e.message)) return mygemini.ask(q, { full: true }); throw e; });
-      }
-      // An answer whose list-making failed is kept a while: the next pull makes the list from it
-      // instead of asking Gemini again.
-      var kept = store.getJson(GEM_HELD, null);
-      var held = prose && kept && kept.pass === pass.key && now - kept.at < HELD_FOR ? kept : null;
-      return (held ? Promise.resolve({ text: held.text, held: true }) : ask()).then(function (r) {
-        seen = shape(r.text);
-        if (r.partial) seen.partial = true;
-        if (r.held) seen.held = true;
-        if (!prose) return extract(r.text);
-        if (!String(r.text || '').trim()) return null;
-        store.setJson(GEM_HELD, { pass: pass.key, at: held ? held.at : now, text: String(r.text).slice(0, 6000) });
-        return agent.ask(STRUCTURE, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
-                         String(r.text).slice(0, 6000), { maxTokens: 2500 }).then(function (o) {
-          if (o) store.setJson(GEM_HELD, null);
-          return o;
-        });
-      }).then(function (o) {
-        if (!o) { var err = new Error('Gemini\'s answer had no list I could read'); err.seen = seen; throw err; }
-        var m = merge(kbNow, o, Date.now(), pass.key);
-        m.kb.pass = (i + 1) % PASSES.length;
-        store.setJson(GEM_KB, m.kb);
-        changed = true;
-        logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length, prose: prose, seen: seen });
-      }).catch(function (e) {
-        errors.push(e.message);
-        var k = store.getJson(GEM_KB, EMPTY), h = store.getJson(GEM_HELD, null);
-        // A pass that fails doesn't block the others, unless its answer is kept: then it goes again
-        // next, to make the list from it (for two hours at most).
-        k.pass = h && h.pass === pass.key ? i : (i + 1) % PASSES.length;
-        store.setJson(GEM_KB, k);
-        logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), error: e.message, errors: [e.message], prose: prose, seen: e.seen || seen });
+      if (gst.run !== run) return;   // let go as stuck; a newer run is under way
+      gst.n = i + 1; gst.pass = pass.key;
+      return runPass(pass, who, now, snapshot).then(function (r) {
+        if (r.error) errors.push(pass.name + ': ' + r.error);
+        else { changed = true; saved += r.saved; if (gst.onChange) gst.onChange(); }
       });
     });
   });
   return chain.then(function () {
+    if (gst.run !== run) return changed;
     gst.error = errors.length && !changed ? errors[0] : null;
-    gst.busy = false;
+    gst.last = { at: Date.now(), ok: !errors.length || changed, error: errors.join(' · '), saved: saved, passes: list.length };
+    gst.busy = false; gst.run = null;
     return changed;
   });
 }
+function onChange(fn) { gst.onChange = fn; }
 
 // Items whose window is open now, most important first.
 function active(k, now) {
@@ -312,9 +448,10 @@ var CARD_AHEAD = 24 * 3600000, CARD_SPAN = 36 * 3600000, OVER_AFTER = 3600000;
 function split(k, now, events) {
   var ended = (events || []).filter(function (e) { return e.end <= now && e.end > now - 18 * 3600000; });
   var later = (events || []).filter(function (e) { return e.end > now; });
-  var out = { cards: [], background: [] };
+  var out = { cards: [], background: [], ideas: [] };
   ((k && k.items) || []).forEach(function (it) {
     if (it.until < now) return;
+    if (/^idea:/.test(it.about || '')) { if (it.from == null || it.from <= now) out.ideas.push(it); return; }   // ideas.js shows these
     if (it.time && it.time < now - OVER_AFTER) return;
     if (eventFor(it, ended) && !eventFor(it, later)) return;
     var open = it.from == null || it.from <= now;
@@ -351,9 +488,12 @@ function status() {
   return { on: on(), source: src, relayOn: relayOn(), configured: configured(), gemini: mygemini.enabled() ? mygemini.status().state : 'off',
            url: base(), connector: c, ingest: c ? c.replace('/mcp/', '/ingest/') : '',
            syncs: store.getJson(src === 'gemini' ? GEM_SYNCS : SYNCS, []), lastSync: src === 'gemini' ? (k.at || 0) : st.last,
-           error: src === 'gemini' ? gst.error : st.error, rev: k.rev, items: k.items, notes: k.notes, at: k.at || null };
+           error: src === 'gemini' ? gst.error : st.error, rev: k.rev, items: k.items, notes: k.notes, at: k.at || null,
+           asker: src === 'gemini' ? asker() : null, pace: store.get().gatherPace || 'normal',
+           passes: src === 'gemini' ? schedule(k, Date.now()) : [], progress: progress() };
 }
 
 module.exports = { split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
                    forget: forget, retire: retire, wipe: wipe, status: status, on: on, source: source, _norm: norm,
-                   _merge: merge, _question: question, PASSES: PASSES, _extract: extract, _shape: shape };
+                   _merge: merge, _question: question, PASSES: PASSES, _extract: extract, _shape: shape,
+                   duePasses: duePasses, progress: progress, note: note, onChange: onChange, asker: asker, _stuckMs: function (ms) { STUCK_MS = ms; } };

@@ -5,7 +5,7 @@ global.localStorage = { _d: {}, getItem(k) { return this._d[k] || null; }, setIt
 const C = require('../src/pkjs/compose');
 const P = require('../src/pkjs/protocol');
 const R = require('../src/pkjs/ratings');
-const feed = require('../src/pkjs/feed');
+const ideas = require('../src/pkjs/ideas');
 const signals = require('../src/pkjs/signals');
 
 const at = (h, m) => new Date(2026, 11, 10, h, m || 0).getTime();
@@ -67,14 +67,14 @@ test('calm screen: one pin keeps it calm and is the card shown; two pins do not'
   assert.deepEqual(rates(two.cards).sort(), ['idea.recipe', 'sig.moon', 'weather']);
 });
 
-test('feed: blocked types are dropped, pinned types come first, and Gemini is told', () => {
-  const set = { cards: [idea('news', 3), idea('recipe', 8), idea('project', 5), idea('play', 6)] };
+test('ideas: blocked types are dropped, pinned types come first, and Gather is told', () => {
+  const list = [idea('news', 3), idea('recipe', 8), idea('project', 5), idea('play', 6)];
   const ratings = { 'idea.recipe': -10, 'idea.project': 10 };
-  assert.deepEqual(feed.pick(set, at(15), 2, ratings).map(c => c.type), ['project', 'play']);
-  assert.deepEqual(feed.live(set, at(15), ratings).map(c => c.type), ['news', 'project', 'play']);
-  const q = feed.situation({ now: at(15), ctx: 'idle', ratings: { 'idea.recipe': -10, 'idea.project': 10, 'idea.news': -4 } });
+  assert.deepEqual(ideas.pick(list, at(15), 2, ratings).map(c => c.type), ['project', 'play']);
+  assert.deepEqual(ideas.live(list, at(15), ratings).map(c => c.type), ['news', 'project', 'play']);
+  const q = ideas.tasteLines({ 'idea.recipe': -10, 'idea.project': 10, 'idea.news': -4 }).join(' ');
   assert.match(q, /especially want: project/);
-  assert.match(q, /Never suggest these card types: recipe/);
+  assert.match(q, /Never suggest: recipe/);
   assert.match(q, /rarely want: news/);
 });
 

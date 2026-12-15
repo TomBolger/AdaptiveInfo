@@ -69,26 +69,32 @@ test('merge: keeps what is still open, ends what is done, clamps windows and add
   assert.equal(m.saved, 2);
 });
 
-test('pulls on its interval, not every beat; asking for new cards pulls now', async () => {
+test('one due pass a beat, most overdue first; asking for new cards asks for ideas now', async () => {
   reset();
-  store.set({ myGemini: true, checkinMin: 30 });
+  store.set({ myGemini: true, gatherPace: 'normal' });
   answer = '{"items":[{"about":"package:rei","title":"REI package arrives","detail":"Signature needed","source":"gmail","until":"' +
     new Date(Date.now() + 6 * H).toISOString() + '","importance":4}],"notes":["Works from home on Fridays"]}';
   assert.equal(await K.sync(null, { place: 'Home', situation: 'Home' }, false), true);
-  assert.equal(asked.length, 3, 'the first pull asks every pass');
-  assert.match(asked[0], /^@Gmail /);
+  assert.equal(asked.length, 1, 'one pass a beat');
+  assert.match(asked[0], /^@Gmail /, 'email first: it is asked most often');
+  for (let i = 0; i < 3; i++) await K.sync(null, { place: 'Home', situation: 'Home' }, false);
   assert.match(asked[1], /^@Google Calendar /);
-  assert.match(asked[2], /@Google Maps/);
+  assert.match(asked[2], /^@Google Maps @Google Calendar Where do I need to go/);
+  assert.match(asked[3], /idea:<topic>/);
   asked = [];
   assert.equal(K.kb().items[0].title, 'REI package arrives');
   assert.equal(K.kb().notes[0].text, 'Works from home on Fridays');
   assert.equal(K.status().source, 'gemini');
   assert.equal(K.status().syncs[0].by, 'Gemini');
-  assert.equal(await K.sync(null, { place: 'Home', situation: 'Home' }, false), false, 'too soon');
+  assert.equal(K.status().passes.length, 4);
+  assert.equal(await K.sync(null, { place: 'Home', situation: 'Home' }, false), false, 'nothing due');
   assert.equal(asked.length, 0);
   assert.equal(await K.sync(null, { place: 'Home', situation: 'Home' }, true), true, 'forced');
-  assert.equal(asked.length, 1, 'after the first pull, one pass at a time');
-  assert.match(asked[0], /^@Gmail /, 'the passes take turns');
+  assert.equal(asked.length, 1, 'new cards: the ideas pass');
+  assert.match(asked[0], /idea:<topic>/);
+  asked = [];
+  await K.sync(null, { place: 'Home', situation: 'Home' }, 'all');
+  assert.equal(asked.length, 4, 'Check in now: every pass');
   assert.match(asked[0], /package:rei/, 'it lists what that pass said before');
 });
 
@@ -109,8 +115,8 @@ test('an answer it can\'t read is logged, and it waits before asking again', asy
   answer = 'I can\'t access your email right now.';
   assert.equal(await K.sync(null, null, false), false);
   assert.match(K.status().error, /no list/);
-  assert.equal(await K.sync(null, null, false), false);
-  assert.equal(asked.length, 3, 'each pass asked once, no retry straight away');
+  for (let i = 0; i < 4; i++) assert.equal(await K.sync(null, null, false), false);
+  assert.equal(asked.length, 4, 'each pass asked once, no retry straight away');
 });
 
 test('an item that cannot say where it was found is dropped; vague notes are never kept', () => {
@@ -179,7 +185,8 @@ test('a dropped connection gets one more try straight away', async () => {
   const keep = mygemini.ask;
   mygemini.ask = (q) => { n++; asked.push(q); return n === 1 ? Promise.reject(new Error('The connection dropped while Gemini was answering (it will try again).')) : Promise.resolve({ text: '{"items":[{"about":"bill:power","title":"Power bill","source":"gmail","importance":3}]}' }); };
   try {
-    store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: Date.now() - 2 * H, pass: 0 });
+    const t = Date.now();
+    store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: t - 2 * H, last: { mail: t, calendar: t, trips: t, life: t } });
     assert.equal(await K.sync(null, null, true), true);
     assert.equal(n, 2);
     assert.equal(K.kb().items[0].about, 'bill:power');
@@ -205,10 +212,11 @@ test('when making the list fails, Gemini\'s answer is kept and the next pull use
                                                    : Promise.resolve({ items: [{ about: 'package:rei', title: 'REI package', source: 'gmail', importance: 3 }] }); };
   answer = '- REI package arrives today 2-6pm, found in Gmail';
   try {
-    store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: Date.now() - 2 * H, pass: 0 });
+    const t = Date.now();
+    store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: t - 2 * H, last: { mail: t, calendar: t, trips: t, life: t } });
     assert.equal(await K.sync(null, null, true), false);
     assert.equal(asked.length, 1);
-    assert.equal(store.getJson('ai.gem.kb').pass, 0, 'the same pass goes next');
+    assert.equal(store.getJson('ai.gem.held').pass, 'life', 'its answer is kept for the next try');
     assert.equal(await K.sync(null, null, true), true);
     assert.equal(asked.length, 1, 'Gemini not asked again');
     assert.equal(K.kb().items[0].about, 'package:rei');

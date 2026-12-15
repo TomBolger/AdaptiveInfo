@@ -103,7 +103,7 @@ function card(o) {
 // Every card carries a usefulness score, 0-10, in `prio`: the packer places the most useful first
 // and gives it the most room, and on the main screen a set where nothing scores CALM_BELOW or more
 // is shown as one card under a bigger clock. Fixed kinds score here; the agent scores its own
-// picks (feed.js).
+// picks (ideas.js).
 //   10  the thing you are doing (a run, a drive, the place you're in)
 //    9  a meeting within the hour
 //  7-8  a trip to leave for; rain on its way; an event within 3 hours
@@ -258,7 +258,7 @@ function about(c, e) {
 }
 
 // The calendar event a trip card is taking you to, so the calendar card doesn't say it again:
-// the one the planner named; else one at the trip's place starting around when you'd arrive;
+// the one the trip is for; else one at the trip's place starting around when you'd arrive;
 // else the first one with a place that starts between leaving and half an hour after you'd get
 // there (a call with no place isn't somewhere you drive to).
 function tripEvent(trip, events) {
@@ -366,7 +366,7 @@ function agentCards(list, color) {
   });
 }
 
-// The agent's cards (feed.js): sized to what they say; the packer may grow or shrink them. Their
+// Ideas picked for you (ideas.js): sized to what they say; the packer may grow or shrink them. Their
 // usefulness is the agent's own score, less a little elsewhere than home (`cap`). A card with a
 // place the face found in Google Maps (index.js adds f.place: { rating, count, km, photo }) is a
 // rich card: its photo, its stars and how far, then the agent's words; plain text otherwise.
@@ -651,13 +651,6 @@ function build(d) {
     feedCards(d.feed, P.CTX_COLOR[d.ctx], null, imp).forEach(function (c) { if (c.prio >= 8) add(c); });
   signalCards(d.signals).forEach(function (c) { if (!urgentOnly || c.prio >= 8 || ratings.pinned(R, c.rate)) add(c); });
   if (d.ctx !== CTX.SLEEP) pinnedExtras(d, cards, upcoming).forEach(add);
-  // The agent's say on the face's own cards until its next check-in (feed.js). Urgent ones can't be pushed down.
-  var B = d.boost || {};
-  cards.forEach(function (c) {
-    var b = B[c.rate];
-    if (!b || (b < 0 && c.prio >= 9)) return;
-    c.prio = Math.max(0, Math.min(10, c.prio + b));
-  });
   // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
   var hidden = d.hidden || [];
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });

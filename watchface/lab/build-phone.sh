@@ -21,13 +21,12 @@ import sys
 p = sys.argv[1]; s = open(p).read()
 hook = "  agent.ask(screenPlan.system(platform()), screenPlan.prompt(input)"
 assert hook in s
-diag = ("{ ctx: P.CTX_NAMES[S.decision.ctx], feed: feed.status(), source: knowledge.source && knowledge.source(), "
-        "ideas: ((S.feed && S.feed.cards) || []).map(function (c) { return { title: c.title, type: c.type, useful: c.useful, where: c.where, from: c.from, until: c.until }; }), "
-        "picked: feedNow(S.decision.ctx, 3, settings().ratings || {}).map(function (c) { return c.title; }), "
-        "known: (knowledge.active(knowledge.kb(), now()) || []).length, agentError: S.agent && S.agent.error || null, "
+diag = ("{ ctx: P.CTX_NAMES[S.decision.ctx], source: knowledge.source && knowledge.source(), "
+        "picked: (input.cands || []).filter(function (c) { return /^idea\\./.test(c.rate || ''); }).map(function (c) { return c.title; }), "
+        "trip: S.trip ? { to: S.trip.to, leave: S.trip.leave, about: S.trip.about || '' } : null, agentError: S.agentError || null, "
         "using: agent.using(), "
-        "collector: (function (k) { return { source: k.source, error: k.error || null, lastSync: k.lastSync, syncs: k.syncs, "
-        "items: (k.items || []).map(function (it) { return { about: it.about, title: it.title, from: it.from, until: it.until, src: it.src || it.source }; }), "
+        "collector: (function (k) { return { source: k.source, asker: k.asker, error: k.error || null, lastSync: k.lastSync, syncs: k.syncs, passes: k.passes, progress: k.progress, "
+        "items: (k.items || []).map(function (it) { return { about: it.about, title: it.title, from: it.from, until: it.until, time: it.time || null, leave: it.leave || null, src: it.src || it.source, pass: it.pass }; }), "
         "notes: (k.notes || []).map(function (n) { return n.text; }) }; })(knowledge.status()) }")
 s = s.replace(hook, "  try { require('./labloop').sample(input, platform(), " + diag + "); } catch (e) { require('./labloop').sample(input, platform(), { error: String(e) }); }\n" + hook, 1)
 ready = "  Pebble.addEventListener('ready', function () {"

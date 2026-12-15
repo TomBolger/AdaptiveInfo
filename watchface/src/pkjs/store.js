@@ -30,7 +30,7 @@ var DEFAULTS = {
   dbl: 'auto',             // auto | always | never  (double-shake to open the menu)
   units: 'auto',           // auto | metric | imperial
   idleCards: 'none',       // none | weather | next | both
-  feed: true,              // fill quiet moments with cards picked for you (feed.js)
+  feed: true,              // ideas picked for you in quiet moments (Gather's life pass, ideas.js)
   signals: true,           // cards about where you are and what's coming (signals.js)
   stepGoal: 8000,
   home: null,              // {lat, lon}
@@ -42,7 +42,7 @@ var DEFAULTS = {
   geminiModel: '',         // '' = the newest full Flash your key offers (agent.js geminiModel)
   modelsV: 2,              // settings saved before v2 hold the old default, Flash-Lite: see load()
   agentProvider: 'auto',   // auto | mygemini | gemini | claude | openai: who checks in and writes the cards
-  checkinMin: 30,          // minutes between the agent's check-ins; the rules run the face in between
+  gatherPace: 'normal',    // how often Gather asks (knowledge.js PASSES): often | normal | light
   claudeKey: '',
   claudeModel: 'claude-opus-5-5',
   openaiKey: '',
@@ -79,6 +79,12 @@ function load() {
     // Before v2 every saved settings held the default 'gemini-3.1-flash-lite', Google's smallest model,
     // which wrote weak cards and made things up. That default becomes automatic once.
     if ((saved.modelsV || 0) < 2) { if (saved.geminiModel === 'gemini-3.1-flash-lite') saved.geminiModel = ''; saved.modelsV = 2; }
+    // Before Gather one interval ruled every check-in; it becomes a pace once.
+    if (saved.gatherPace == null && saved.checkinMin != null) {
+      var m = Number(saved.checkinMin);
+      saved.gatherPace = m <= 20 ? 'often' : m >= 60 ? 'light' : 'normal';
+    }
+    delete saved.checkinMin;
     Object.keys(saved).forEach(function (k) {
       if (k === 'contexts') Object.keys(saved.contexts || {}).forEach(function (c) { s.contexts[c] = saved.contexts[c]; });
       else s[k] = saved[k];

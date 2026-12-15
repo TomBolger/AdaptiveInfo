@@ -202,55 +202,28 @@ test('a cut-off card grows into the blank space below it; one that fits stays pu
   assert.equal(f.body, long, 'and nothing is cut on the phone side (the watch scrolls what does not fit)');
 });
 
-test('the feed: personal question, cleaned cards, a different pair every 10 minutes', () => {
-  const feed = require('../src/pkjs/feed');
+test('ideas: none about other days, no street addresses, a different pair every 10 minutes', () => {
+  const ideas = require('../src/pkjs/ideas');
   const now = new Date(2026, 11, 10, 15, 40).getTime();
-  const q = feed.personalQuestion({ now, ctx: 'idle', place: 'home', pos: { lat: 40.7128, lon: -74.006 },
-                                    weather: { temp: 4, text: 'Cloudy', high: 6, low: 1 }, events: [], recent: ['Knicks win'] });
-  assert.match(q, /Thursday Dec 10 2026, 15:40/);
-  assert.match(q, /at home \(near 40\.713, -74\.006\)/);
-  assert.match(q, /Already shown lately \(pick other things\): Knicks win/);
-  assert.match(q, /Reply with only this JSON/);
-  const cards = feed.clean({ cards: [
-    { title: 'Dinner: miso salmon', body: '**20 min**, you have salmon from Tuesday\'s FreshDirect order', icon: 'fork', until: '19:00' },
-    { title: 'Tree lighting', body: 'Bryant Park, 6pm tonight', icon: 'unknown' },
-    { title: 'No body' },
-    { title: 'Flu shot', body: 'CVS reminder from your email: book by Friday', icon: 'alert' },
-    { title: 'Holiday party', body: 'Friday at 7 at Dana\'s', icon: 'calendar' },
-    { title: 'Snow Saturday', body: '6-9 in. forecast', icon: 'mountain' },
-    { title: 'Pho Basil', body: 'Pho Basil, 177A Massachusetts Ave, Boston, MA 02115. Big bowls, 10 min away', icon: 'fork' }
-  ] }, now);
-  assert.equal(cards.length, 4, 'no cards about other days');
-  assert.equal(cards[3].body, 'Pho Basil. Big bowls, 10 min away', 'no street address');
-  assert.equal(cards[0].body, '20 min, you have salmon from Tuesday\'s FreshDirect order');
-  assert.equal(cards[1].icon, 'spark');
-  assert.equal(new Date(cards[0].until).getHours(), 19);
-  const a = feed.pick({ cards }, now, 2), b = feed.pick({ cards }, now + 600000, 2);
+  const item = (about, title, detail, extra) => Object.assign({ about, title, detail, importance: 3, until: now + 6 * 3600000 }, extra);
+  const list = ideas.fromItems([
+    item('idea:dinner', 'Dinner: miso salmon', '20 min, you have salmon from Tuesday\'s FreshDirect order', { icon: 'fork', until: new Date(2026, 11, 10, 19).getTime() }),
+    item('idea:outing', 'Tree lighting', 'Bryant Park, 6pm tonight', { icon: 'unknown' }),
+    item('idea:x', 'No body', ''),
+    item('idea:health', 'Flu shot', 'CVS reminder from your email: book by Friday', { icon: 'alert' }),
+    item('idea:party', 'Holiday party', 'Friday at 7 at Dana\'s', { icon: 'calendar' }),
+    item('idea:snow', 'Snow Saturday', '6-9 in. forecast', { icon: 'mountain' }),
+    item('idea:food', 'Pho Basil', 'Pho Basil, 177A Massachusetts Ave, Boston, MA 02115. Big bowls, 10 min away', { icon: 'fork' }),
+    item('event:dentist', 'Dentist', 'not an idea')
+  ], now);
+  assert.equal(list.length, 4, 'no cards about other days');
+  assert.equal(list[3].body, 'Pho Basil. Big bowls, 10 min away', 'no street address');
+  assert.equal(list[1].icon, 'spark');
+  assert.equal(list[0].type, 'dinner');
+  const a = ideas.pick(list, now, 2), b = ideas.pick(list, now + 600000, 2);
   assert.equal(a.length, 2);
   assert.notDeepEqual(a.map(c => c.title), b.map(c => c.title));
-  assert.equal(feed.pick({ cards }, new Date(2026, 11, 10, 19, 30).getTime(), 5).length, 3, 'dinner idea expires at 19:00');
-  assert.match(q, /15:40 \(afternoon\)/);
-  assert.match(q, /news headline only as a last resort/i);
-});
-
-test('with your Gemini account linked, the feed asks it (not the API) and shows what it says', () => {
-  const store = require('../src/pkjs/store');
-  const mygemini = require('../src/pkjs/mygemini');
-  const feed = require('../src/pkjs/feed');
-  const mem = {};
-  global.localStorage = { getItem: k => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } };
-  store.set({ myGemini: true, myGeminiCookies: '__Secure-1PSID=x', geminiKey: '' });
-  const realEnabled = mygemini.enabled, realAsk = mygemini.ask;
-  let asked = null;
-  mygemini.enabled = () => true;
-  mygemini.ask = q => { asked = q; return Promise.resolve({ text: '```json\n{"cards":[{"title":"Pad see ew tonight","body":"You have rice noodles and broccoli; 20 minutes","icon":"fork"}]}\n```', images: [] }); };
-  feed.forget();
-  return feed.get({ now: Date.now(), ctx: 'home', place: 'home', events: [] }).then(set => {
-    assert.match(asked, /I'm glancing at my smartwatch/);
-    assert.equal(set.source, 'my-gemini');
-    assert.equal(set.cards[0].title, 'Pad see ew tonight');
-    assert.equal(feed.status().cards, 1);
-  }).finally(() => { mygemini.enabled = realEnabled; mygemini.ask = realAsk; store.set({ myGemini: false, myGeminiCookies: '' }); });
+  assert.equal(ideas.pick(list, new Date(2026, 11, 10, 19, 30).getTime(), 5).length, 3, 'dinner idea expires at 19:00');
 });
 
 test('busy: the watch hears "thinking" once when asks start and once when the last one ends', async () => {

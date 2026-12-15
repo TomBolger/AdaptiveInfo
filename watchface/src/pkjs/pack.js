@@ -11,6 +11,8 @@
 //   - an empty cell costs, an empty row costs more;
 //   - a card bigger than it needs costs a little, so cards only grow into room nobody else wants,
 //     unless it's the one that matters most now (hero), which is worth the room;
+//   - a size the composer chose (want) is the size, unless the words don't read there: then the
+//     card takes the size where its shorter forms do;
 //   - the more useful cards read first, and a card stays where it was when nothing better comes
 //     up, so the screen doesn't reshuffle every minute.
 // A screen-filling card (driving, a full map) takes the whole screen.
@@ -140,6 +142,7 @@ var EMPTY_CELL = 1.2, EMPTY_ROW = 2.5, OMIT = 0.8, OVERSIZE = 0.15, HERO = 0.12,
 // usefulness: it reads at once, nothing else to look past. It must beat what the screen would hold
 // instead, so one card a point more useful than four others doesn't take the room of all four.
 var FULL_WORTH = 2;
+var WANT = 0.6;   // the composer's size, by the card's worth: more than growing or shrinking a step
 function worth(c, platform) { return Math.max(0.5, c.prio + 1) * (0.3 + 0.7 * shownAt(c, c.size, c.col || 0, c.row || 0, platform)); }
 
 // cards: { id, prio, kind, title, body, items, glance?, line?, size?, minSize?, fixed?, hero?, small? };
@@ -152,7 +155,7 @@ function pack(cards, opts) {
   var full = list.filter(function (c) { return c.size === SIZE.FULL; })[0];
   if (full) {
     var rest = list.filter(function (c) { return c !== full && c.size !== SIZE.FULL; });
-    var mode = full.kind === KIND.NAV || full.kind === KIND.MAP || full.fixed;
+    var mode = full.kind === KIND.NAV || full.kind === KIND.MAP || full.fixed || full.want === SIZE.FULL;
     var alt = mode || !rest.length ? [] : pack(rest.map(function (c) { return Object.assign({}, c); }), opts);
     var instead = alt.reduce(function (s, c) { return s + worth(c, platform); }, 0);
     if (mode || Math.max(0.5, full.prio + 1) * FULL_WORTH >= instead) { full.col = 0; full.row = 0; return [full]; }
@@ -174,7 +177,8 @@ function pack(cards, opts) {
     var floor = c.fixed ? -1 : Math.min(READABLE, top - 0.03);   // a card that never reads well: its best spots only
     return all.filter(function (o) { return o.s >= floor; }).map(function (o) {
       var v = w * (0.3 + 0.7 * o.s), extra = cells(o.z) - need;
-      if (extra > 0) v -= (c.hero ? -HERO : OVERSIZE * (c.small ? 2 : 1)) * w * extra / 2;
+      if (c.want != null && o.z === c.want) v += WANT * w;   // the room the composer gave it
+      else if (extra > 0) v -= (c.hero ? -HERO : OVERSIZE * (c.small ? 2 : 1)) * w * extra / 2;
       if (o.z === c.size) v += 0.05 * w;   // the size its maker thought best, all else equal
       var p = prev[c.id];
       if (p && p.col === o.col && p.row === o.row && p.size === o.z) v += STAY * Math.max(1, c.prio / 3);
