@@ -40,6 +40,7 @@ var gplaces = require('./gplaces');
 var power = require('./power');
 var text = require('./text');
 var knowledge = require('./knowledge');
+var tesla = require('./tesla');
 var read = require('./read');
 var viz = require('./viz');
 
@@ -604,6 +605,17 @@ function sendPhoto(layout, force) {
 }
 
 // ---- driving ------------------------------------------------------------------------------------
+// The kinds of card for settings, each with the shapes it can take and the pictures of them
+// (lab/cardshots.js draws them; the AI's own topics and your assistant's items share their family's).
+var SHAPES_BY = require('./cardshapes.json');
+function cardTypes() {
+  var have = SHAPES_BY[platform()] || SHAPES_BY.gabbro || {};
+  return ratings.list().map(function (t) {
+    var pic = have[t.key] ? t.key : /^idea\./.test(t.key) && have.idea ? 'idea' : /^know\./.test(t.key) && have.know ? 'know' : null;
+    return Object.assign({}, t, { pic: pic, shapes: pic ? have[pic] : ['2x1', '2x2', '1x2', '2x3'] });
+  });
+}
+
 function platform() {
   var info = typeof Pebble !== 'undefined' && Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
   return info ? info.platform : 'gabbro';
@@ -617,6 +629,7 @@ function startDrive() {
   S.driveHold = 0;
   S.driveEvent = null;
   S.driveTo = null;
+  S.toldKey = null;
   drive.start({
     dest: null, mapsKey: s.mapsKey, imperial: units.imperial(), style: darkFace() ? 'dark' : 'light', platform: platform(),
     onFix: function (fix) { updatePosition(fix); },
@@ -657,7 +670,52 @@ function driveTo(d) {
 // Where you're driving to (trips.js): your plan, the next event with a place, or a place the way
 // you've been going (home, work, where you often go at this time). Never where you set off from,
 // never one you've already driven away from; no good guess, no route.
+// Where the car (tesla.js) or a companion app says you're going beats any guess: a new one
+// replaces the route, and cancelling the car's navigation drops it (no guessing for a while).
+function toldDest() {
+  var c = tesla.destination(S.pos, now());
+  if (c && !c.none && c.lat != null) return { name: c.name, lat: c.lat, lon: c.lon, from: 'car' };
+  if (c && c.none) return { none: true, from: 'car' };
+  return null;
+}
+function followTold() {
+  if (!drive.active()) return false;
+  var t = toldDest(), cur = drive.dest();
+  if (!t) return false;
+  if (t.none) {
+    if (S.driveTo && S.driveTo.from === 'car') { drive.clearDest(); S.driveTo = null; S.driveHold = now() + 10 * 60000; }
+    return S.driveTo == null && !!S.driveHold && now() < S.driveHold;
+  }
+  // Only a change on the car moves the route: one you picked yourself stays until then.
+  var key = t.name + '|' + t.lat.toFixed(4) + ',' + t.lon.toFixed(4), changed = key !== S.toldKey;
+  S.toldKey = key;
+  if (!changed && S.driveTo && !S.driveTo.from) return true;
+  if (!cur || geo.distance({ lat: cur.lat, lon: cur.lon }, t) > 150) {
+    log('destination from the ' + t.from + ': ' + t.name);
+    S.driveTo = { name: t.name, lat: t.lat, lon: t.lon, from: t.from };
+    S.driveHold = 0;
+    drive.setDest({ name: t.name, lat: t.lat, lon: t.lon, guess: false }, null);
+  }
+  return true;
+}
+
+// Reads the car on the beat (it keeps its own pace: tesla.js); a new reading can change where
+// you're driving and the cards.
+function teslaStatus() { return Object.assign(tesla.status(), { url: tesla.signInUrl(), job: S.teslaJob || null }); }
+function readCar() {
+  tesla.tick({ now: now(), driving: drive.active() || S.decision.ctx === CTX.DRIVE, pos: S.pos }).then(function (r) {
+    if (!r) return;
+    if (drive.active()) followTold();
+    render();
+  });
+}
+function rainSoon() {
+  var h = S.weather && S.weather.hours || [];
+  return h.some(function (x) { return x.t > now() && x.t < now() + 3 * 3600000 && x.pop >= 50; });
+}
+
 function pickDriveDest() {
+  if (followTold()) return Promise.resolve();
   var told = S.nextDest && S.nextDest.until > now() ? S.nextDest : null;
   if (told && drive.active()) {   // you said where (or that there's nowhere) before setting off
     S.nextDest = null;
@@ -832,10 +890,13 @@ function act(a, cards) {
     var v = a.score ? Number(a.value) : ratings.score(R, k) + (a.more ? 2 : -2);
     // A nudge never blocks or pins on its own; set_card_score can.
     v = a.score ? Math.max(-ratings.MAX, Math.min(ratings.MAX, Math.round(v) || 0)) : Math.max(-ratings.MAX + 1, Math.min(ratings.MAX - 1, v));
-    if (v) R[k] = v; else delete R[k];
+    var at = a.score && a.shape ? k + '@' + a.shape : k;
+    if (v) R[at] = v; else delete R[at];
+    // One pinned shape per type: pinning one unpins its others.
+    if (at !== k && v >= ratings.MAX) Object.keys(R).forEach(function (x) { if (x !== at && x.indexOf(k + '@') === 0 && R[x] >= ratings.MAX) delete R[x]; });
     store.set({ ratings: R });
     if (!settings().demo) render(true);
-    return label(k) + ': score ' + v + (v >= ratings.MAX ? ' (pinned)' : v <= -ratings.MAX ? ' (never shown)' : '') + '.';
+    return label(k) + (at !== k ? ' as ' + a.shape : '') + ': score ' + v + (v >= ratings.MAX ? ' (pinned' + (at !== k ? ' in that shape' : '') + ')' : v <= -ratings.MAX ? (at !== k ? ' (never that shape)' : ' (never shown)') : '') + '.';
   }
   if (a.remember) { var t = notes.add(a.remember); return t ? 'Noted: ' + t : ''; }
   if (a.forget != null) { var gone = notes.remove(a.forget); return gone ? 'Forgot ' + gone + ' note' + (gone > 1 ? 's' : '') + '.' : 'No note matched.'; }
@@ -933,6 +994,9 @@ function render(force) {
   var venue = S.venues[0] ? Object.assign({}, S.venues[0]) : null;
   if (venue) venue.hoursText = osm.hoursToday(venue.hours, now(), units.imperial()).text;
   var known = knowledge.split(knowledge.kb(), now(), calendar.all()), idea = ideaList(known);
+  // What your car wants you to know (tesla.js) reads like anything else the face knows.
+  var car = tesla.attention({ now: now(), pos: S.pos, rainSoon: rainSoon() });
+  if (car.length) known.cards = known.cards.concat(car).sort(function (a, b) { return b.importance - a.importance; });
   var data = {
     ctx: ctx, now: now(), imperial: units.imperial(), twelveHour: units.imperial(),
     weather: S.weather, events: calendar.upcoming(now(), 12 * 3600000), steps: S.steps, cadence: S.cadence,
@@ -1100,6 +1164,7 @@ function beat(force) {
     render();
     sendHb();
     syncRelay(false).catch(function (e) { log('knowledge: ' + e.message); });
+    readCar();
   }).catch(function (e) {
     log('beat failed: ' + (e && e.message));
   }).then(function () {
@@ -1265,7 +1330,7 @@ function status() {
   var shown = JSON.parse(JSON.stringify(s));
   shown.myGeminiCookies = '';   // the sign-in never goes back to the page
   return {
-    settings: shown, power: power.resolve(s), profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardTypes: ratings.list(),
+    settings: shown, power: power.resolve(s), profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardTypes: cardTypes(), platform: platform(), tesla: teslaStatus(),
     ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
     speed: S.speed, cadence: S.cadence, steps: S.steps,
@@ -1449,6 +1514,29 @@ if (typeof Pebble !== 'undefined') {
           e.respond(relayStatus());
           return;
         }
+        // Your Tesla (tesla.js): link Tesla Remote's app, sign in once, unlink.
+        case 'tesla': {
+          var ta = String(m.action || ''), tj = null;
+          if (ta === 'link') { tesla.link(m.cfg); tj = Promise.resolve(); }
+          else if (ta === 'signin') tj = tesla.signIn(m.code);
+          else if (ta === 'cars') tj = tesla.listVehicles();
+          else if (ta === 'unlink') { tesla.unlink(); tj = Promise.resolve(); }
+          else if (ta === 'pick') {
+            var tc = store.getJson('ai.tesla.cfg', {});
+            var pick = (tc.vehicles || []).filter(function (v) { return v.vin === m.vin; })[0];
+            if (pick) { tc.vin = pick.vin; tc.carName = pick.name; store.setJson('ai.tesla.cfg', tc); }
+            tj = Promise.resolve();
+          }
+          if (!tj) { e.respond({ error: 'unknown action' }); return; }
+          S.teslaJob = { pending: true, action: ta };
+          tj.then(function () { S.teslaJob = { done: true, action: ta }; tesla._st.at = 0; readCar(); },
+                  function (err) { S.teslaJob = { error: err.message, action: ta }; });
+          e.respond(teslaStatus());
+          return;
+        }
+        case 'teslaGet':
+          e.respond(teslaStatus());
+          return;
         case 'testAgent':
           agent.test().then(function (c) { S.agentError = c.length ? null : 'empty answer'; })
             .catch(function (err) { S.agentError = err.message; });

@@ -237,8 +237,11 @@ function cancel() {
 
 // ---- plain English: the settings chat and dictation ------------------------------------------------------
 var TOOLS = [
-  { name: 'set_card_score', description: 'Set my score for a type of card, -10 (never) to +10 (pinned); 0 is neutral.',
-    parameters: { type: 'OBJECT', properties: { key: { type: 'STRING', description: 'A card type key from the list' }, score: { type: 'INTEGER' } }, required: ['key', 'score'] } },
+  { name: 'set_card_score', description: 'Set my score for a type of card, -10 (never) to +10 (pinned); 0 is neutral. With a shape, ' +
+      'the score is for that type in that shape only: +10 pins it in that shape ("always show the weather as a square"), -10 never uses that shape.',
+    parameters: { type: 'OBJECT', properties: { key: { type: 'STRING', description: 'A card type key from the list' }, score: { type: 'INTEGER' },
+      shape: { type: 'STRING', description: 'Optional, columns x rows: 1x1 small, 1x2 tall half, 2x1 row, 1x3 column, 2x2 square, 1x4 full column, 2x3 large, 2x4 whole screen' } },
+      required: ['key', 'score'] } },
   { name: 'remember', description: 'Remember a short lasting fact about me for picking and writing cards.',
     parameters: { type: 'OBJECT', properties: { fact: { type: 'STRING' } }, required: ['fact'] } },
   { name: 'forget', description: 'Forget the notes that contain these words.',
@@ -257,7 +260,11 @@ var TOOLS = [
 
 function chatSystem(sc) {
   var R = store.get().ratings || {};
-  var types = ratings.list().map(function (t) { var v = ratings.score(R, t.key); return t.key + ' (' + t.label + (v ? ', score ' + v : '') + ')'; });
+  var types = ratings.list().map(function (t) {
+    var v = ratings.score(R, t.key), sh = Object.keys(R).filter(function (k) { return k.indexOf(t.key + '@') === 0 && R[k]; })
+      .map(function (k) { return k.slice(t.key.length + 1) + ' ' + R[k]; });
+    return t.key + ' (' + t.label + (v ? ', score ' + v : '') + (sh.length ? ', shapes: ' + sh.join(', ') : '') + ')';
+  });
   return [
     'You are the agent inside AdaptiveInfo, a smartwatch face, talking with its wearer in its settings or by voice.',
     'How the face works: code works out what I am doing (at my desk, driving, running, at a restaurant...) from motion, place and my calendar,',
@@ -277,7 +284,7 @@ function chatSystem(sc) {
 function toolAction(name, a) {
   a = a || {};
   switch (name) {
-    case 'set_card_score': return { score: String(a.key || ''), value: Number(a.score) };
+    case 'set_card_score': return { score: String(a.key || ''), value: Number(a.score), shape: /^[12]x[1-4]$/.test(String(a.shape || '')) ? String(a.shape) : '' };
     case 'remember': return { remember: a.fact };
     case 'forget': return { forget: a.words };
     case 'hide_card': return a.key ? { hideKey: String(a.key), minutes: a.minutes } : { hide: Number(a.card), minutes: a.minutes };

@@ -484,7 +484,7 @@ function signalCards(list) {
 var KNOW_ICON = { event: ICON.CALENDAR, meeting: ICON.CALENDAR, flight: ICON.FLIGHT, travel: ICON.FLIGHT, trip: ICON.CAR,
                   drive: ICON.CAR, bill: ICON.MONEY, payment: ICON.MONEY, money: ICON.MONEY, birthday: ICON.GIFT, gift: ICON.GIFT,
                   person: ICON.GIFT, weather: ICON.CLOUD, ski: ICON.MOUNTAIN, run: ICON.RUN, food: ICON.FORK, reservation: ICON.FORK,
-                  deadline: ICON.CLOCK, reminder: ICON.CLOCK, school: ICON.BRIEFCASE, work: ICON.BRIEFCASE, home: ICON.HOME };
+                  deadline: ICON.CLOCK, reminder: ICON.CLOCK, school: ICON.BRIEFCASE, work: ICON.BRIEFCASE, home: ICON.HOME, car: ICON.CAR };
 var KNOW_PRIO = [0, 3, 4, 5.5, 7, 9];
 
 function knowledgeCards(list, joined, now, twelve) {
@@ -497,7 +497,7 @@ function knowledgeCards(list, joined, now, twelve) {
     if (e) title = (e.start <= now ? 'Now · ' : until(e.start, now) + ' · ') + e.title;
     var vz = e && !dayWord(e.start, now) ? eventViz(e, now) : null;
     var n = (title + body).length;
-    var c = card({ id: ID.KNOW + i, size: n <= 40 ? SIZE.S : n <= 120 ? SIZE.M : SIZE.L, icon: e ? ICON.CALENDAR : KNOW_ICON[kind] || ICON.SPARK,
+    var c = card({ id: ID.KNOW + i, size: n <= 40 ? SIZE.S : n <= 120 ? SIZE.M : SIZE.L, icon: e ? ICON.CALENDAR : it.icon && ICON[String(it.icon).toUpperCase()] || KNOW_ICON[kind] || ICON.SPARK,
                    color: e ? COLOR.folly : COLOR.purple, title: title, body: body,
                    prio: (e && dayWord(e.start, now) ? Math.min(KNOW_PRIO[it.importance] || 5, 4.5)   // about another day
                           : Math.max(KNOW_PRIO[it.importance] || 5, e ? eventScore(e, now) : 0)) - i * 0.01 });
@@ -809,7 +809,7 @@ function oneOfEach(cards) {
 function calm(cards, platform) {
   var best = cards.slice().sort(function (a, b) { return b.prio - a.prio; })[0];
   // The smallest full-width size where it reads as well as it ever will, at the bottom.
-  var sizes = best.kind === KIND.HOURLY ? [SIZE.M] : [SIZE.S, SIZE.M, SIZE.L];
+  var sizes = best.pinSize != null ? [best.pinSize] : best.kind === KIND.HOURLY ? [SIZE.M] : [SIZE.S, SIZE.M, SIZE.L];
   var at = sizes.map(function (z) { return { z: z, s: packer.shownAt(best, z, 0, 4 - UNITS[z][1], platform) }; });
   var top = at.reduce(function (m, o) { return Math.max(m, o.s); }, 0);
   best.size = at.filter(function (o) { return o.s >= top - 0.03; })[0].z;
@@ -854,7 +854,10 @@ function arrange(d, built) {
   var quiet;
   // One card alone never stretches over the screen: it shows at its own size under a big clock.
   var lone = cards.length === 1 && cards[0].size !== SIZE.FULL && cards[0].kind !== KIND.NAV;
-  if (plan) quiet = lone;
+  // A card pinned in a shape that isn't a full-width row (calm's only kind) is shown in that shape.
+  var narrowPin = cards.some(function (c) { return c.pinSize != null && [SIZE.S, SIZE.M, SIZE.L].indexOf(c.pinSize) < 0; });
+  if (narrowPin) quiet = false;
+  else if (plan) quiet = lone;
   else if (lone) quiet = true;
   else {
     var top = cards.reduce(function (m, c) { return c.pin ? m : Math.max(m, c.prio); }, 0);

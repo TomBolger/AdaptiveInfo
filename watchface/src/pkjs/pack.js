@@ -94,6 +94,7 @@ function sizesFor(c) {
   if (c.kind === KIND.MAP) list = [SIZE.M, SIZE.L];
   if (c.kind === KIND.METRICS) list = list.filter(function (z) { return z !== SIZE.V3 && z !== SIZE.V4; });
   if (c.minSize != null && UNITS[c.minSize]) list = list.filter(function (z) { return cells(z) >= cells(c.minSize); });
+  if (c.pinSize != null && UNITS[c.pinSize] && list.indexOf(c.pinSize) < 0) list.push(c.pinSize);   // pinned in this shape (ratings.js)
   return list;
 }
 
@@ -142,6 +143,7 @@ var EMPTY_CELL = 1.2, EMPTY_ROW = 2.5, OMIT = 0.8, OVERSIZE = 0.15, HERO = 0.12,
 // usefulness: it reads at once, nothing else to look past. It must beat what the screen would hold
 // instead, so one card a point more useful than four others doesn't take the room of all four.
 var FULL_WORTH = 2;
+var SHAPE = 0.08, PINNED = 6;   // per point of your shape score (+9: more than the composer's wish); a pinned shape
 var WANT = 0.6;   // the composer's size, by the card's worth: more than growing or shrinking a step
 function worth(c, platform) { return Math.max(0.5, c.prio + 1) * (0.3 + 0.7 * shownAt(c, c.size, c.col || 0, c.row || 0, platform)); }
 
@@ -174,9 +176,13 @@ function pack(cards, opts) {
     var top = all.reduce(function (m, o) { return Math.max(m, o.s); }, 0);
     // The smallest size at which it says as much as it ever will.
     var need = all.filter(function (o) { return o.s >= top - 0.03; }).reduce(function (m, o) { return Math.min(m, cells(o.z)); }, 8);
-    var floor = c.fixed ? -1 : Math.min(READABLE, top - 0.03);   // a card that never reads well: its best spots only
-    return all.filter(function (o) { return o.s >= floor; }).map(function (o) {
+    var floor = c.fixed || c.pinSize != null ? -1 : Math.min(READABLE, top - 0.03);   // a card that never reads well: its best spots only
+    var sh = c.shapes || {};
+    return all.filter(function (o) { return o.s >= floor && !(sh[o.z] <= -10); }).map(function (o) {
       var v = w * (0.3 + 0.7 * o.s), extra = cells(o.z) - need;
+      if (sh[o.z]) v += SHAPE * w * sh[o.z];   // your score for this shape (settings)
+      // Pinned: on screen over anything it could push off, in its shape unless the screen can't hold it.
+      if (c.pinSize != null) v += (o.z === c.pinSize ? PINNED : PINNED / 2) * w;
       if (c.want != null && o.z === c.want) v += WANT * w;   // the room the composer gave it
       else if (extra > 0) v -= (c.hero ? -HERO : OVERSIZE * (c.small ? 2 : 1)) * w * extra / 2;
       if (o.z === c.size) v += 0.05 * w;   // the size its maker thought best, all else equal

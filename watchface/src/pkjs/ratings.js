@@ -34,7 +34,8 @@ var SIGNALS = { alert: 'Severe weather alerts', quake: 'Earthquakes', rainSoon: 
 var BUILT_IN = [['weather', 'Weather'], ['next', 'Next event'], ['agenda', 'Today\'s meetings'], ['free', 'Free until…'],
                 ['trip', 'Time to leave'], ['tripWeather', 'Weather for a trip'], ['insight', 'Planner notes'],
                 ['tips', 'Tips from the agent'], ['walkSteps', 'Steps while walking'], ['venue', 'Where you are eating'],
-                ['order', 'What to order'], ['skiSnow', 'Snow conditions (skiing)'], ['lift', 'Nearest lift']];
+                ['order', 'What to order'], ['skiSnow', 'Snow conditions (skiing)'], ['lift', 'Nearest lift'],
+                ['know.car', 'Your Tesla']];
 
 // The face's own cards. The agent's topics are added as it names them (topics()).
 var CATALOG = BUILT_IN.map(function (x) { return { key: x[0], label: x[1] }; })
@@ -78,10 +79,39 @@ function feedback(key, kind) {
   store.setJson(TOPICS, all);
 }
 
+// ---- shapes ---------------------------------------------------------------------------------------
+// Each type can also be scored per shape, "<type>@<columns>x<rows>" (weather@2x2): up or down makes
+// the face pick that shape more or less, +10 pins the type in that shape (on screen whenever it has
+// one, in that shape unless the screen can't hold it), -10 never uses that shape.
+var SIZE = require('./protocol').SIZE;
+var SHAPES = [['1x1', SIZE.T], ['1x2', SIZE.Q], ['2x1', SIZE.S], ['1x3', SIZE.V3], ['2x2', SIZE.M], ['1x4', SIZE.V4],
+              ['2x3', SIZE.L], ['2x4', SIZE.FULL]];
+var SHAPE_SIZE = {}, SHAPE_NAME = {};
+SHAPES.forEach(function (x) { SHAPE_SIZE[x[0]] = x[1]; SHAPE_NAME[x[1]] = x[0]; });
+function shapeKey(type, size) { return type + '@' + (SHAPE_NAME[size] || size); }
+// { size: score } for the shapes of this type you scored.
+function shapeScores(ratings, type) {
+  var out = null;
+  if (!type || !ratings) return out;
+  Object.keys(ratings).forEach(function (k) {
+    var at = k.lastIndexOf('@');
+    if (at < 0 || k.slice(0, at) !== type || SHAPE_SIZE[k.slice(at + 1)] == null) return;
+    var v = clampScore(ratings[k]);
+    if (v) (out = out || {})[SHAPE_SIZE[k.slice(at + 1)]] = v;
+  });
+  return out;
+}
+// The shape this type is pinned in, if any (the larger, if two).
+function pinnedShape(ratings, type) {
+  var sh = shapeScores(ratings, type), best = null;
+  if (sh) SHAPES.forEach(function (x) { if (sh[x[1]] >= 10) best = x[1]; });
+  return best;
+}
+
 function clampScore(v) { v = Math.round(Number(v) || 0); return v > MAX ? MAX : v < -MAX ? -MAX : v; }
 function score(ratings, key) { return key && ratings ? clampScore(ratings[key]) : 0; }
 function blocked(ratings, key) { return score(ratings, key) <= -MAX; }
-function pinnedKey(ratings, key) { return score(ratings, key) >= MAX; }
+function pinnedKey(ratings, key) { return score(ratings, key) >= MAX || pinnedShape(ratings, key) != null; }
 
 // Scores the cards: drops the blocked ones, shifts the rest, pins up to 3 (the most useful first).
 // Returns new card objects; a pinned card has pin: true and sorts above everything else.
@@ -90,13 +120,23 @@ function apply(cards, ratings) {
   (cards || []).forEach(function (c) {
     var r = score(ratings, c.rate);
     if (r <= -MAX) return;
-    var x = Object.assign({}, c);
-    if (r >= MAX) pins.push(x);
+    var x = Object.assign({}, c), sh = shapeScores(ratings, c.rate), pin = pinnedShape(ratings, c.rate);
+    if (sh) x.shapes = sh;
+    if (pin != null) {
+      x.pinSize = pin; x.want = pin;
+      if (pin === SIZE.FULL) x.size = SIZE.FULL;
+    }
+    if (r >= MAX || pin != null) pins.push(x);
     else if (r) x.prio = Math.max(0, Math.min(10, x.prio + r));
     out.push(x);
   });
   pins.sort(function (a, b) { return b.prio - a.prio; }).forEach(function (x, i) {
-    if (i < PINS) { x.pin = true; x.prio = PINNED_PRIO; } else x.prio = 10;
+    if (i < PINS) { x.pin = true; x.prio = PINNED_PRIO; }
+    else {   // past the 3 pins: just very useful, its shape a strong wish
+      x.prio = 10;
+      if (x.pinSize === SIZE.FULL) x.size = SIZE.L;
+      delete x.pinSize;
+    }
   });
   return out;
 }
@@ -162,5 +202,5 @@ function agentTopics(R) {
   });
 }
 
-module.exports = { agentTopics: agentTopics, CATALOG: CATALOG, topic: topic, topics: topics, labelOf: labelOf, feedback: feedback, slug: slug, apply: apply, score: score, blocked: blocked, pinned: pinnedKey, ideaTaste: ideaTaste,
+module.exports = { SHAPES: SHAPES, shapeKey: shapeKey, shapeScores: shapeScores, pinnedShape: pinnedShape, agentTopics: agentTopics, CATALOG: CATALOG, topic: topic, topics: topics, labelOf: labelOf, feedback: feedback, slug: slug, apply: apply, score: score, blocked: blocked, pinned: pinnedKey, ideaTaste: ideaTaste,
                    saw: saw, seen: seen, list: list, MAX: MAX, PINS: PINS };

@@ -277,6 +277,7 @@ function apply(plan, cands, card) {
     }
     if (p.full) { c.size = SIZE.FULL; c.want = SIZE.FULL; }
     else if (p.size != null) { c.want = p.size; c.size = p.size; }
+    if (c.pinSize != null) { c.want = c.pinSize; c.size = c.pinSize; }   // you pinned its shape (settings)
     if (p.hero) c.hero = true;
     c.planned = true;
     out.push(c);
@@ -284,7 +285,8 @@ function apply(plan, cands, card) {
   var offered = {};
   (plan.offered || []).forEach(function (r) { offered[r] = true; });
   cands.forEach(function (c) {
-    if (!offered[ref(c)] && c.prio >= 9 && !out.some(function (x) { return ref(x) === ref(c); })) out.push(c);
+    // What it wasn't shown, and what you pinned (even if it left it out), stays in the running.
+    if ((c.pin || !offered[ref(c)] && c.prio >= 9) && !out.some(function (x) { return ref(x) === ref(c); })) out.push(c);
   });
   return out.length ? out : cands;
 }
