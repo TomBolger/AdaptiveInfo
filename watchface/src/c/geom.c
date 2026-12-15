@@ -191,28 +191,46 @@ void geom_rail_beside(const GPoint *at, const int *ink, int n, GPoint *out) {
     a = -a;   // atan2 runs anticlockwise from the left; we want downwards positive
     ang[i] = a < -lim[i] ? -lim[i] : a > lim[i] ? lim[i] : a;
   }
-  // Down the list, each clear of the one above (their ink INK_GAP apart); then, if the last ran
-  // off the end, back up the list.
-  for (int i = 1; i < n; i++) {
-    int d = ink[i - 1] + ink[i] + INK_GAP;
-    GPoint up = rail_track(ang[i - 1]);
-    while (ang[i] < TRIG_MAX_ANGLE / 4) {
-      GPoint p = rail_track(ang[i]);
-      int dx = p.x - up.x, dy = p.y - up.y;
-      if (dy > 0 && dx * dx + dy * dy >= d * d) break;
-      ang[i] += step;
+  // Each crowd of icons that would overlap is spread evenly about the middle of what they point
+  // at, not pushed downwards one after another (two tall cards side by side point at the same
+  // row: pushing down piled their icons up low). gap[i]: the angle between icons i and i+1 that
+  // keeps their ink INK_GAP apart along the orbit.
+  int32_t gap[MAX_SLOTS], off[MAX_SLOTS];
+  for (int i = 0; i + 1 < n; i++) {
+    int d = ink[i] + ink[i + 1] + INK_GAP;
+    int32_t g = step;
+    while (g < TRIG_MAX_ANGLE / 4 && 2 * geo.orbit_r * sin_lookup(g / 2) / TRIG_MAX_RATIO < d) g += step;
+    gap[i] = g;
+  }
+  int first[MAX_SLOTS], last[MAX_SLOTS], nc = 0;
+  int32_t pos[MAX_SLOTS];   // the angle of each crowd's first icon
+  for (int i = 0; i < n; i++) {
+    first[nc] = last[nc] = i; pos[nc] = ang[i]; nc++;
+    for (;;) {
+      int c = nc - 1;
+      // Where this crowd sits: its icons' offsets from the first, the mean of where each wants to
+      // be, then kept on the glass.
+      int32_t sum = 0, lo = -TRIG_MAX_ANGLE, hi = TRIG_MAX_ANGLE;
+      off[first[c]] = 0;
+      for (int j = first[c]; j <= last[c]; j++) {
+        if (j > first[c]) off[j] = off[j - 1] + gap[j - 1];
+        sum += ang[j] - off[j];
+        if (-lim[j] - off[j] > lo) lo = -lim[j] - off[j];
+        if (lim[j] - off[j] < hi) hi = lim[j] - off[j];
+      }
+      int32_t p = sum / (last[c] - first[c] + 1);
+      if (lo > hi) p = (lo + hi) / 2;   // more than fits: centred, the ends lean past the glass a little
+      else p = p < lo ? lo : p > hi ? hi : p;
+      pos[c] = p;
+      if (c == 0) break;
+      int32_t end = pos[c - 1] + off[last[c - 1]] + gap[last[c - 1]];
+      if (end <= pos[c]) break;
+      last[c - 1] = last[c]; nc--;   // overlaps the crowd above: one crowd now
     }
   }
-  if (n && ang[n - 1] > lim[n - 1]) ang[n - 1] = lim[n - 1];
-  for (int i = n - 2; i >= 0; i--) {
-    int d = ink[i] + ink[i + 1] + INK_GAP;
-    GPoint down = rail_track(ang[i + 1]);
-    while (ang[i] > -TRIG_MAX_ANGLE / 4) {
-      GPoint p = rail_track(ang[i]);
-      int dx = p.x - down.x, dy = down.y - p.y;
-      if (dy > 0 && dx * dx + dy * dy >= d * d) break;
-      ang[i] -= step;
-    }
+  for (int c = 0; c < nc; c++) {
+    int32_t a = pos[c];
+    for (int j = first[c]; j <= last[c]; j++) { ang[j] = a; if (j < last[c]) a += gap[j]; }
   }
   for (int i = 0; i < n; i++) out[i] = rail_track(ang[i]);
 }

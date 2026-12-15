@@ -79,6 +79,8 @@ var screens = [
   { name: 'tall: sky, bedtime ring + approach S', cards: [at(wx, SIZE.V3, 0, 0, 0), at(bed, SIZE.V3, 1, 0), at(one, SIZE.S, 0, 3)] },
   { name: 'margins: approach, sun, moon, steps', cards: [at(one, SIZE.S, 0, 0, 1), at(gold, SIZE.S, 0, 1), at(moon, SIZE.M, 0, 2)] },
   { name: 'hourly M + steps S + agenda M', cards: [at(wx, SIZE.M, 0, 0), at(steps, SIZE.S, 0, 2), at(cal, SIZE.S, 0, 3)] },
+  { name: 'four side by side: sky Q, countdown Q, bedtime Q, steps Q', cards: [at(wx, SIZE.Q, 0, 0), at(one, SIZE.Q, 1, 0), at(bed, SIZE.Q, 0, 2), at(steps, SIZE.Q, 1, 2)] },
+  { name: 'tall + side by side: agenda V4, sky Q, countdown T, steps T', cards: [at(cal, SIZE.V4, 0, 0), at(wx, SIZE.Q, 1, 0), at(one, SIZE.T, 1, 2), at(steps, SIZE.T, 1, 3)] },
   { name: 'sky S + approach S + sun S', cards: [at(wx, SIZE.S, 0, 0), at(far, SIZE.S, 0, 1), at(gold, SIZE.S, 0, 2), at(moon, SIZE.S, 0, 3)] },
   { name: 'packed: next in 5h + the sky', cards: packed },
   { name: 'a lone card: Work, under a big clock', cards: lone.cards, calm: lone.calm },
