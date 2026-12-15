@@ -17,7 +17,7 @@ var noteBook = require('./notes');
 var agent = require('./agent');
 
 var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs';
-var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs';
+var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs', GEM_HELD = 'ai.gem.held', HELD_FOR = 2 * 3600000;
 var SYNC_EVERY = 5 * 60000;
 var GEM_MOVED_MIN = 10, GEM_RETRY_MIN = 10, GEM_MIN = 15;
 
@@ -104,6 +104,7 @@ function retire(about) {
   return post('retire', { about: about }).then(function () { st.last = 0; return sync(null, null, true); });
 }
 function wipe() {
+  store.setJson(GEM_HELD, null);   // a kept answer from your Gemini account goes too
   if (source() === 'gemini') { store.setJson(GEM_KB, EMPTY); store.setJson(GEM_SYNCS, []); return Promise.resolve(); }
   return post('wipe').then(function () { store.setJson(KB, { rev: null, items: [], notes: [] }); store.setJson(CONNECTOR, ''); store.setJson(SYNCS, []); });
 }
@@ -254,13 +255,22 @@ function pullGemini(screen, snapshot, force) {
       function ask() {   // a connection that drops mid-answer gets one more try straight away
         return mygemini.ask(q, { full: true }).catch(function (e) { if (/dropped|too long/.test(e.message)) return mygemini.ask(q, { full: true }); throw e; });
       }
-      return ask().then(function (r) {
+      // An answer whose list-making failed is kept a while: the next pull makes the list from it
+      // instead of asking Gemini again.
+      var kept = store.getJson(GEM_HELD, null);
+      var held = prose && kept && kept.pass === pass.key && now - kept.at < HELD_FOR ? kept : null;
+      return (held ? Promise.resolve({ text: held.text, held: true }) : ask()).then(function (r) {
         seen = shape(r.text);
         if (r.partial) seen.partial = true;
+        if (r.held) seen.held = true;
         if (!prose) return extract(r.text);
         if (!String(r.text || '').trim()) return null;
+        store.setJson(GEM_HELD, { pass: pass.key, at: held ? held.at : now, text: String(r.text).slice(0, 6000) });
         return agent.ask(STRUCTURE, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
-                         String(r.text).slice(0, 6000), { maxTokens: 2500 });
+                         String(r.text).slice(0, 6000), { maxTokens: 2500 }).then(function (o) {
+          if (o) store.setJson(GEM_HELD, null);
+          return o;
+        });
       }).then(function (o) {
         if (!o) { var err = new Error('Gemini\'s answer had no list I could read'); err.seen = seen; throw err; }
         var m = merge(kbNow, o, Date.now(), pass.key);
@@ -270,8 +280,10 @@ function pullGemini(screen, snapshot, force) {
         logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length, prose: prose, seen: seen });
       }).catch(function (e) {
         errors.push(e.message);
-        var k = store.getJson(GEM_KB, EMPTY);
-        k.pass = (i + 1) % PASSES.length;   // a pass that fails doesn't block the others
+        var k = store.getJson(GEM_KB, EMPTY), h = store.getJson(GEM_HELD, null);
+        // A pass that fails doesn't block the others, unless its answer is kept: then it goes again
+        // next, to make the list from it (for two hours at most).
+        k.pass = h && h.pass === pass.key ? i : (i + 1) % PASSES.length;
         store.setJson(GEM_KB, k);
         logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), error: e.message, errors: [e.message], prose: prose, seen: e.seen || seen });
       });

@@ -133,25 +133,65 @@ function using() {
   return { who: 'ChatGPT', main: s.openaiModel || 'gpt-6.2-sol', quick: s.openaiQuickModel || s.openaiModel || 'gpt-6.2-sol' };
 }
 
-// -- Gemini (generateContent). Contents in Gemini's own format are the common currency here.
+// -- Gemini (streamGenerateContent). Contents in Gemini's own format are the common currency here.
+// Streamed, with thinking summaries on: the phone app drops a request that hears nothing for about
+// 10 seconds, and a whole answer at once is silence until the model has thought and written it all.
+function thinks(model) { return /^gemini-(2\.5|[3-9])/.test(model); }
+
+// The streamed chunks ("data: {...}" lines, or one JSON reply) as one answer's parts: the words
+// joined, thoughts left out, function calls and thought signatures kept as they came.
+function geminiParts(text) {
+  var chunks = [], t = String(text || '').trim();
+  if (/^data:/m.test(t)) {
+    t.split('\n').forEach(function (line) {
+      if (line.indexOf('data:') !== 0) return;
+      try { chunks.push(JSON.parse(line.slice(5))); } catch (e) {}
+    });
+  } else {
+    try { var j = JSON.parse(t); chunks = Array.isArray(j) ? j : [j]; } catch (e) {}
+  }
+  var parts = [];
+  chunks.forEach(function (ch) {
+    if (ch && ch.error) throw new Error('Gemini: ' + String(ch.error.message || ch.error.status || 'error').slice(0, 120));
+    var c = ch && ch.candidates && ch.candidates[0] && ch.candidates[0].content;
+    ((c && c.parts) || []).forEach(function (p) {
+      if (p.thought) return;
+      var last = parts[parts.length - 1];
+      if (p.text != null && !p.functionCall && last && last.text != null && !last.functionCall) {
+        last.text += p.text;
+        if (p.thoughtSignature) last.thoughtSignature = p.thoughtSignature;
+      } else parts.push(Object.assign({}, p));
+    });
+  });
+  return parts;
+}
+
 function gemini(system, contents, declarations, opts) {
-  var s = store.get();
+  var s = store.get(), model = geminiModel();
   var body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: contents,
     generationConfig: { temperature: 0.4, maxOutputTokens: opts.maxTokens || 700 }
   };
+  if (thinks(model)) body.generationConfig.thinkingConfig = { includeThoughts: true };
   var tools = [];
   if (opts.search) tools.push({ google_search: {} });
   if (declarations && declarations.length) tools.push({ functionDeclarations: declarations });
   if (tools.length) body.tools = tools;
-  var model = geminiModel();
-  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':streamGenerateContent?alt=sse';
   if (!opts.uncounted) spend();
-  return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: opts.timeoutMs || 30000 }).then(function (r) {
-    var c = r.candidates && r.candidates[0] && r.candidates[0].content;
-    return c && c.parts ? { role: 'model', parts: c.parts } : { role: 'model', parts: [] };
-  });
+  return busy.track(net.request('POST', url, { headers: { 'x-goog-api-key': s.geminiKey, 'Content-Type': 'application/json' },
+                                               body: JSON.stringify(body), timeoutMs: opts.timeoutMs || 60000, full: true, retry: 1 }))
+    .then(function (r) {
+      if (r.status < 200 || r.status >= 300) {
+        var j = null;
+        try { j = JSON.parse(r.text); } catch (e) {}
+        if (Array.isArray(j)) j = j[0];
+        var msg = j && j.error && (j.error.message || j.error.status);
+        throw new Error('Gemini: ' + (msg ? String(msg).slice(0, 120) : 'HTTP ' + r.status));
+      }
+      return { role: 'model', parts: geminiParts(r.text) };
+    });
 }
 
 // -- Claude (Messages API, raw HTTP: PKJS can't load the SDK and this face has no dependencies).
@@ -362,4 +402,4 @@ function models(who) {
   return p.then(function (list) { modelCache[who] = { at: Date.now(), list: list.slice(0, 60) }; return modelCache[who].list; });
 }
 
-module.exports = { using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+module.exports = { geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };

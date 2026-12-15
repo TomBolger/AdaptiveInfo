@@ -194,3 +194,25 @@ test('an answer is described by shape, curly apostrophes and all', () => {
   assert.equal(list.refused || list.nothing || list.brace, false);
   assert.equal(list.len, '- REI package arrives today, Gmail'.length);
 });
+
+test('when making the list fails, Gemini\'s answer is kept and the next pull uses it without asking again', async () => {
+  reset();
+  store.set({ myGemini: true, geminiKey: 'k' });
+  const agent = require('../src/pkjs/agent');
+  const keep = agent.ask;
+  let tries = 0;
+  agent.ask = () => { tries++; return tries === 1 ? Promise.reject(new Error('network error https://generativelanguage.googleapis.com/x (after 10.3 s, nothing in)'))
+                                                   : Promise.resolve({ items: [{ about: 'package:rei', title: 'REI package', source: 'gmail', importance: 3 }] }); };
+  answer = '- REI package arrives today 2-6pm, found in Gmail';
+  try {
+    store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: Date.now() - 2 * H, pass: 0 });
+    assert.equal(await K.sync(null, null, true), false);
+    assert.equal(asked.length, 1);
+    assert.equal(store.getJson('ai.gem.kb').pass, 0, 'the same pass goes next');
+    assert.equal(await K.sync(null, null, true), true);
+    assert.equal(asked.length, 1, 'Gemini not asked again');
+    assert.equal(K.kb().items[0].about, 'package:rei');
+    assert.equal(K.status().syncs[0].seen.held, true);
+    assert.equal(store.getJson('ai.gem.held', 'x'), null, 'used up');
+  } finally { agent.ask = keep; store.set({ geminiKey: '' }); }
+});

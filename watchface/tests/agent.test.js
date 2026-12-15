@@ -131,3 +131,26 @@ test('Gemini: the newest full Flash model, never Lite; settings saved with the o
     delete require.cache[path]; require.cache[path] = { id: path, filename: path, loaded: true, exports: store };
   }
 });
+
+test('Gemini answers stream in: words joined, thoughts left out, calls and signatures kept', async () => {
+  const sse = [
+    { candidates: [{ content: { role: 'model', parts: [{ text: 'Planning the list', thought: true }] } }] },
+    { candidates: [{ content: { role: 'model', parts: [{ text: '{"items":[' }] } }] },
+    { candidates: [{ content: { role: 'model', parts: [{ text: '{"about":"package:rei"}]}', thoughtSignature: 'sig1' }] } }] }
+  ].map(c => 'data: ' + JSON.stringify(c)).join('\r\n\r\n');
+  assert.deepEqual(agent.geminiParts(sse), [{ text: '{"items":[{"about":"package:rei"}]}', thoughtSignature: 'sig1' }]);
+  const call = 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ functionCall: { name: 'ask_my_gemini', args: { question: 'q' } }, thoughtSignature: 's' }] } }] });
+  assert.deepEqual(agent.geminiParts(call), [{ functionCall: { name: 'ask_my_gemini', args: { question: 'q' } }, thoughtSignature: 's' }]);
+  assert.throws(() => agent.geminiParts('data: {"error":{"message":"quota exceeded"}}'), /Gemini: quota exceeded/);
+
+  store.set({ geminiKey: 'k', agentProvider: 'gemini', geminiModel: 'gemini-3.8-flash' });
+  let sent = null;
+  net.request = (method, url, opts) => { sent = { url, body: JSON.parse(opts.body), timeoutMs: opts.timeoutMs }; return Promise.resolve({ status: 200, text: sse, headers: '' }); };
+  const j = await agent.ask('sys', 'make the list', { uncounted: true });
+  assert.deepEqual(j, { items: [{ about: 'package:rei' }] });
+  assert.match(sent.url, /gemini-3\.8-flash:streamGenerateContent\?alt=sse$/);
+  assert.deepEqual(sent.body.generationConfig.thinkingConfig, { includeThoughts: true });
+  net.request = () => Promise.resolve({ status: 400, text: '[{"error":{"message":"API key not valid"}}]', headers: '' });
+  await assert.rejects(agent.ask('sys', 'x', { uncounted: true }), /Gemini: API key not valid/);
+  store.set({ geminiKey: '', agentProvider: 'auto', geminiModel: '' });
+});
