@@ -97,6 +97,42 @@ function schema(o) {
   return out;
 }
 
+// The Gemini model: yours if you picked one in settings, else the newest full Flash model your key
+// offers (not Lite; a stable release beats a preview of the same version), looked up once a day. Until that list
+// arrives, the last one picked, or Flash-Lite on a first run.
+var GEM_AUTO = 'ai.geminiAuto', FALLBACK_GEMINI = 'gemini-3.1-flash-lite';
+function pickGemini(list) {
+  var best = null;
+  (list || []).forEach(function (m) {
+    var id = String(m.id || m), v = /^gemini-(\d+(?:\.\d+)?)-flash(-[a-z0-9.-]+)?$/.exec(id);
+    if (!v || /lite|image|tts|audio|live|thinking|8b/.test(id)) return;
+    var rank = Number(v[1]) * 10 + (v[2] && /preview|exp/.test(v[2]) ? 0 : 1) - (v[2] && !/preview|exp/.test(v[2]) ? 0.5 : 0);
+    if (!best || rank > best.rank) best = { id: id, rank: rank };
+  });
+  return best ? best.id : null;
+}
+function geminiModel() {
+  var s = store.get();
+  if (s.geminiModel) return String(s.geminiModel).replace(/\s+/g, '');
+  var hit = store.getJson(GEM_AUTO, null);
+  if ((!hit || Date.now() - hit.at > 86400000) && !geminiModel.asking && s.geminiKey) {
+    geminiModel.asking = true;
+    models('gemini').then(function (list) {
+      var id = pickGemini(list);
+      if (id) store.setJson(GEM_AUTO, { at: Date.now(), id: id });
+    }, function () {}).then(function () { geminiModel.asking = false; });
+  }
+  return hit && hit.id || FALLBACK_GEMINI;
+}
+// Which model each part uses now, for settings and the debug build.
+function using() {
+  var p = provider(), s = store.get();
+  if (!p) return null;
+  if (p === 'gemini') return { who: 'Gemini', main: geminiModel(), quick: geminiModel(), picked: !!s.geminiModel };
+  if (p === 'claude') return { who: 'Claude', main: s.claudeModel || 'claude-opus-5-5', quick: s.claudeQuickModel || s.claudeModel || 'claude-opus-5-5' };
+  return { who: 'ChatGPT', main: s.openaiModel || 'gpt-6.2-sol', quick: s.openaiQuickModel || s.openaiModel || 'gpt-6.2-sol' };
+}
+
 // -- Gemini (generateContent). Contents in Gemini's own format are the common currency here.
 function gemini(system, contents, declarations, opts) {
   var s = store.get();
@@ -109,7 +145,7 @@ function gemini(system, contents, declarations, opts) {
   if (opts.search) tools.push({ google_search: {} });
   if (declarations && declarations.length) tools.push({ functionDeclarations: declarations });
   if (tools.length) body.tools = tools;
-  var model = (s.geminiModel || 'gemini-3.1-flash-lite').replace(/\s+/g, '');
+  var model = geminiModel();
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   if (!opts.uncounted) spend();
   return post(url, body, { headers: { 'x-goog-api-key': s.geminiKey }, timeoutMs: opts.timeoutMs || 30000 }).then(function (r) {
@@ -326,4 +362,4 @@ function models(who) {
   return p.then(function (list) { modelCache[who] = { at: Date.now(), list: list.slice(0, 60) }; return modelCache[who].list; });
 }
 
-module.exports = { models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+module.exports = { using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, cards: cards, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };

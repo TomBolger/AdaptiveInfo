@@ -533,17 +533,27 @@ function current(st) {
   if (s.agentProvider && s.agentProvider !== 'auto') return s.agentProvider;
   return st.feed && st.feed.source === 'my-gemini' ? 'mygemini' : st.agent.id || null;
 }
+// The company whose model the screen and chat use: with your Gemini account linked, check-ins ask
+// it, but the screen and chat still use your key.
+function modelWho(st) { var w = current(st); return MODEL_FIELD[w] ? w : st.agent && st.agent.id || null; }
 var modelLists = {}, modelAsked = {};
 function renderModels(st) {
-  var who = current(st), field = MODEL_FIELD[who], s = st.settings;
+  var who = current(st), s = st.settings;
   el('whoHint').textContent = who === 'mygemini' ? 'Asks your own Gemini, with what it knows about you; its model is whatever gemini.google.com uses.' :
     s.agentProvider === 'auto' && who ? 'Automatic: ' + (who === 'mygemini' ? 'your Gemini account' : (st.agent.provider || who)) + ' right now.' : '';
+  var u = st.agent && st.agent.using;
+  if (u) el('whoHint').textContent += (el('whoHint').textContent ? ' ' : '') + 'The screen and the chat use ' + u.who + ' ' + u.main +
+    (u.quick !== u.main ? ' (the shake menu: ' + u.quick + ')' : '') + (who === 'mygemini' ? '; check-ins and what it learns about you ask your Gemini account.' : '.');
+  who = modelWho(st);
+  var field = MODEL_FIELD[who];
   el('modelRow').style.display = field ? '' : 'none';
   if (!field) { el('modelOtherRow').style.display = 'none'; return; }
   if (!modelLists[who] && !modelAsked[who]) askModels(who, 0);
   var list = (modelLists[who] && modelLists[who].list) || [], now = s[field] || '';
   var ids = list.map(function (m) { return m.id; });
-  var html = (now && ids.indexOf(now) < 0 ? '<option value="' + esc(now) + '">' + esc(now) + '</option>' : '') +
+  var u = st.agent && st.agent.using, auto = who === 'gemini'
+    ? '<option value="">Automatic: the newest Flash' + (u && u.who === 'Gemini' && !u.picked ? ' (' + esc(u.main) + ' now)' : '') + '</option>' : '';
+  var html = auto + (now && ids.indexOf(now) < 0 ? '<option value="' + esc(now) + '">' + esc(now) + '</option>' : '') +
     list.map(function (m) { return '<option value="' + esc(m.id) + '">' + esc(m.name === m.id ? m.id : m.name + ' · ' + m.id) + '</option>'; }).join('') +
     '<option value="__other">Other…</option>' +
     (modelLists[who] && modelLists[who].pending ? '<option disabled>Listing models…</option>' : '') +
@@ -561,14 +571,14 @@ function askModels(who, n) {
   });
 }
 el('modelPick').onchange = function () {
-  var who = current(state), field = MODEL_FIELD[who], v = el('modelPick').value;
+  var who = modelWho(state), field = MODEL_FIELD[who], v = el('modelPick').value;
   if (!field) return;
   if (v === '__other') { el('modelOtherRow').style.display = ''; el('modelOther').value = state.settings[field] || ''; el('modelOther').focus(); return; }
   el('modelOtherRow').style.display = 'none';
   var p = {}; p[field] = v; send({ type: 'set', patch: p });
 };
 el('modelOther').onchange = function () {
-  var who = current(state), field = MODEL_FIELD[who], v = el('modelOther').value.trim();
+  var who = modelWho(state), field = MODEL_FIELD[who], v = el('modelOther').value.trim();
   if (!field || !v) return;
   var p = {}; p[field] = v; send({ type: 'set', patch: p });
 };
@@ -975,7 +985,9 @@ function renderRelay(r) {
   else if (r.job && r.job.error) t += ' · ' + r.job.error;
   if (r.connector) { el('relayLinkBox').style.display = 'block'; el('relayLink').value = r.connector; el('relayIngest').value = r.ingest || ''; }
   var last = (r.syncs || [])[0];
-  if (r.source && last) t += ' · last from ' + (last.by || 'your assistant') + ' ' + ago(last.at) + (last.same ? ' (no change)' : ' (' + (last.saved || 0) + ' saved' + (last.errors && last.errors.length ? ', ' + last.errors.length + ' problems: ' + last.errors[0] : '') + ')') +
+  var PASS = { mail: 'its Gmail pass', calendar: 'its Calendar pass', life: 'its pass on your interests and places' };
+  if (r.source && last) t += ' · last from ' + (last.by || 'your assistant') + (PASS[last.pass] ? ', ' + PASS[last.pass] : '') + ', ' + ago(last.at) +
+    (last.same ? ' (no change)' : ' (' + (last.saved || 0) + ' saved' + (last.dropped ? ', ' + last.dropped + ' dropped for not saying where they came from' : '') + (last.errors && last.errors.length ? ', ' + last.errors.length + ' problems: ' + last.errors[0] : '') + ')') +
     (last.coverage ? ' · ' + Object.keys(last.coverage).map(function (k) { return k + ' ' + last.coverage[k]; }).join(', ') : '');
   el('relayState').textContent = t;
   var act = r.active || [];
@@ -983,7 +995,7 @@ function renderRelay(r) {
     var when = (it.from ? new Date(it.from).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '–' : 'until ') +
       new Date(it.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     return '<div class="note"><span><b>' + esc(it.title) + '</b>' + (act.indexOf(it.about) >= 0 ? ' <span class="pill">now</span>' : '') +
-      (it.detail ? '<br>' + esc(it.detail) : '') + '<br><small>' + esc(when) + ' · importance ' + it.importance + (it.by ? ' · from ' + esc(it.by) : '') +
+      (it.detail ? '<br>' + esc(it.detail) : '') + '<br><small>' + esc(when) + ' · importance ' + it.importance + (it.by ? ' · from ' + esc(it.by) + (it.src ? ' (' + esc(it.src) + ')' : '') : '') +
       '</small></span><button data-about="' + esc(it.about) + '" title="Remove">×</button></div>';
   }).concat((r.notes || []).map(function (n) {
     return '<div class="note"><span>' + esc(n.text) + (n.by ? ' <small>(' + esc(n.by) + ')</small>' : '') + '</span><button data-note="' + esc(n.id) + '" title="Forget">×</button></div>';

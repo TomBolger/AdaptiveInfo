@@ -24,6 +24,7 @@ var mygemini = require('./mygemini');
 var ratings = require('./ratings');
 var staticmap = require('./staticmap');
 var nettest = require('./nettest');
+var net = require('./net');
 var drive = require('./drive');
 var feed = require('./feed');
 var demo = require('./demo');
@@ -376,6 +377,12 @@ function trace(sig) {
   if (S.trace.length > 120) S.trace.shift();
 }
 
+// What OpenStreetMap has at a spot (photon, as the country lookup uses): street, area, a named place.
+function streetAt(p) {
+  return net.getJson('https://photon.komoot.io/reverse?limit=1&lat=' + p.lat.toFixed(4) + '&lon=' + p.lon.toFixed(4), { timeoutMs: 15000 })
+    .then(function (d) { return d.features && d.features[0] && d.features[0].properties || null; });
+}
+
 // ---- context data (maps, agent) -----------------------------------------------------------------
 function contextData() {
   var ctx = S.decision.ctx, s = settings(), jobs = [];
@@ -397,6 +404,7 @@ function contextData() {
   jobs.push(planTrip());
   if (ctx === CTX.DRIVE) jobs.push(pickDriveDest());
   try { maybeFeed(); } catch (e) { feed.note('Could not start: ' + e.message); log('feed: ' + e.message); }
+  if (ctx !== CTX.DRIVE) trips.nameStops(streetAt, now());
   return Promise.all(jobs).then(maybeAgent);
 }
 
@@ -1070,7 +1078,7 @@ function maybePlan(data, cands) {
     (v > 0 ? likes : dislikes).push(lab);
   });
   var kb = knowledge.kb();
-  var aboutMe = notes.all().map(function (n) { return n.text; }).concat((kb.notes || []).map(function (n) { return n.text; }));
+  var aboutMe = notes.all().map(function (n) { return n.text; }).concat((kb.notes || []).map(function (n) { return n.text; }).filter(function (t) { return !notes.vague(t); }));
   if (s.profile) aboutMe.unshift(String(s.profile).slice(0, 400));
   var w = S.weather;
   var input = {
@@ -1315,7 +1323,7 @@ function status() {
     ski: S.ski ? { ski: S.ski.ski, name: S.ski.name } : null,
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
-    agent: { id: agent.provider(), provider: agent.name(), used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
+    agent: { id: agent.provider(), provider: agent.name(), using: agent.using(), used: agent.usage(), left: agent.budgetLeft(), error: S.agent.error || S.planError, cards: S.agent.cards.length },
     mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
     drive: drive.status(), feed: feed.status(),
     plan: S.plan, trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,

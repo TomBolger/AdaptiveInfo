@@ -78,7 +78,7 @@ function guess(o) {
     if (x.n < 2) return;
     var fit = timeFit(x, o.now || Date.now());
     if (!fit) return;
-    consider(x.name || 'Your usual stop', x, x.n * fit / Math.max(1, x.hours.length) * 4 + x.n * 0.2,
+    consider(x.name || (x.near ? 'Your stop near ' + x.near : 'Your usual stop'), x, x.n * fit / Math.max(1, x.hours.length) * 4 + x.n * 0.2,
              'you often drive here around now');
   });
   if (!cands.length) return null;
@@ -87,6 +87,35 @@ function guess(o) {
   if (cands[1] && cands[1].score > cands[0].score * 0.6) return null;
   return cands[0];
 }
+
+// A stop you keep coming back to, with no name, gets the street it is on, looked up once (so the
+// agents know "a stop near Elm St" rather than nothing, and don't make one up). lookup(pos)
+// resolves OpenStreetMap's properties for the spot (photon reverse). One stop a call.
+var LOOK_AGAIN = 30 * 86400000;
+function where(p) {
+  if (!p) return '';
+  var poi = p.name && p.osm_key && !/^(highway|place|boundary|landuse|building)$/.test(p.osm_key) ? p.name : '';
+  var street = p.street || (p.osm_key === 'highway' ? p.name : '');
+  var area = p.district || p.locality || p.city || '';
+  return [poi || street, area].filter(Boolean).join(', ').slice(0, 60);
+}
+function nameStops(lookup, now) {
+  var h = list();
+  var x = h.filter(function (s) { return !s.name && s.n >= 2 && (!s.lookedAt || now - s.lookedAt > LOOK_AGAIN); })[0];
+  if (!x) return Promise.resolve(false);
+  x.lookedAt = now;
+  store.setJson(KEY, h);
+  return lookup({ lat: x.lat, lon: x.lon }).then(function (props) {
+    var near = where(props);
+    if (!near) return false;
+    var again = list(), hit = again.filter(function (s) { return geo.distance(s, x) < 1; })[0];
+    if (!hit) return false;
+    hit.near = near;
+    store.setJson(KEY, again);
+    return true;
+  }, function () { return false; });
+}
+function label(x) { return x.name || (x.near ? 'a stop near ' + x.near : 'unnamed stop'); }
 
 // Places worth asking about, for the agent: your habits and saved places, nearest the way you're
 // going first.
@@ -104,10 +133,10 @@ function candidates(o) {
   if (o.work) add('Work', o.work);
   (o.places || []).forEach(function (p) { if (p.pos) add(p.name, p.pos); });
   list().slice(0, 12).forEach(function (x) {
-    add(x.name || 'unnamed stop', x, { visits: x.n, nearNow: timeFit(x, o.now || Date.now()) > 0 });
+    add(label(x), x, { visits: x.n, nearNow: timeFit(x, o.now || Date.now()) > 0 });
   });
   out.sort(function (a, b) { return (b.ahead ? 1 : 0) - (a.ahead ? 1 : 0) || a.km - b.km; });
   return out.slice(0, 10);
 }
 
-module.exports = { list: list, record: record, name: name, guess: guess, candidates: candidates };
+module.exports = { nameStops: nameStops, where: where, label: label, list: list, record: record, name: name, guess: guess, candidates: candidates };

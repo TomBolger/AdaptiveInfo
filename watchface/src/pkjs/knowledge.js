@@ -13,6 +13,7 @@ var net = require('./net');
 var store = require('./store');
 var mygemini = require('./mygemini');
 var text = require('./text');
+var noteBook = require('./notes');
 
 var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs';
 var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs';
@@ -116,23 +117,40 @@ function localIso(ms) {
          sign + pad(Math.floor(Math.abs(off) / 60)) + ':' + pad(Math.abs(off) % 60);
 }
 
-// Written as you would type it into the Gemini app, which reads your Gmail, Calendar and Keep.
-function question(now, snapshot, have) {
+// Written as you would type it into the Gemini app. One broad question ("check my Gmail, Calendar,
+// Keep...") got answers from memory: Gemini opens an app when the question is about that app. So
+// each pull asks one focused pass, naming its app, and they take turns; the first pull asks all
+// three. Every item says where it was found ("source"): one that can't is dropped, since a fact
+// with no source is the kind a model makes up.
+var PASSES = [
+  { key: 'mail', ask: '@Gmail Search my Gmail from the last two weeks for what matters to me in the next 48 hours: deliveries ' +
+      'and the day they arrive, orders ready to pick up, bills and deadlines, reservations and tickets, appointments and what to ' +
+      'bring, trips, and messages from real people (not newsletters or ads) waiting for my reply.' },
+  { key: 'calendar', ask: '@Google Calendar What is on my calendar today and tomorrow, where each one is, who is coming and what ' +
+      'needs preparing. Then @Google Tasks and @Google Keep: reminders, to-dos and lists due in the next 48 hours.' },
+  { key: 'life', ask: 'From what you know about me (my saved info, our past chats, my recent Google searches if you can see them, ' +
+      'and @Google Maps: the places I go): what I have been into, buying, planning or asking about lately, the places I go ' +
+      'regularly and when, and anything coming up in the next 48 hours that matters to me.' }
+];
+var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive/i;
+
+function question(now, snapshot, have, pass) {
+  pass = pass || PASSES[0];
   var where = snapshot ? [snapshot.place && 'at ' + snapshot.place, snapshot.moving, snapshot.situation].filter(Boolean).join(', ') : '';
-  var known = (have.items || []).slice(0, 12).map(function (it) { return it.about + ' (' + it.title + ')'; });
-  return 'My smartwatch needs to know what matters to me in the next 48 hours. It is now ' + new Date(now).toString().slice(0, 21) +
-    ' (' + localIso(now) + ')' + (where ? '; I am ' + where : '') + '. Check my Gmail, Google Calendar, Keep and Tasks, and use what ' +
-    'you know about me (saved info, our past chats, places I go). List what is coming up or worth knowing: appointments and plans ' +
-    'and what to bring, deliveries, bills and deadlines, travel, reservations, people\'s birthdays, anything time-sensitive. Facts ' +
-    'only, no advice; never account numbers, codes or passwords. Leave out the weather (the watch has its own forecast). ' +
-    text.NO_SEND_OFF + ' ' +
+  var known = (have.items || []).filter(function (it) { return (it.pass || 'mail') === pass.key; }).slice(0, 12)
+    .map(function (it) { return it.about + ' (' + it.title + ')'; });
+  return pass.ask + ' It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ')' + (where ? '; I am ' + where : '') +
+    '. This is for my smartwatch. Only list what you actually found just now, with where you found it in "source" (gmail, calendar, ' +
+    'tasks, keep, maps, chats, saved info, search): never guess, never fill a gap with something likely, never make up a name, ' +
+    'address, time or number. If you found nothing, reply with an empty list. Facts only, no advice; never account numbers, ' +
+    'codes or passwords. Leave out the weather (the watch has its own forecast). ' + text.NO_SEND_OFF + ' ' +
     (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep those that are still true (same "about"), mark finished ones "done": true. ' : '') +
     'Reply with only this JSON and nothing else: {"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, ' +
     'bill:electric>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
-    '"from":"<ISO time it starts to matter, or empty>","until":"<ISO time it stops mattering>",' +
+    '"source":"<where you found it>","from":"<ISO time it starts to matter, or empty>","until":"<ISO time it stops mattering>",' +
     '"time":"<ISO time it happens, when it happens at a set time (a pickup, a delivery window, a reservation), or empty>","importance":<1-5>,' +
-    '"place":"<place name, or empty>","done":false}],"notes":["<a lasting fact about me useful for my watch, e.g. I ski at Crystal ' +
-    'most winter Saturdays>"]}. At most 12 items and 5 notes.';
+    '"place":"<place name exactly as found, or empty>","done":false}],"notes":["<a lasting fact about me you found, useful for my ' +
+    'watch, e.g. I ski at Crystal most winter Saturdays>"]}. At most 12 items and 5 notes.';
 }
 
 function extract(text) {
@@ -148,13 +166,14 @@ function slug(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9:._-]+/
 
 // Gemini's answer merged into what it said before: items by `about` (an item it leaves out stays
 // until its window closes; "done" ends it), notes added once.
-function merge(prev, o, now) {
+function merge(prev, o, now, pass) {
   var items = {}, retired = prev.retired || {};
   Object.keys(retired).forEach(function (k) { if (retired[k] < now) delete retired[k]; });
   (prev.items || []).forEach(function (it) { if (it.until >= now) items[it.about] = it; });
-  var saved = 0;
+  var saved = 0, dropped = 0;
   ((o && o.items) || []).slice(0, 20).forEach(function (x) {
     if (!x || !x.title || text.sendsOff(x.title, x.detail)) return;
+    if (pass && !(x.done === true) && !SOURCES.test(String(x.source || ''))) { dropped++; return; }
     var about = slug(x.about) || 'note:' + slug(x.title);
     if (about.indexOf(':') < 0) about = 'note:' + about;
     if (x.done === true) { delete items[about]; return; }
@@ -165,18 +184,18 @@ function merge(prev, o, now) {
     var imp = Math.round(Number(x.importance) || 3);
     items[about] = { about: about, title: clip(x.title, 60), detail: clip(x.detail, 200), why: clip(x.why, 120),
                      from: from, until: until, time: time, importance: Math.max(1, Math.min(5, imp)), place: clip(x.place, 80),
-                     source: 'gemini', by: 'Gemini', at: now };
+                     source: 'gemini', by: 'Gemini', at: now, pass: pass || '', src: clip(x.source, 30) };
     saved++;
   });
   var notes = (prev.notes || []).slice();
   ((o && o.notes) || []).slice(0, 5).forEach(function (n) {
     var t = clip(typeof n === 'string' ? n : n && n.text, 200);
-    if (!t || notes.some(function (m) { return m.text.toLowerCase() === t.toLowerCase(); })) return;
+    if (!t || noteBook.vague(t) || notes.some(function (m) { return m.text.toLowerCase() === t.toLowerCase(); })) return;
     notes.push({ id: 'g' + now.toString(36) + notes.length, text: t, by: 'Gemini', at: now });
   });
   var list = Object.keys(items).map(function (k) { return items[k]; })
     .sort(function (a, b) { return b.importance - a.importance || a.until - b.until; }).slice(0, 40);
-  return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now }, saved: saved };
+  return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now, pass: prev.pass || 0 }, saved: saved, dropped: dropped };
 }
 
 function logGem(entry) {
@@ -198,19 +217,35 @@ function pullGemini(screen, snapshot, force) {
   }
   gst.busy = true;
   gst.situation = where;
-  return mygemini.ask(question(now, snapshot, have)).then(function (r) {
-    var o = extract(r.text);
-    if (!o) throw new Error('Gemini\'s answer had no list I could read');
-    var m = merge(have, o, Date.now());
-    store.setJson(GEM_KB, m.kb);
-    gst.error = null;
-    logGem({ by: 'Gemini', at: Date.now(), saved: m.saved, items: m.kb.items.length });
-    return true;
-  }).catch(function (e) {
-    gst.error = e.message;
-    logGem({ by: 'Gemini', at: Date.now(), error: e.message, errors: [e.message] });
-    return false;
-  }).then(function (changed) { gst.busy = false; return changed; });
+  // The first pull asks every pass, one after another; after that one pass a pull, in turn.
+  var first = !have.at, order = first ? PASSES.map(function (p, i) { return i; }) : [(have.pass || 0) % PASSES.length];
+  var changed = false, errors = [];
+  var chain = Promise.resolve();
+  order.forEach(function (i) {
+    chain = chain.then(function () {
+      var pass = PASSES[i], kbNow = store.getJson(GEM_KB, EMPTY);
+      return mygemini.ask(question(now, snapshot, kbNow, pass)).then(function (r) {
+        var o = extract(r.text);
+        if (!o) throw new Error('Gemini\'s answer had no list I could read');
+        var m = merge(kbNow, o, Date.now(), pass.key);
+        m.kb.pass = (i + 1) % PASSES.length;
+        store.setJson(GEM_KB, m.kb);
+        changed = true;
+        logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length });
+      }).catch(function (e) {
+        errors.push(e.message);
+        var k = store.getJson(GEM_KB, EMPTY);
+        k.pass = (i + 1) % PASSES.length;   // a pass that fails doesn't block the others
+        store.setJson(GEM_KB, k);
+        logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), error: e.message, errors: [e.message] });
+      });
+    });
+  });
+  return chain.then(function () {
+    gst.error = errors.length && !changed ? errors[0] : null;
+    gst.busy = false;
+    return changed;
+  });
 }
 
 // Items whose window is open now, most important first.
@@ -243,4 +278,4 @@ function status() {
 
 module.exports = { sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
                    forget: forget, retire: retire, wipe: wipe, status: status, on: on, source: source, _norm: norm,
-                   _merge: merge, _question: question, _extract: extract };
+                   _merge: merge, _question: question, PASSES: PASSES, _extract: extract };

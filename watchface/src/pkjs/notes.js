@@ -6,11 +6,16 @@ var store = require('./store');
 var KEY = 'ai.notes';
 var MAX = 30;
 
-function all() { return store.getJson(KEY, []); }
+// A note that names nothing ("a frequent stop at an unnamed location") teaches nothing, and an agent
+// asked about it fills the gap with something made up. Never kept.
+var VAGUE = /\b(unnamed|unknown|unidentified|unspecified|undisclosed|some|a certain)\s+(location|place|spot|address|stop|area)\b/i;
+function vague(text) { return VAGUE.test(String(text || '')); }
+
+function all() { return store.getJson(KEY, []).filter(function (n) { return !vague(n.text); }); }
 
 function add(text) {
   text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 160);
-  if (!text) return null;
+  if (!text || vague(text)) return null;
   var list = all().filter(function (n) { return n.text.toLowerCase() !== text.toLowerCase(); });
   list.unshift({ text: text, at: Date.now() });
   store.setJson(KEY, list.slice(0, MAX));
@@ -43,4 +48,4 @@ function prompt() {
   return out;
 }
 
-module.exports = { all: all, add: add, remove: remove, prompt: prompt };
+module.exports = { vague: vague, all: all, add: add, remove: remove, prompt: prompt };

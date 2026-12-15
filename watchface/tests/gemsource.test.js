@@ -72,24 +72,30 @@ test('merge: keeps what is still open, ends what is done, clamps windows and add
 test('pulls on its interval, not every beat; asking for new cards pulls now', async () => {
   reset();
   store.set({ myGemini: true, checkinMin: 30 });
-  answer = '{"items":[{"about":"package:rei","title":"REI package arrives","detail":"Signature needed","until":"' +
+  answer = '{"items":[{"about":"package:rei","title":"REI package arrives","detail":"Signature needed","source":"gmail","until":"' +
     new Date(Date.now() + 6 * H).toISOString() + '","importance":4}],"notes":["Works from home on Fridays"]}';
   assert.equal(await K.sync(null, { place: 'Home', situation: 'Home' }, false), true);
+  assert.equal(asked.length, 3, 'the first pull asks every pass');
+  assert.match(asked[0], /^@Gmail /);
+  assert.match(asked[1], /^@Google Calendar /);
+  assert.match(asked[2], /@Google Maps/);
+  asked = [];
   assert.equal(K.kb().items[0].title, 'REI package arrives');
   assert.equal(K.kb().notes[0].text, 'Works from home on Fridays');
   assert.equal(K.status().source, 'gemini');
   assert.equal(K.status().syncs[0].by, 'Gemini');
   assert.equal(await K.sync(null, { place: 'Home', situation: 'Home' }, false), false, 'too soon');
-  assert.equal(asked.length, 1);
+  assert.equal(asked.length, 0);
   assert.equal(await K.sync(null, { place: 'Home', situation: 'Home' }, true), true, 'forced');
-  assert.equal(asked.length, 2);
-  assert.match(asked[1], /package:rei/, 'the second question lists what it said before');
+  assert.equal(asked.length, 1, 'after the first pull, one pass at a time');
+  assert.match(asked[0], /^@Gmail /, 'the passes take turns');
+  assert.match(asked[0], /package:rei/, 'it lists what that pass said before');
 });
 
 test('a removed item stays removed when Gemini says it again', async () => {
   reset();
   store.set({ myGemini: true });
-  answer = '{"items":[{"about":"promo:sale","title":"Sale ends","importance":2}]}';
+  answer = '{"items":[{"about":"promo:sale","title":"Sale ends","importance":2,"source":"gmail"}]}';
   await K.sync(null, null, true);
   await K.retire('promo:sale');
   assert.equal(K.kb().items.length, 0);
@@ -104,5 +110,27 @@ test('an answer it can\'t read is logged, and it waits before asking again', asy
   assert.equal(await K.sync(null, null, false), false);
   assert.match(K.status().error, /no list/);
   assert.equal(await K.sync(null, null, false), false);
-  assert.equal(asked.length, 1, 'no retry straight away');
+  assert.equal(asked.length, 3, 'each pass asked once, no retry straight away');
+});
+
+test('an item that cannot say where it was found is dropped; vague notes are never kept', () => {
+  const now = Date.now();
+  const m = K._merge({ items: [], notes: [] }, { items: [
+    { about: 'place:maple', title: 'Stop at 123 Maple St', importance: 3 },
+    { about: 'package:rei', title: 'REI package', source: 'Gmail', importance: 3 },
+    { about: 'event:x', title: 'X', source: 'my imagination', importance: 3 }
+  ], notes: ['Frequent evening stop at unnamed location', 'Skis Crystal most Saturdays'] }, now, 'mail');
+  assert.deepEqual(m.kb.items.map((i) => i.about), ['package:rei']);
+  assert.equal(m.kb.items[0].src, 'Gmail');
+  assert.equal(m.dropped, 2);
+  assert.deepEqual(m.kb.notes.map((n) => n.text), ['Skis Crystal most Saturdays']);
+});
+
+test('every pass asks for sources and forbids guesses', () => {
+  K.PASSES.forEach((p) => {
+    const q = K._question(Date.now(), null, { items: [] }, p);
+    assert.match(q, /"source"/);
+    assert.match(q, /never guess/);
+    assert.match(q, /never make up a name, address/);
+  });
 });

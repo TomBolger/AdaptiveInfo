@@ -111,3 +111,23 @@ test('ChatGPT: Responses API, web search, function call round trip', async () =>
   await agent.turn('sys', contents, [], {});
   assert.deepEqual(sent[2].body.input, [{ role: 'user', content: 'plan' }].concat(out, [{ type: 'function_call_output', call_id: 'call_1', output: '{"status":"ok"}' }]));
 });
+
+test('Gemini: the newest full Flash model, never Lite; settings saved with the old Lite default move to it once', () => {
+  assert.equal(agent.pickGemini(['gemini-3.1-flash-lite', 'gemini-3.1-flash', 'gemini-3.1-pro', 'gemini-2.5-flash', 'gemini-3.1-flash-image']), 'gemini-3.1-flash');
+  assert.equal(agent.pickGemini([{ id: 'gemini-3.5-flash-preview-11-2026' }, { id: 'gemini-3.5-flash' }, { id: 'gemini-3.1-flash' }]), 'gemini-3.5-flash');
+  assert.equal(agent.pickGemini(['gemini-3.1-flash-lite']), null);
+  const path = require.resolve('../src/pkjs/store');
+  const keep = localStorage.getItem('ai.settings.v1');
+  const fresh = () => { delete require.cache[path]; return require('../src/pkjs/store').get(); };
+  try {
+    localStorage.setItem('ai.settings.v1', JSON.stringify({ geminiModel: 'gemini-3.1-flash-lite', geminiKey: 'k' }));
+    assert.equal(fresh().geminiModel, '', 'old default becomes automatic');
+    localStorage.setItem('ai.settings.v1', JSON.stringify({ geminiModel: 'gemini-3.1-flash-lite', modelsV: 2 }));
+    assert.equal(fresh().geminiModel, 'gemini-3.1-flash-lite', 'chosen after v2: kept');
+    localStorage.setItem('ai.settings.v1', JSON.stringify({ geminiModel: 'gemini-3.1-pro' }));
+    assert.equal(fresh().geminiModel, 'gemini-3.1-pro', 'a model you picked: kept');
+  } finally {
+    if (keep) localStorage.setItem('ai.settings.v1', keep); else delete localStorage._d['ai.settings.v1'];
+    delete require.cache[path]; require.cache[path] = { id: path, filename: path, loaded: true, exports: store };
+  }
+});

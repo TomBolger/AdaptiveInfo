@@ -39,7 +39,8 @@ var DEFAULTS = {
   workEnd: 18,
   contexts: { desk: true, run: true, walk: true, drive: true, ski: true, venue: true, sleep: true },
   geminiKey: '',
-  geminiModel: 'gemini-3.1-flash-lite',
+  geminiModel: '',         // '' = the newest full Flash your key offers (agent.js geminiModel)
+  modelsV: 2,              // settings saved before v2 hold the old default, Flash-Lite: see load()
   agentProvider: 'auto',   // auto | mygemini | gemini | claude | openai: who checks in and writes the cards
   checkinMin: 30,          // minutes between the agent's check-ins; the rules run the face in between
   claudeKey: '',
@@ -75,6 +76,9 @@ function load() {
   try {
     var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
     if (saved.theme === 'dark' && !saved.bgColor) saved.bgColor = '#000000';
+    // Before v2 every saved settings held the default 'gemini-3.1-flash-lite', Google's smallest model,
+    // which wrote weak cards and made things up. That default becomes automatic once.
+    if ((saved.modelsV || 0) < 2) { if (saved.geminiModel === 'gemini-3.1-flash-lite') saved.geminiModel = ''; saved.modelsV = 2; }
     Object.keys(saved).forEach(function (k) {
       if (k === 'contexts') Object.keys(saved.contexts || {}).forEach(function (c) { s.contexts[c] = saved.contexts[c]; });
       else s[k] = saved[k];

@@ -266,6 +266,8 @@ function chatSystem(sc) {
     'from my plan, my calendar, my habits and the way I am going, and shows just the map when unsure.',
     'You change the face with your tools. Use them when I ask for a change or when my words clearly call for one, then say in one short sentence what you changed.',
     'Answer questions about the face honestly from this description. Keep every reply to 1-3 short sentences, plain text, no markdown.',
+    'Facts about me come only from what is written below and from your tools. You cannot read my email, my location history or my searches.',
+    'Never make up an address, a name, a time, a number or a place: if it is not below, say you don\'t know, and say what the face does know (for a stop, the street it is near).',
     'Card types: ' + types.join('; ') + '.',
     'What the face shows now and what you know about me:',
     describe(sc)
