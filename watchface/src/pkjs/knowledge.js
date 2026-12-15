@@ -15,6 +15,7 @@
 
 var net = require('./net');
 var store = require('./store');
+var rules = require('./rules');
 var mygemini = require('./mygemini');
 var text = require('./text');
 var noteBook = require('./notes');
@@ -67,7 +68,16 @@ function post(op, body) {
 }
 
 var EMPTY = { rev: null, items: [], notes: [] };
+// What the face knows, without what your rules (rules.js) take out.
+// (Items kept from before a question was held to its own scope go too.)
 function kb() {
+  var k = kbAll();
+  if (!k.items || !k.items.length) return k;
+  var items = k.items.filter(function (it) { return !it.pass || it.source !== 'gemini' || fits(it.pass, it.about, it.src); });
+  if (rules.list().length) items = rules.items(items, Date.now());
+  return items.length === k.items.length ? k : Object.assign({}, k, { items: items });
+}
+function kbAll() {
   var src = source();
   if (src === 'relay') return store.getJson(KB, EMPTY);
   if (src !== 'gemini') return EMPTY;
@@ -234,6 +244,15 @@ var PASSES = [
       'addresses; be specific (names, dishes, titles, times); never generic advice anyone could get (take a walk, drink water).' }
 ];
 var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive|phone|web/i;
+// Each question gives only what it asked about, from where it asked: the email question's items come
+// from email, the calendar question's from the calendar, tasks or Keep, and the interests question's
+// are ideas (from chats, saved info, searches, Maps). An item outside that, like a pickup "from the
+// calendar" out of the interests question, was put together from what Gemini remembers, not found.
+var FIT = { mail: /gmail|email|mail/i, calendar: /calendar|tasks?|keep/i, life: /chat|saved|search|youtube|maps|photos|web|drive|memory|interest/i };
+function fits(pass, about, src) {
+  if (pass === 'life' && !/^idea:/.test(about)) return false;
+  return !FIT[pass] || FIT[pass].test(String(src || ''));
+}
 var PACE = { often: 0.67, normal: 1, light: 2 };
 var RETRY_MIN = 10, MOVED_MIN = 10, STUCK_MS = 6 * 60000;
 
@@ -328,9 +347,18 @@ function question(now, snapshot, have, pass, prose) {
     'up a name, address, time or number. If you found nothing, reply with an empty list. Facts only, no advice; never account numbers, ' +
     'codes or passwords. Leave out the weather (the watch has its own forecast). ' + text.NO_SEND_OFF + ' ' +
     (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep those that are still true (same "about"), mark finished ones "done": true. ' : '') +
+    standing() +
     (prose ? 'Reply as a plain list, one line per thing: what it is, when (date and time), where, and which app or chat you ' +
              'found it in' + (pass.key === 'trips' ? ', and when to leave' : '') + '. At most 12 lines, nothing else.'
            : 'Reply with only this JSON and nothing else: ' + SHAPE + '. At most 12 items and 5 notes.');
+}
+
+// Your rules (rules.js), so it doesn't list what you've said not to show. The face takes those out
+// anyway; this keeps them from crowding out what you do want.
+function standing() {
+  var l = rules.lines();
+  return (l.length ? 'Never list these, I have said so: ' + l.join(' ') + ' ' : '') +
+    'A routine with exceptions ("weekdays except Tuesdays") does not happen on its exception days: check today\'s day before listing one. ';
 }
 
 // The API model's question for a pass, with what the phone knows.
@@ -377,6 +405,7 @@ function merge(prev, o, now, pass, by) {
     if (!x || !x.title || text.sendsOff(x.title, x.detail)) return;
     if (pass && !(x.done === true) && !SOURCES.test(String(x.source || ''))) { dropped++; return; }
     var about = slug(x.about) || 'note:' + slug(x.title);
+    if (pass && !(x.done === true) && !fits(pass, about, x.source)) { dropped++; return; }
     if (about.indexOf(':') < 0) about = 'note:' + about;
     if (x.done === true) { delete items[about]; return; }
     if (retired[about]) return;
@@ -470,7 +499,7 @@ function googleAsk(pass, now, have) {
     var known = (have.items || []).filter(function (it) { return it.pass === pass.key; }).slice(0, 12).map(function (it) { return it.about + ' (' + it.title + ')'; });
     var q = 'It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ').\n' +
             (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep the same "about" for the same thing; mark finished ones "done": true.\n' : '') +
-            '\n' + data;
+            standing() + '\n' + data;
     if (agent.ready()) {
       gst.step = 'making a list from your ' + (pass.key === 'mail' ? 'mail' : 'calendar and tasks');
       return agent.ask(GOOGLE_SYSTEM, q, { maxTokens: 2500 });

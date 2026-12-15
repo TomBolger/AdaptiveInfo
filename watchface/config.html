@@ -186,6 +186,7 @@ select.pw { max-width: 48%; }
       <summary>What it remembers about you <span class="hint" id="notesCount"></span></summary>
       <p class="hint">Learned from your answers. Every AI call that picks or writes cards reads these.</p>
       <div id="notes"></div>
+      <div id="rulesBox"></div>
       <div id="hiddenRow"></div>
     </details>
   </div>
@@ -990,6 +991,17 @@ function renderHistory(list) {
     el('hist').appendChild(row);
   });
 }
+// Rules: lasting corrections the face enforces itself ("No cards about zoe pickup on Tuesdays").
+function renderRules(list) {
+  list = list || [];
+  el('rulesBox').innerHTML = list.length ? '<p class="hint"><b>Rules</b> (the face enforces these itself):</p>' : '';
+  list.forEach(function (r) {
+    var row = document.createElement('div'); row.className = 'note';
+    row.innerHTML = '<span>' + esc(r.text) + '</span><button aria-label="Remove">✕</button>';
+    row.querySelector('button').onclick = function () { Pebble.sendMessage('pkjs', { type: 'unrule', id: r.id }).then(function (x) { renderRules(x.rules); }); };
+    el('rulesBox').appendChild(row);
+  });
+}
 function renderNotes(list, hidden) {
   el('notesCount').textContent = list && list.length ? '(' + list.length + ')' : '';
   el('notes').innerHTML = list && list.length ? '' : '<p class="hint">Nothing yet.</p>';
@@ -1006,7 +1018,7 @@ function renderNotes(list, hidden) {
 }
 function loadChats() {
   return Pebble.sendMessage('pkjs', { type: 'chats' }).then(function (r) {
-    renderHistory(r.chats); renderNotes(r.notes, r.hidden);
+    renderHistory(r.chats); renderNotes(r.notes, r.hidden); renderRules(r.rules);
     if (!chatBusy && chatId) showChat(chatList.filter(function (c) { return c.id === chatId; })[0]);
     else if (!chatBusy && !viewing) showChat(null);
   });

@@ -31,6 +31,7 @@ var demo = require('./demo');
 var sender = require('./sender');
 var busy = require('./busy');
 var stats = require('./stats');
+var rules = require('./rules');
 var fetchers = require('./fetchers');
 var signals = require('./signals');
 var countries = require('./countries');
@@ -921,6 +922,8 @@ function act(a, cards) {
     return label(k) + (at !== k ? ' as ' + a.shape : '') + ': score ' + v + (v >= ratings.MAX ? ' (pinned' + (at !== k ? ' in that shape' : '') + ')' : v <= -ratings.MAX ? (at !== k ? ' (never that shape)' : ' (never shown)') : '') + '.';
   }
   if (a.remember) { var t = notes.add(a.remember); return t ? 'Noted: ' + t : ''; }
+  if (a.block) { var rb = rules.add(a.block.words, a.block.days); if (rb) { S.plan2 && (S.plan2.why = { previous: screenNow() }); render(); } return rb ? 'Rule: ' + rb : ''; }
+  if (a.unblock != null) { var gone0 = rules.remove(a.unblock); if (gone0) render(); return gone0 ? 'Removed ' + gone0 + ' rule' + (gone0 > 1 ? 's' : '') + '.' : 'No rule matched.'; }
   if (a.forget != null) { var gone = notes.remove(a.forget); return gone ? 'Forgot ' + gone + ' note' + (gone > 1 ? 's' : '') + '.' : 'No note matched.'; }
   if (a.place) {
     var nm = String(a.place.name || '').replace(/[:|\n]/g, ' ').trim().slice(0, 30), ad = String(a.place.address || '').replace(/\n/g, ' ').trim().slice(0, 120);
@@ -1163,6 +1166,7 @@ function maybePlan(data, cands) {
   var aboutMe = notes.all().map(function (n) { return n.text; }).concat((kb.notes || []).map(function (n) { return n.text; }).filter(function (t) { return !notes.vague(t); }))
     .concat(knowledge.backgroundLines(kb, t, calendar.all()));   // what's further off: to know, not to show
   if (s.profile) aboutMe.unshift(String(s.profile).slice(0, 400));
+  aboutMe = rules.lines().concat(aboutMe);   // your rules first: the face enforces them, and the plan shouldn't fight them
   var w = S.weather;
   var input = {
     now: t, cands: cands, about: aboutMe.slice(0, 30), likes: likes.slice(0, 12), dislikes: dislikes.slice(0, 12),
@@ -1549,7 +1553,12 @@ if (typeof Pebble !== 'undefined') {
           e.respond({ job: S.chatJob || null, chats: chats.all(), notes: notes.all() });
           return;
         case 'chats':
-          e.respond({ chats: chats.all(), notes: notes.all(), hidden: hiddenNow().concat(readNow().map(function (x) { return { title: x.title, until: x.until }; })) });
+          e.respond({ chats: chats.all(), notes: notes.all(), rules: rules.list().map(function (r) { return { id: r.id, text: rules.describe(r) }; }), hidden: hiddenNow().concat(readNow().map(function (x) { return { title: x.title, until: x.until }; })) });
+          return;
+        case 'unrule':
+          rules.remove(String(m.id || ''));
+          render();
+          e.respond({ rules: rules.list().map(function (r) { return { id: r.id, text: rules.describe(r) }; }) });
           return;
         case 'forgetNote':
           notes.remove(Number(m.index) || String(m.text || ''));

@@ -37,8 +37,10 @@ test('each pass asks at its own pace: email often, ideas rarely, trips often bef
 
 test('an answer is merged: trips keep when to leave, ideas replace last time\'s ideas', () => {
   const now = at(12);
-  const first = K._merge({}, { items: [
-    { about: 'trip:school-pickup', title: 'Zoe pickup', place: 'Wilson Elementary', time: '2026-12-10T15:15', leave: '2026-12-10T14:55', source: 'maps' },
+  const trips = K._merge({}, { items: [
+    { about: 'trip:school-pickup', title: 'Zoe pickup', place: 'Wilson Elementary', time: '2026-12-10T15:15', leave: '2026-12-10T14:55', source: 'maps' }
+  ] }, now, 'trips');
+  const first = K._merge(trips.kb, { items: [
     { about: 'idea:recipe', title: 'Miso salmon', detail: 'You have salmon.', source: 'chats', importance: 3, icon: 'fork' }
   ] }, now, 'life');
   const trip = first.kb.items.find(i => i.about === 'trip:school-pickup');
@@ -56,11 +58,11 @@ test('the same thing found by two questions is kept once, the newest telling; tw
   const a = K._merge({}, { items: [
     { about: 'project:pebbleos-ns', title: 'PebbleOS-NS Build Failed', source: 'gmail' },
     { about: 'event:zoe-pickup-mon', title: 'Zoe Pickup', time: '2026-12-10T15:15', source: 'calendar' }
-  ], notes: ['Weekly board game session at Bellwether Brewing on Fridays at 5:30 PM'] }, now, 'mail');
+  ], notes: ['Weekly board game session at Bellwether Brewing on Fridays at 5:30 PM'] }, now, 'trips');
   const b = K._merge(a.kb, { items: [
     { about: 'alert:pebbleos-build', title: 'PebbleOS-NS build failed', source: 'gmail' },
     { about: 'event:zoe-pickup-tue', title: 'Zoe Pickup', time: '2026-12-11T15:15', source: 'calendar' }
-  ], notes: ['Recurring weekly board game sessions start at 5:30 PM on Fridays at Bellwether Brewing (2019 N Monroe St).'] }, now + 1000, 'life');
+  ], notes: ['Recurring weekly board game sessions start at 5:30 PM on Fridays at Bellwether Brewing (2019 N Monroe St).'] }, now + 1000, 'trips');
   assert.deepEqual(b.kb.items.map(i => i.about).sort(), ['alert:pebbleos-build', 'event:zoe-pickup-mon', 'event:zoe-pickup-tue']);
   assert.equal(b.kb.notes.length, 1);
   assert.match(b.kb.notes[0].text, /Monroe/);
@@ -166,4 +168,28 @@ test('Check in now asks every pass, shows each step, and never stays stuck', asy
     K._stuckMs(6 * 60000);
     store.set({ myGemini: false });
   }
+});
+
+test('each question gives only what it asked about: a pickup "from the calendar" out of the interests question is dropped', () => {
+  const now = at(12);
+  const r = K._merge({}, { items: [
+    { about: 'trip:school-pickup', title: 'Zoe Pickup', place: 'Roosevelt Elementary', time: '2026-12-15T17:15', source: 'calendar' },
+    { about: 'idea:recipe', title: 'Miso salmon', detail: 'You have salmon.', source: 'chats' }
+  ] }, now, 'life');
+  assert.deepEqual(r.kb.items.map(i => i.about), ['idea:recipe']);
+  assert.equal(r.dropped, 1);
+  const m = K._merge({}, { items: [
+    { about: 'event:dentist', title: 'Dentist', time: '2026-12-15T16:00', source: 'calendar' },
+    { about: 'package:rei', title: 'REI package', source: 'gmail' }
+  ] }, now, 'mail');
+  assert.deepEqual(m.kb.items.map(i => i.about), ['package:rei'], 'the email question doesn\'t answer for the calendar');
+});
+
+test('an out-of-scope item kept from before (the interests question\'s pickup) no longer shows', () => {
+  localStorage._d = {};
+  store.set({ myGemini: true });
+  store.setJson('ai.gem.kb', { rev: 'g1', at: Date.now(), notes: [], items: [
+    { about: 'trip:school-pickup', title: 'Zoe Pickup', source: 'gemini', pass: 'life', src: 'calendar', until: Date.now() + 3600000, importance: 5 },
+    { about: 'idea:recipe', title: 'Miso salmon', source: 'gemini', pass: 'life', src: 'chats', until: Date.now() + 3600000, importance: 3 }] });
+  assert.deepEqual(K.kb().items.map(i => i.about), ['idea:recipe']);
 });

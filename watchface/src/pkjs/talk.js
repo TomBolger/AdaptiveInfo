@@ -246,6 +246,13 @@ var TOOLS = [
     parameters: { type: 'OBJECT', properties: { fact: { type: 'STRING' } }, required: ['fact'] } },
   { name: 'forget', description: 'Forget the notes that contain these words.',
     parameters: { type: 'OBJECT', properties: { words: { type: 'STRING' } }, required: ['words'] } },
+  { name: 'block_cards', description: 'A lasting rule the face enforces itself: never show cards, calendar events or trips about these words, ' +
+      'on these weekdays (or every day). Use it whenever I say something wrong keeps showing up or a routine has exceptions ("I don\'t pick up ' +
+      'Zoe on Tuesdays" → words "Zoe pickup", days ["Tuesday"]). Stronger than a note: notes can be missed.',
+    parameters: { type: 'OBJECT', properties: { words: { type: 'STRING', description: 'The few words such cards share, e.g. "Zoe pickup"' },
+      days: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Weekday names; empty for every day' } }, required: ['words'] } },
+  { name: 'unblock_cards', description: 'Remove the rules that contain these words.',
+    parameters: { type: 'OBJECT', properties: { words: { type: 'STRING' } }, required: ['words'] } },
   { name: 'hide_card', description: 'Take a card off the screen for a while: by its number on screen, or a card type key.',
     parameters: { type: 'OBJECT', properties: { card: { type: 'INTEGER' }, key: { type: 'STRING' }, minutes: { type: 'INTEGER' } }, required: ['minutes'] } },
   { name: 'set_destination', description: 'Route the drive (now, or my next drive within 2 hours) to a place: a name from my places or an address. Empty place: no route, just the map.',
@@ -272,6 +279,7 @@ function chatSystem(sc) {
     'my score for each type of card (-10 never, +10 pinned) shifts that, and the most useful fill the screen. While driving it guesses my destination',
     'from my plan, my calendar, my habits and the way I am going, and shows just the map when unsure.',
     'You change the face with your tools. Use them when I ask for a change or when my words clearly call for one, then say in one short sentence what you changed.',
+    'When I correct something that showed up wrongly, fix it for good with block_cards (and hide_card for what is on screen now), not only a note.',
     'Answer questions about the face honestly from this description. Keep every reply to 1-3 short sentences, plain text, no markdown.',
     'Facts about me come only from what is written below and from your tools. You cannot read my email, my location history or my searches.',
     'Never make up an address, a name, a time, a number or a place: if it is not below, say you don\'t know, and say what the face does know (for a stop, the street it is near).',
@@ -286,6 +294,8 @@ function toolAction(name, a) {
   switch (name) {
     case 'set_card_score': return { score: String(a.key || ''), value: Number(a.score), shape: /^[12]x[1-4]$/.test(String(a.shape || '')) ? String(a.shape) : '' };
     case 'remember': return { remember: a.fact };
+    case 'block_cards': return { block: { words: String(a.words || ''), days: a.days || [] } };
+    case 'unblock_cards': return { unblock: String(a.words || '') };
     case 'forget': return { forget: a.words };
     case 'hide_card': return a.key ? { hideKey: String(a.key), minutes: a.minutes } : { hide: Number(a.card), minutes: a.minutes };
     case 'set_destination': return { go: a.place ? String(a.place) : null, address: true };
@@ -318,7 +328,7 @@ function chat(text, opts) {
   var system = chatSystem(env.screen()), did = [];
   function step(n) {
     return agent.turn(system, contents, TOOLS, { quick: !!opts.quick, maxTokens: 900 }).then(function (c) {
-      contents.push(c);
+      contents.push({ role: c.role, parts: c.parts });
       var calls = (c.parts || []).filter(function (p) { return p.functionCall; });
       if (!calls.length || n >= 4) return agent.textOf(c.parts).trim() || (did.length ? did.join(' ') : 'Done.');
       var results = calls.map(function (p) {
@@ -352,5 +362,5 @@ function status() {
   return prepared ? { source: prepared.source, error: prepared.error || null, at: prepared.at } : null;
 }
 
-module.exports = { init: init, prepare: prepare, begin: begin, answer: answer, cancel: cancel, chat: chat, voice: voice,
+module.exports = { _toolAction: toolAction, init: init, prepare: prepare, begin: begin, answer: answer, cancel: cancel, chat: chat, voice: voice,
                    status: status, describe: describe, ruleTree: ruleTree, withEvent: withEvent, clean: clean, TREE_SYSTEM: TREE_SYSTEM };

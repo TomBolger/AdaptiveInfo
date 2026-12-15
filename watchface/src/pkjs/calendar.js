@@ -1,6 +1,7 @@
 // Calendar from the Pebble app's built-in calendar/event plugin source (phone calendars: Google,
 // iCloud, Outlook... whatever the phone syncs). Needs the Calendar permission.
 
+var rules = require('./rules');
 var events = [];
 var listeners = [];
 var sub = null;
@@ -54,8 +55,9 @@ function start() {
   return true;
 }
 
+// Your rules (rules.js) take out events you've said not to show ("no Zoe pickup on Tuesdays").
 function upcoming(now, horizonMs) {
-  return events.filter(function (e) {
+  return rules.events(events).filter(function (e) {
     return !e.allDay && e.end > now && e.start < now + (horizonMs || 86400000);
   });
 }
@@ -64,7 +66,7 @@ module.exports = {
   start: start,
   onChange: function (f) { listeners.push(f); },
   upcoming: upcoming,
-  all: function () { return events; },
+  all: function () { return rules.events(events); },
   _setForTest: function (list) { events = list; },
   parse: parse
 };

@@ -186,13 +186,13 @@ test('a dropped connection gets one more try straight away', async () => {
   store.set({ myGemini: true });
   let n = 0;
   const keep = mygemini.ask;
-  mygemini.ask = (q) => { n++; asked.push(q); return n === 1 ? Promise.reject(new Error('The connection dropped while Gemini was answering (it will try again).')) : Promise.resolve({ text: '{"items":[{"about":"bill:power","title":"Power bill","source":"gmail","importance":3}]}' }); };
+  mygemini.ask = (q) => { n++; asked.push(q); return n === 1 ? Promise.reject(new Error('The connection dropped while Gemini was answering (it will try again).')) : Promise.resolve({ text: '{"items":[{"about":"idea:board-games","title":"Bellwether board games","source":"chats","importance":3}]}' }); };
   try {
     const t = Date.now();
     store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: t - 2 * H, last: { mail: t, calendar: t, trips: t, life: t } });
     assert.equal(await K.sync(null, null, true), true);
     assert.equal(n, 2);
-    assert.equal(K.kb().items[0].about, 'bill:power');
+    assert.equal(K.kb().items[0].about, 'idea:board-games');
   } finally { mygemini.ask = keep; }
 });
 
@@ -212,8 +212,8 @@ test('when making the list fails, Gemini\'s answer is kept and the next pull use
   const keep = agent.ask;
   let tries = 0;
   agent.ask = () => { tries++; return tries === 1 ? Promise.reject(new Error('network error https://generativelanguage.googleapis.com/x (after 10.3 s, nothing in)'))
-                                                   : Promise.resolve({ items: [{ about: 'package:rei', title: 'REI package', source: 'gmail', importance: 3 }] }); };
-  answer = '- REI package arrives today 2-6pm, found in Gmail';
+                                                   : Promise.resolve({ items: [{ about: 'idea:recipe', title: 'Miso salmon', source: 'chats', importance: 3 }] }); };
+  answer = '- Miso salmon tonight, from our chats';
   try {
     const t = Date.now();
     store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: t - 2 * H, last: { mail: t, calendar: t, trips: t, life: t } });
@@ -222,7 +222,7 @@ test('when making the list fails, Gemini\'s answer is kept and the next pull use
     assert.equal(store.getJson('ai.gem.held').pass, 'life', 'its answer is kept for the next try');
     assert.equal(await K.sync(null, null, true), true);
     assert.equal(asked.length, 1, 'Gemini not asked again');
-    assert.equal(K.kb().items[0].about, 'package:rei');
+    assert.equal(K.kb().items[0].about, 'idea:recipe');
     assert.equal(K.status().syncs[0].seen.held, true);
     assert.equal(store.getJson('ai.gem.held', 'x'), null, 'used up');
   } finally { agent.ask = keep; store.set({ geminiKey: '' }); }

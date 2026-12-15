@@ -173,7 +173,8 @@ function gemini(system, contents, declarations, opts) {
   var s = store.get(), model = geminiModel();
   var body = {
     systemInstruction: { parts: [{ text: system }] },
-    contents: contents,
+    // Only what Gemini takes: a turn handed back from an earlier answer also carries `finish`.
+    contents: contents.map(function (c) { return { role: c.role, parts: c.parts }; }),
     generationConfig: { temperature: 0.4, maxOutputTokens: opts.maxTokens || 700 }
   };
   // A Gemini model that thinks counts its thinking against maxOutputTokens: the limits here are for
