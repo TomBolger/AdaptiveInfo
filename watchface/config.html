@@ -226,6 +226,29 @@ select.pw { max-width: 48%; }
   </div>
 </details>
 
+<details class="sec" id="sec_google">
+  <summary><span class="ico" style="background:#34a853">G</span><span class="t">Your Google account<small>Gmail, Calendar and Tasks, read with Google's own sign-in</small></span><span class="badge" id="b_google"></span></summary>
+  <div class="body">
+    <p class="hint" id="googleState">—</p>
+    <p class="hint">Sign in the way Billy does: with Google's own sign-in, the face reads your Gmail, Google Calendar and Google Tasks
+      directly (read-only), and your AI picks what matters for your watch. It's faster and steadier than asking your Gemini account
+      to look, so the Email and Calendar check-ins use it whenever you're signed in. Your Gemini account (below) still does what only it
+      can: your saved info, past chats and places.</p>
+    <ol class="hint" id="googleSteps">
+      <li>Tap <b>Copy sign-in link</b>, open <b>Chrome</b> (or Safari), paste it in the address bar and go. Google doesn't allow its
+        sign-in inside this settings screen.</li>
+      <li>Choose your account and allow access. Google may warn that the app isn't verified yet: tap <i>Advanced</i>, then go on.</li>
+      <li>Come back here: it finishes by itself within a few seconds.</li>
+    </ol>
+    <div class="btns"><button id="googleCopy" disabled>Copy sign-in link</button> <button class="ghost" id="googleOut" style="display:none">Sign out</button>
+      <span id="googleCopied" class="hint"></span></div>
+    <textarea id="googleLink" rows="2" readonly style="display:none"></textarea>
+    <p class="hint">The sign-in is kept only in this app on your phone. The relay holds the app's Google client and passes the sign-in
+      through to your phone without keeping it; mail goes from Google to your phone, and only each message's sender, subject and Gmail's short preview go on to your AI.
+      <i>Sign out</i> also revokes the face's access at Google.</p>
+  </div>
+</details>
+
 <details class="sec" id="sec_gemini">
   <summary><span class="ico" style="background:#1a73e8">G</span><span class="t">Your Gemini account<small>Unofficial: reads your Gmail, Calendar, Keep and Maps</small></span><span class="badge" id="b_gemini"></span></summary>
   <div class="body">
@@ -713,7 +736,8 @@ function renderGather(st) {
   el('paceHint').textContent = PACE_HINT[pace] || '';
   var who = g.source === 'relay' ? 'Your assistant writes here through the connector, on its own schedule.' :
     g.asker === 'gemini' ? 'Asking your Gemini account' + (st.agent.provider ? '; ' + st.agent.provider + ' turns its answers into a list.' : '.') :
-    g.asker === 'api' ? 'Asking ' + (st.agent.provider || 'your AI key') + ': it knows only what the phone tells it, so only trips and ideas. Sign in to your Gemini account for email and calendar.' :
+    g.asker === 'api' && g.google && g.google.state === 'signed_in' ? 'Reading your Gmail, Calendar and Tasks from Google; ' + (st.agent.provider || 'your AI key') + ' makes the list, and does trips and ideas from what the phone knows.' :
+    g.asker === 'api' ? 'Asking ' + (st.agent.provider || 'your AI key') + ': it knows only what the phone tells it, so only trips and ideas. Sign in to Google (Your Google account) for email and calendar.' :
     'No AI to ask yet: sign in to your Gemini account (below) or add a key.';
   el('gatherWho').textContent = who;
   var gem = st.myGemini || {};
@@ -723,7 +747,7 @@ function renderGather(st) {
     var busy = run && run.pass === p.key, dot = busy ? 'busy' : !p.on ? 'off' : p.error ? 'bad' : p.last ? '' : 'off';
     var when = busy ? 'asking now…' : !p.on ? '' : p.next && p.next > Date.now() + 30000 ? 'next ' + clock(p.next) : 'due';
     var what = !p.on ? 'Needs ' + esc(p.needs || 'an AI') + '.' : p.error ? esc(p.error) :
-      p.last ? 'Every ' + p.every + ' min · last ' + clock(p.last) + (p.saved != null ? ', ' + p.saved + ' saved' : '') : 'Every ' + p.every + ' min · not asked yet';
+      p.last ? 'Every ' + p.every + ' min' + (p.via === 'google' ? ' · from Google' : '') + ' · last ' + clock(p.last) + (p.saved != null ? ', ' + p.saved + ' saved' : '') : 'Every ' + p.every + ' min · not asked yet';
     return '<div class="pass' + (p.on ? '' : ' off') + '"><b><span class="dot ' + dot + '"></span>' + esc(p.name) + '</b><span class="when">' + when + '</span>' +
       '<span class="what' + (p.error && p.on ? ' bad' : '') + '">' + what + '</span></div>';
   });
@@ -996,6 +1020,60 @@ IDEAS.forEach(function (t) { var b = document.createElement('button'); b.textCon
 el('newChat').onclick = function () { chatId = null; viewing = null; showChat(null); el('chatText').focus(); };
 el('clearChats').onclick = function () { Pebble.sendMessage('pkjs', { type: 'clearChats' }).then(function () { chatId = null; viewing = null; showChat(null); renderHistory([]); }); };
 showChat(null);
+
+// ---- Google account (official sign-in) ------------------------------------------------------
+var googleNow = { state: 'off' }, googleTimer = null, googleUrl = null;
+function renderGoogle(r) {
+  var g = (r && r.status) || googleNow;
+  googleNow = g;
+  if (r && r.link && r.link.url) googleUrl = r.link.url;
+  var on = g.state === 'signed_in' || g.state === 'needs_attention';
+  var t = g.state === 'signed_in' ? 'Signed in' + (g.email ? ' as ' + g.email : '') + '. Reading ' +
+            [g.gmail && 'Gmail', g.calendar && 'Calendar', g.tasks && 'Tasks'].filter(Boolean).join(', ') + '.' :
+          g.state === 'needs_attention' ? (g.error || 'Google wants you to sign in again.') + ' Copy a new sign-in link.' :
+          g.state === 'waiting' ? 'Waiting for you to allow it in your browser…' : 'Not signed in.';
+  if (r && r.error) t += ' ' + r.error;
+  if (r && r.link && r.link.error) t = r.link.error;
+  el('googleState').textContent = t;
+  el('googleSteps').style.display = g.state === 'signed_in' ? 'none' : '';
+  el('googleCopy').style.display = g.state === 'signed_in' ? 'none' : '';
+  el('googleCopy').disabled = !googleUrl;
+  el('googleOut').style.display = on ? '' : 'none';
+  badge('b_google', g.state === 'signed_in' ? 'Signed in' : g.state === 'needs_attention' ? 'Sign in again' : g.state === 'waiting' ? 'Waiting' : 'Off',
+        g.state === 'signed_in' ? 'ok' : g.state === 'needs_attention' ? 'bad' : g.state === 'waiting' ? 'warn' : '');
+}
+function pollGoogle(ms) {
+  clearTimeout(googleTimer);
+  googleTimer = setTimeout(function () {
+    Pebble.sendMessage('pkjs', { type: 'googleGet' }).then(function (r) {
+      renderGoogle(r);
+      var g = r && r.status || {};
+      if (g.state === 'waiting' || (g.state !== 'signed_in' && !googleUrl)) pollGoogle(3000);
+      else if (g.state === 'signed_in' && state) send({ type: 'get' });
+    });
+  }, ms);
+}
+function loadGoogle() {
+  Pebble.sendMessage('pkjs', { type: 'googleGet' }).then(function (r) {
+    renderGoogle(r);
+    var g = r && r.status || {};
+    if (g.state !== 'signed_in') Pebble.sendMessage('pkjs', { type: 'googleLink' }).then(function (x) { renderGoogle(x); pollGoogle(1500); });
+  });
+}
+el('googleCopy').onclick = function () {
+  if (!googleUrl) return;
+  var box = el('googleLink');
+  function done(ok) { el('googleCopied').textContent = ok ? 'Copied. Paste it into your browser.' : 'Select the link and copy it.'; if (!ok) { box.style.display = 'block'; box.select(); } }
+  box.value = googleUrl;
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(googleUrl).then(function () { done(true); }, function () { done(false); });
+  else { box.style.display = 'block'; box.select(); try { done(document.execCommand('copy')); } catch (e) { done(false); } }
+  pollGoogle(3000);
+};
+el('googleOut').onclick = function () {
+  if (!confirm('Sign out of Google on the face? Its access is revoked at Google too.')) return;
+  googleUrl = null;
+  Pebble.sendMessage('pkjs', { type: 'googleSignOut' }).then(function (r) { renderGoogle(r); setTimeout(loadGoogle, 1500); });
+};
 
 // ---- Gemini account link --------------------------------------------------------------
 var GEM_STATES = { off: 'Off', not_signed_in: 'Not signed in', working: 'Linked', needs_attention: 'Needs attention' };
@@ -1505,6 +1583,7 @@ el('copyRelayIngest').onclick = function () { copyFrom('relayIngest'); };
 Pebble.addEventListener('ready', function (e) {
   if (e.target !== 'pkjs') return;
   loadRelay();
+  loadGoogle();
   el('conn').textContent = 'Live: changes apply straight away.';
   send({ type: 'get' });
   loadChats();

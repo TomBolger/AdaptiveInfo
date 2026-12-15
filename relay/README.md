@@ -32,6 +32,30 @@ Wrangler prints the address, e.g. `https://adaptiveinfo-relay.<you>.workers.dev`
    - **Claude**: Settings → Connectors → Add custom connector.
 2. Make a scheduled task there with the prompt shown in settings, every 30 minutes or as often as your plan allows.
 
+## Google sign-in for the face (optional)
+
+The face can sign in to Google itself (Settings → Your Google account) and read Gmail, Calendar and Tasks
+read-only. The OAuth client belongs to whoever runs the relay. Its secret is kept as a Worker secret; tokens pass
+through to the phone and are never stored here. One-time setup, in a Google Cloud project:
+
+1. **APIs & Services → Library**: enable the **Gmail API**, **Google Calendar API** and **Google Tasks API**.
+2. **Google Auth Platform → Data access**: add the scopes `gmail.readonly`, `calendar.readonly` and `tasks.readonly`
+   (plus `openid` and `email`).
+3. **Google Auth Platform → Clients → Create client**: type **Web application**, authorized redirect URI
+   `https://<your relay>/google/callback`.
+4. **Google Auth Platform → Audience**: add the Google accounts that will sign in as test users. Or publish the app:
+   Gmail is a restricted scope, so an unverified published app shows a warning and is limited to 100 users. A
+   project left in *Testing* may make people sign in again every 7 days.
+5. Give the relay the client and deploy:
+
+```bash
+npx wrangler@4 secret put GOOGLE_CLIENT_ID
+npx wrangler@4 secret put GOOGLE_CLIENT_SECRET
+npx wrangler@4 deploy
+```
+
+`GET /google/config` then reports `configured: true`.
+
 ## Endpoints
 
 | | |
@@ -40,6 +64,8 @@ Wrangler prints the address, e.g. `https://adaptiveinfo-relay.<you>.workers.dev`
 | `POST /v1/sync` | Phone: `{since, screen, share, snapshot}` → `{rev, items, notes}` or `{same: true}`. |
 | `POST /v1/connector` | Phone: new connector link; the old one stops working. |
 | `POST /v1/forget`, `/v1/retire`, `/v1/wipe` | Phone: remove a note, retire an item, delete everything. |
+| `GET /google/config`, `GET /google/callback` | Google sign-in: the client id for the phone's link; where Google sends the browser (holds the one-time code for ten minutes). |
+| `POST /google/claim`, `/google/refresh` | Phone: trade the code (with its PKCE verifier) for tokens; refresh. Passed through, never stored. |
 
 The phone authenticates with `Authorization: Bearer <phone key>`. That key is a random 256-bit value made on the phone
 and never shown. The watch's id is a hash of it.

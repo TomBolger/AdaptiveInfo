@@ -21,6 +21,7 @@ var noteBook = require('./notes');
 var agent = require('./agent');
 var ideas = require('./ideas');
 var ratings = require('./ratings');
+var google = require('./google');
 
 var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs', ANSWERS = 'ai.relay.answers';
 var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs', GEM_HELD = 'ai.gem.held', HELD_FOR = 2 * 3600000;
@@ -54,7 +55,8 @@ function relayOn() { return store.get().relayOn !== false; }
 function on() { return configured() && relayOn(); }
 // Your Gemini account gathers even with the connector on (it costs nothing); an AI key only when the
 // connector is off or not set up (your assistant gathers then, and a key would pay for the same work).
-function gemini() { return mygemini.enabled() || (!on() && agent.ready()); }
+// Signed in to Google with an AI key, the phone reads your mail and calendar itself either way.
+function gemini() { return mygemini.enabled() || (google.ready() && agent.ready()) || (!on() && agent.ready()); }
 // Where the face's knowledge comes from now: 'gemini' (Gather asks on the phone: your Gemini account,
 // or your AI key), 'relay' (your assistant writes to it) or null. With both, the relay is an inbox.
 function source() { return gemini() ? 'gemini' : on() ? 'relay' : null; }
@@ -188,10 +190,10 @@ function localIso(ms) {
 // ("source"): one that can't is dropped, since a fact with no source is the kind a model makes up.
 // every: minutes between asks; soon: the trips pass while a departure is under an hour away.
 var PASSES = [
-  { key: 'mail', name: 'Email', every: 15, gemini: true, ask: '@Gmail Search my Gmail from the last two weeks for what matters to me in the next 48 hours: deliveries ' +
+  { key: 'mail', name: 'Email', every: 15, gemini: true, google: true, ask: '@Gmail Search my Gmail from the last two weeks for what matters to me in the next 48 hours: deliveries ' +
       'and the day they arrive, orders ready to pick up, bills and deadlines, reservations and tickets, appointments and what to ' +
       'bring, trips, and messages from real people (not newsletters or ads) waiting for my reply.' },
-  { key: 'calendar', name: 'Calendar', every: 30, gemini: true, ask: '@Google Calendar What is on my calendar today and tomorrow, where each one is, who is coming and what ' +
+  { key: 'calendar', name: 'Calendar', every: 30, gemini: true, google: true, ask: '@Google Calendar What is on my calendar today and tomorrow, where each one is, who is coming and what ' +
       'needs preparing. Then @Google Tasks and @Google Keep: reminders, to-dos and lists due in the next 48 hours.' },
   { key: 'trips', name: 'Trips', every: 30, soon: 10, ask: '@Google Maps @Google Calendar Where do I need to go in the next few hours: events with a place, pickups and ' +
       'drop-offs, appointments, and the trips I usually make at this time of day. For each: the place (its name and address as ' +
@@ -227,7 +229,10 @@ function asker() {
   if (mygemini.enabled() && mygemini.status().state === 'working') return 'gemini';
   return agent.ready() ? 'api' : null;
 }
-function passesFor(who) { return PASSES.filter(function (p) { return who === 'gemini' || !p.gemini; }); }
+// Email and Calendar need your Gemini account, or your Google sign-in (read straight from Google).
+function passesFor(who) { return PASSES.filter(function (p) { return who === 'gemini' || !p.gemini || (p.google && google.ready()); }); }
+// Who reads a pass: Google's APIs when you're signed in and it's an Email or Calendar pass.
+function viaGoogle(pass) { return !!(pass.google && google.ready()); }
 
 // The passes due now, most overdue first. A pass that failed waits RETRY_MIN before another try; one
 // whose answer is kept (held) goes as soon as it may. Going somewhere else makes trips and ideas due
@@ -250,7 +255,7 @@ function schedule(k, now) {
     var last = (k.last || {})[p.key] || 0, mine = syncs.filter(function (s) { return s.pass === p.key; })[0] || null;
     var on = !!who && passesFor(who).indexOf(p) >= 0;
     return { key: p.key, name: p.name, every: everyMin(p, k, now), last: last || null, next: on ? Math.max(now, last + everyMin(p, k, now) * 60000) : null,
-             on: on, needs: p.gemini && who !== 'gemini' ? 'your Gemini account' : '',
+             on: on, needs: p.gemini && who !== 'gemini' ? 'your Gemini account or Google sign-in' : '', via: on && viaGoogle(p) ? 'google' : '',
              saved: mine && mine.saved != null ? mine.saved : null, error: mine && mine.error || null };
   });
 }
@@ -414,11 +419,49 @@ function progress() {
 }
 function note(error) { gst.last = { at: Date.now(), ok: false, error: String(error || 'Did not start.') }; }
 
+// Signed in to Google: read the pass's mail, or calendar and tasks, straight from Google, then one call
+// to your AI (your key, or your Gemini account without one) makes the list.
+var GOOGLE_SYSTEM = 'You pick what someone should see on their smartwatch face in the next 48 hours, from their own Gmail, ' +
+  'Google Calendar and Google Tasks, given to you below. Use only what is given: never add, guess or complete a name, address, ' +
+  'time or number. Leave out newsletters, ads, receipts with nothing to do, anything already over and anything not about this ' +
+  'person. Facts only, no advice; never account numbers, codes or passwords. ' + text.NO_SEND_OFF + ' Worth a card: deliveries and ' +
+  'the day they arrive, orders ready to pick up, bills and deadlines, reservations and tickets, appointments and what to bring, ' +
+  'trips, messages from real people waiting for a reply, tasks due. The watch already shows the calendar: add an event only when ' +
+  'there is something more to know or prepare (who is coming, what to bring), or a place to go, which is a "trip:<short-name>" item ' +
+  'with "time" (when to be there) and "place" (the place or address exactly as written). Something days away matters from the day ' +
+  'before ("from"). "source" is gmail, calendar or tasks. Reply with only this JSON: ' + SHAPE + '. At most 12 items and 3 notes.';
+
+function googleAsk(pass, now, have) {
+  gst.step = pass.key === 'mail' ? 'reading your Gmail' : 'reading your Google Calendar and Tasks';
+  var reading = pass.key === 'mail'
+    ? google.mail().then(function (m) { return 'GMAIL (recent, newest first): ' + JSON.stringify(m); })
+    : Promise.all([google.calendar(now, 48).catch(function (e) { return e; }), google.tasks(now, 48).catch(function (e) { return e; })]).then(function (r) {
+        if (r[0] instanceof Error && r[1] instanceof Error) throw r[0];
+        return 'CALENDAR (next 48 hours): ' + (r[0] instanceof Error ? 'could not be read' : JSON.stringify(r[0])) +
+               '\n\nTASKS (due soon): ' + (r[1] instanceof Error ? 'could not be read' : JSON.stringify(r[1]));
+      });
+  return reading.then(function (data) {
+    var known = (have.items || []).filter(function (it) { return it.pass === pass.key; }).slice(0, 12).map(function (it) { return it.about + ' (' + it.title + ')'; });
+    var q = 'It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ').\n' +
+            (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep the same "about" for the same thing; mark finished ones "done": true.\n' : '') +
+            '\n' + data;
+    if (agent.ready()) {
+      gst.step = 'making a list from your ' + (pass.key === 'mail' ? 'mail' : 'calendar and tasks');
+      return agent.ask(GOOGLE_SYSTEM, q, { maxTokens: 2500 });
+    }
+    gst.step = 'asking your Gemini account to make a list';
+    return mygemini.ask(GOOGLE_SYSTEM + '\n\n' + q, { full: true }).then(function (r) { return extract(r.text); });
+  });
+}
+
 // One pass: ask, make the list, save it. Resolves true when it saved something.
 function runPass(pass, who, now, snapshot) {
   var kbNow = store.getJson(GEM_KB, EMPTY), seen = null, by = who === 'gemini' ? 'Gemini' : agent.name() || 'your AI';
   var asking;
-  if (who === 'api') {
+  if (viaGoogle(pass)) {
+    by = 'Google';
+    asking = googleAsk(pass, now, kbNow);
+  } else if (who === 'api') {
     gst.step = 'asking ' + by + ' about ' + pass.name.toLowerCase();
     asking = agent.ask(API_SYSTEM, apiQuestion(now, snapshot, kbNow, pass), { search: pass.key === 'life', maxTokens: 2500 });
   } else {
@@ -452,7 +495,7 @@ function runPass(pass, who, now, snapshot) {
     m.kb.last[pass.key] = now;
     delete m.kb.failed[pass.key];
     store.setJson(GEM_KB, m.kb);
-    logGem({ by: by, pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length, prose: who !== 'api', seen: seen });
+    logGem({ by: by, pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length, prose: who !== 'api' && by !== 'Google', seen: seen });
     return { saved: m.saved };
   }).catch(function (e) {
     var k = store.getJson(GEM_KB, EMPTY);
@@ -567,7 +610,7 @@ function eventFor(it, events) {
 function status() {
   var k = kb(), src = source();
   var c = connector();
-  return { on: on(), source: src, inbox: inbox(), relayOn: relayOn(), configured: configured(), gemini: mygemini.enabled() ? mygemini.status().state : 'off',
+  return { on: on(), source: src, inbox: inbox(), google: google.status(), relayOn: relayOn(), configured: configured(), gemini: mygemini.enabled() ? mygemini.status().state : 'off',
            url: base(), connector: c, ingest: c ? c.replace('/mcp/', '/ingest/') : '',
            syncs: store.getJson(src === 'gemini' ? GEM_SYNCS : SYNCS, []), lastSync: src === 'gemini' ? (k.at || 0) : st.last,
            error: src === 'gemini' ? gst.error : st.error, rev: k.rev, items: k.items, notes: k.notes, at: k.at || null,

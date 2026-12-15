@@ -20,6 +20,7 @@ var route = require('./route');
 var directions = require('./directions');
 var places = require('./places');
 var mygemini = require('./mygemini');
+var google = require('./google');
 var ratings = require('./ratings');
 var staticmap = require('./staticmap');
 var nettest = require('./nettest');
@@ -1461,6 +1462,25 @@ if (typeof Pebble !== 'undefined') {
                   function (err) { S.gemTest = { ok: false, text: err.message }; });
           S.gemTest = { pending: true };
           e.respond({ pending: true });
+          return;
+        case 'googleLink':   // the sign-in link for your browser (settings copies it)
+          google.start().then(function (r) { S.googleLink = { url: r.url }; }, function (err) { S.googleLink = { error: err.message }; });
+          e.respond({ status: google.status(), link: S.googleLink || null });
+          return;
+        case 'googleGet':    // while a sign-in is pending, each look also checks whether you approved it
+          if (google.status().state === 'waiting' && !S.googleClaiming) {
+            S.googleClaiming = true;
+            google.claim().then(function (st) {
+              S.googleErr = null;
+              if (st.state === 'signed_in') { S.googleLink = null; syncRelay('all').catch(function (err) { log('google gather: ' + err.message); }); }
+            }, function (err) { S.googleErr = err.message; }).then(function () { S.googleClaiming = false; });
+          }
+          e.respond({ status: google.status(), link: S.googleLink || null, error: S.googleErr || null });
+          return;
+        case 'googleSignOut':
+          S.googleLink = null; S.googleErr = null;
+          google.signOut().then(function () { render(); });
+          e.respond({ status: { state: 'off' } });
           return;
         case 'myGeminiResult':
           e.respond({ result: S.gemTest || null, status: mygemini.status() });

@@ -241,3 +241,50 @@ test('a companion app\'s report: times, leave-by and icons kept, coverage logged
   var pkg = k.items.filter(function (i) { return i.about === 'package:rei'; })[0];
   assert.equal(pkg.leave, undefined, 'only trips have a time to leave');
 });
+
+test('Google sign-in: link settings, callback holds the code, the phone claims tokens once, refresh; nothing kept', async () => {
+  var e = env(), calls = [];
+  e.GOOGLE_CLIENT_ID = 'cid.apps.googleusercontent.com'; e.GOOGLE_CLIENT_SECRET = 'shh';
+  var idTok = 'x.' + Buffer.from(JSON.stringify({ email: 'me@example.com' })).toString('base64url') + '.y';
+  e.FETCH = async (u, init) => {
+    var f = Object.fromEntries(new URLSearchParams(init.body));
+    calls.push(f);
+    if (f.grant_type === 'authorization_code') return new Response(JSON.stringify({ access_token: 'at1', expires_in: 3599, refresh_token: 'rt-0123456789abcdefghij', scope: 'gmail', id_token: idTok }));
+    if (f.refresh_token === 'rt-0123456789abcdefghij') return new Response(JSON.stringify({ access_token: 'at2', expires_in: 3599 }));
+    return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
+  };
+  var go = (path, init) => worker.fetch(new Request('https://relay.example' + path, init), e);
+  var cfg = await (await go('/google/config')).json();
+  assert.equal(cfg.client_id, 'cid.apps.googleusercontent.com');
+  assert.equal(cfg.redirect_uri, 'https://relay.example/google/callback');
+  assert.equal(JSON.stringify(cfg).indexOf('shh'), -1, 'the secret never leaves the relay');
+
+  var state = 'ab'.repeat(16), verifier = 'v'.repeat(50);
+  var post = (path, b) => go(path, { method: 'POST', body: JSON.stringify(b) });
+  assert.deepEqual(await (await post('/google/claim', { state, verifier })).json(), { waiting: true }, 'nothing yet');
+  var page = await go('/google/callback?state=' + state + '&code=4/abc');
+  assert.match(await page.text(), /Signed in/);
+  var t = await (await post('/google/claim', { state, verifier })).json();
+  assert.equal(t.access_token, 'at1');
+  assert.equal(t.refresh_token, 'rt-0123456789abcdefghij');
+  assert.equal(t.email, 'me@example.com');
+  assert.equal(calls[0].code_verifier, verifier, 'the phone\'s verifier goes with the code');
+  assert.equal(calls[0].client_secret, 'shh');
+  assert.equal(calls[0].redirect_uri, 'https://relay.example/google/callback');
+  assert.deepEqual(await (await post('/google/claim', { state, verifier })).json(), { waiting: true }, 'a code is claimed once');
+
+  var r = await (await post('/google/refresh', { refresh_token: 'rt-0123456789abcdefghij' })).json();
+  assert.equal(r.access_token, 'at2');
+  var bad = await post('/google/refresh', { refresh_token: 'rt-revoked-0123456789abc' });
+  assert.equal(bad.status, 401);
+  assert.equal((await bad.json()).error, 'expired');
+
+  await go('/google/callback?state=' + 'cd'.repeat(16) + '&error=access_denied');
+  var no = await post('/google/claim', { state: 'cd'.repeat(16), verifier });
+  assert.equal(no.status, 400);
+  assert.match((await no.json()).error, /didn't allow/);
+  assert.match(await (await go('/google/callback?state=nothex&code=1')).text(), /didn't come from the watchface/);
+
+  delete e.GOOGLE_CLIENT_SECRET;
+  assert.equal((await (await go('/google/config')).json()).configured, false);
+});

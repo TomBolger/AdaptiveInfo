@@ -8,6 +8,8 @@
 //   POST /v1/connector       the phone: make or replace the connector token (the old one stops working)
 //   POST /v1/wipe            the phone: delete everything stored for this watch
 //   POST /lab/<secret>/<op>  the layout lab and a debug build of the face (lab.js); its own store
+//   /google/...              Google sign-in for the face (google.js): tokens pass through to the phone,
+//                            never stored here
 //
 // The phone key never leaves the phone and is never shown; the device's id is a hash of it. No API
 // keys, sign-ins or email ever come here: only the Collector's short summaries, which expire.
@@ -15,6 +17,7 @@
 import * as kb from './kb.js';
 import { handle } from './mcp.js';
 import { lab } from './lab.js';
+import * as google from './google.js';
 
 var MAX_BODY = 256 * 1024;
 
@@ -79,10 +82,22 @@ function storeOf(storage) {
 export class Watch {
   constructor(state, env) { this.state = state; this.store = storeOf(state.storage); }
 
+  async alarm() { await this.state.storage.delete('gcode'); }
+
   async fetch(req) {
     var url = new URL(req.url), op = url.pathname.slice('/do/'.length), now = Date.now(), store = this.store;
     var input = req.method === 'POST' ? await req.json() : {};
     if (op.indexOf('lab/') === 0) return json(await lab(store, op.slice(4), input, now));
+    if (op === 'google/hold') {        // the one-time sign-in code, under its own id; gone in ten minutes
+      await store.put('gcode', input);
+      if (this.state.storage.setAlarm) await this.state.storage.setAlarm(now + google.HOLD_MS);
+      return json({ ok: true });
+    }
+    if (op === 'google/take') {
+      var held = await store.get('gcode');
+      if (held) await store.delete('gcode');
+      return json({ held: held || null });
+    }
     var m = await kb.meta(store);
 
     if (op === 'phone') {             // every phone call proves the phone key
@@ -172,6 +187,16 @@ export default {
         var li;
         try { li = await body(req); } catch (e) { return json({ error: 'bad body' }, 400); }
         return forward(env, 'lab:' + (await sha256hex('lab:' + lm[1])).slice(0, 24), 'lab/' + lm[2], li);
+      }
+
+      if (path.indexOf('/google/') === 0) {
+        var g = await google.route(req, env, path, {
+          hash: async function (state) { return 'google:' + (await sha256hex('google:' + state)).slice(0, 24); },
+          hold: async function (id, value) { await forward(env, id, 'google/hold', value); },
+          take: async function (id) { var r = await forward(env, id, 'google/take', {}); return (await r.json()).held; },
+          fetch: env.FETCH
+        });
+        if (g) return g;
       }
 
       var pm = /^\/v1\/(sync|connector|forget|retire|wipe)$/.exec(path);
