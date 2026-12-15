@@ -717,7 +717,15 @@ function topicIn(t) {
   for (var i = 0; i < ALERT_TOPICS.length; i++) if (ALERT_TOPICS[i][1].test(t)) return ALERT_TOPICS[i][0];
   return null;
 }
+// Fog, wind, snow, frost, rain and heat are all the weather: one card says them all (the weather
+// card when it's there, with gusts and frost as its lines), never the sky in three cards.
+var SKY = { fog: 1, wind: 1, snow: 1, cold: 1, rain: 1, heat: 1 };
 function topic(c) {
+  var t = storyOf(c);
+  if (c.rate === 'weather') return 'sky';
+  return t && SKY[t] ? 'sky' : t;
+}
+function storyOf(c) {
   if (TOPIC_OF[c.rate]) return TOPIC_OF[c.rate];
   if (c.rate === 'sig.alert') return topicIn(c.title + ' ' + c.body);
   // The weather is the story of the sky it names: "39° Fog" and a fog advisory are one card.

@@ -134,3 +134,54 @@ test('every pass asks for sources and forbids guesses', () => {
     assert.match(q, /never make up a name, address/);
   });
 });
+
+test('a card only for what is within about a day; further off is background; over is gone', () => {
+  const now = Date.now();
+  const kb = { items: [
+    { about: 'trip:tokyo', title: 'Tokyo ski trip', detail: 'Departing Feb 13', importance: 4, from: now - 14 * 24 * H, until: now + 7 * 24 * H },
+    { about: 'gear:laptop', title: '16-inch OLED laptop', importance: 2, from: now - 30 * 24 * H, until: now + 7 * 24 * H },
+    { about: 'package:rei', title: 'REI package', importance: 3, from: now - H, until: now + 10 * H },
+    { about: 'reservation:pho', title: 'Pho dinner', importance: 3, time: now + 3 * H, until: now + 5 * H },
+    { about: 'reservation:sushi', title: 'Sushi Saturday', importance: 3, time: now + 4 * 24 * H, until: now + 4 * 24 * H + 2 * H },
+    { about: 'routine:zoe-pickup', title: 'Zoe pickup', importance: 4, from: now - 2 * H, until: now + 2 * H },
+    { about: 'delivery:early', title: 'Delivery window', importance: 3, time: now - 2 * H, until: now + 3 * H }
+  ] };
+  const events = [{ title: 'Zoe Pickup', start: now - 90 * 60000, end: now - 60 * 60000 }];
+  const sp = K.split(kb, now, events);
+  assert.deepEqual(sp.cards.map((i) => i.about).sort(), ['package:rei', 'reservation:pho']);
+  assert.deepEqual(sp.background.map((i) => i.about).sort(), ['gear:laptop', 'reservation:sushi', 'trip:tokyo']);
+  assert.match(K.backgroundLines(kb, now, events)[0], /^Tokyo ski trip: Departing Feb 13/);
+});
+
+test('with an API key, Gemini is asked in plain words and the API model only makes the list', async () => {
+  reset();
+  store.set({ myGemini: true, geminiKey: 'k' });
+  const agent = require('../src/pkjs/agent');
+  const keep = agent.ask;
+  let structured = null;
+  agent.ask = (system, prompt) => { structured = { system, prompt }; return Promise.resolve({ items: [{ about: 'package:rei', title: 'REI package', source: 'gmail', importance: 3 }] }); };
+  answer = '- REI package arrives today 2-6pm, found in Gmail';
+  try {
+    assert.equal(await K.sync(null, null, true), true);
+    assert.match(asked[0], /Reply as a plain list/);
+    assert.doesNotMatch(asked[0], /Reply with only this JSON/);
+    assert.match(structured.system, /never add, guess or complete/);
+    assert.match(structured.prompt, /REI package arrives today/);
+    assert.equal(K.kb().items[0].about, 'package:rei');
+    assert.equal(K.status().syncs[0].prose, true);
+  } finally { agent.ask = keep; store.set({ geminiKey: '' }); }
+});
+
+test('a dropped connection gets one more try straight away', async () => {
+  reset();
+  store.set({ myGemini: true });
+  let n = 0;
+  const keep = mygemini.ask;
+  mygemini.ask = (q) => { n++; asked.push(q); return n === 1 ? Promise.reject(new Error('The connection dropped while Gemini was answering (it will try again).')) : Promise.resolve({ text: '{"items":[{"about":"bill:power","title":"Power bill","source":"gmail","importance":3}]}' }); };
+  try {
+    store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: Date.now() - 2 * H, pass: 0 });
+    assert.equal(await K.sync(null, null, true), true);
+    assert.equal(n, 2);
+    assert.equal(K.kb().items[0].about, 'bill:power');
+  } finally { mygemini.ask = keep; }
+});

@@ -1003,7 +1003,7 @@ function render(force) {
     signals: s.signals === false ? [] : signals.collect(signalState()),
     hidden: hiddenNow().map(function (h) { return h.key; }),
     read: readNow(),
-    knowledge: knowledge.active(knowledge.kb(), now())
+    knowledge: knowledge.split(knowledge.kb(), now(), calendar.all()).cards
   };
   data.prev = S.prevPos;
   data.platform = platform();
@@ -1078,7 +1078,8 @@ function maybePlan(data, cands) {
     (v > 0 ? likes : dislikes).push(lab);
   });
   var kb = knowledge.kb();
-  var aboutMe = notes.all().map(function (n) { return n.text; }).concat((kb.notes || []).map(function (n) { return n.text; }).filter(function (t) { return !notes.vague(t); }));
+  var aboutMe = notes.all().map(function (n) { return n.text; }).concat((kb.notes || []).map(function (n) { return n.text; }).filter(function (t) { return !notes.vague(t); }))
+    .concat(knowledge.backgroundLines(kb, t, calendar.all()));   // what's further off: to know, not to show
   if (s.profile) aboutMe.unshift(String(s.profile).slice(0, 400));
   var w = S.weather;
   var input = {
@@ -1306,7 +1307,7 @@ function stopDemo() {
 function relayStatus() {
   var r = knowledge.status();
   r.job = S.relayJob || null;
-  r.active = knowledge.active(knowledge.kb(), now()).map(function (it) { return it.about; });
+  r.active = knowledge.split(knowledge.kb(), now(), calendar.all()).cards.map(function (it) { return it.about; });
   return r;
 }
 

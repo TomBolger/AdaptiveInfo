@@ -122,19 +122,18 @@ test('Open-Meteo codes become the Weather app conditions; the moon has its phase
   assert.ok(near(e(Date.UTC(2024, 0, 18, 3, 53)), 90), 'first quarter, 18 Jan 2024');
 });
 
-test('a wind advisory and the gust warning become one bigger, more useful card', () => {
+test('a wind advisory, the gust warning and frost are one weather story: one bigger, more useful card', () => {
   const d = { ctx: P.CTX.DESK, now: at(13), events: [], workEnd: 17, signals: [
     { key: 'alert', title: 'Wind Advisory', body: 'Until 6pm Thu', type: 'alert', score: 7 },
     { key: 'wind', title: 'Gusts to 45 mph', body: 'Strongest around 3pm', type: 'wind', score: 6 },
     { key: 'frost', title: 'Frost tonight', body: 'Down to 28°', type: 'cold', score: 5 }] };
   const cards = C.build(d).filter(c => /^sig\./.test(c.rate));
-  assert.equal(cards.length, 2);
+  assert.equal(cards.length, 1);
   const wind = cards.find(c => c.rate === 'sig.alert');
   assert.equal(wind.title, 'Wind Advisory');
-  assert.equal(wind.body, 'Until 6pm Thu. Gusts to 45 mph: Strongest around 3pm');
+  assert.equal(wind.body, 'Until 6pm Thu. Gusts to 45 mph: Strongest around 3pm. Frost tonight: Down to 28°');
   assert.equal(wind.prio, 7.5);
-  assert.equal(wind.size, P.SIZE.M);
-  assert.deepEqual(wind.also, ['sig.wind']);
+  assert.deepEqual(wind.also, ['sig.wind', 'sig.frost']);
 });
 
 test('generic advice is filler, and the desk leaves filler ideas out', () => {
@@ -171,9 +170,13 @@ test('one card per weather story: fog in the sky, a fog advisory and a foggy ide
   // An idea that only mentions the weather in passing is its own story.
   const gym = C.card({ rate: 'composer', id: 81, size: P.SIZE.M, icon: P.ICON.SPARK, color: P.COLOR.purple, title: 'Climbing gym open late', body: 'Indoor option if the fog stays', prio: 6 });
   assert.equal(C.mergeRelated([sky, gym]).length, 2);
-  // A clear sky has no story to merge.
+  // Gusts on a clear day are still the weather: one card, the weather's, saying both.
   const clear = Object.assign({}, sky, { title: '45° Clear' });
-  assert.equal(C.mergeRelated([clear, idea]).length, 2);
+  const gusts = C.card({ rate: 'sig.wind', id: 56, size: P.SIZE.S, icon: P.ICON.CLOUD, color: P.COLOR.cerulean, title: 'Gusts to 42 mph', body: 'Strongest around 5am', prio: 8 });
+  out = C.mergeRelated([clear, gusts]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].rate, 'weather');
+  assert.match(out[0].body, /^Gusts to 42 mph: Strongest around 5am/);
   void now;
 });
 

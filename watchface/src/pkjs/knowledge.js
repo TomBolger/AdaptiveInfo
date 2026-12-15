@@ -14,6 +14,7 @@ var store = require('./store');
 var mygemini = require('./mygemini');
 var text = require('./text');
 var noteBook = require('./notes');
+var agent = require('./agent');
 
 var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs';
 var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs';
@@ -134,7 +135,26 @@ var PASSES = [
 ];
 var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive/i;
 
-function question(now, snapshot, have, pass) {
+// The shape of the list. "from"/"until" is when it is worth a glance on my watch, not how long it
+// is true: a trip in February matters the day before, not today.
+var SHAPE = '{"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, ' +
+  'bill:electric>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
+  '"source":"<where it was found: gmail, calendar, tasks, keep, maps, chats, saved info, search>",' +
+  '"from":"<ISO time it is first worth a glance on my watch: for something days away, the day before>",' +
+  '"until":"<ISO time it stops mattering: when it is over>",' +
+  '"time":"<ISO time it happens, when it happens at a set time (a pickup, a delivery window, a reservation), or empty>","importance":<1-5>,' +
+  '"place":"<place name exactly as found, or empty>","done":false}],"notes":["<a lasting fact about me, useful for my ' +
+  'watch, e.g. I ski at Crystal most winter Saturdays>"]}';
+
+// With an API key, your Gemini account is asked in plain words (asking it for strict JSON in the same
+// breath made it answer from memory instead of opening Gmail), and your API model only turns that
+// answer into the list: it adds nothing.
+var STRUCTURE = 'You turn what someone\'s own Gemini assistant found in their Google apps into a list for their ' +
+  'smartwatch. Use only what the text says: never add, guess or complete a name, address, time or number. Drop anything ' +
+  'that does not say where it was found, anything already over, and anything that is not about this person. Reply with only ' +
+  'this JSON: ' + SHAPE + '. At most 12 items and 5 notes.';
+
+function question(now, snapshot, have, pass, prose) {
   pass = pass || PASSES[0];
   var where = snapshot ? [snapshot.place && 'at ' + snapshot.place, snapshot.moving, snapshot.situation].filter(Boolean).join(', ') : '';
   var known = (have.items || []).filter(function (it) { return (it.pass || 'mail') === pass.key; }).slice(0, 12)
@@ -145,12 +165,15 @@ function question(now, snapshot, have, pass) {
     'address, time or number. If you found nothing, reply with an empty list. Facts only, no advice; never account numbers, ' +
     'codes or passwords. Leave out the weather (the watch has its own forecast). ' + text.NO_SEND_OFF + ' ' +
     (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep those that are still true (same "about"), mark finished ones "done": true. ' : '') +
-    'Reply with only this JSON and nothing else: {"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, ' +
-    'bill:electric>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
-    '"source":"<where you found it>","from":"<ISO time it starts to matter, or empty>","until":"<ISO time it stops mattering>",' +
-    '"time":"<ISO time it happens, when it happens at a set time (a pickup, a delivery window, a reservation), or empty>","importance":<1-5>,' +
-    '"place":"<place name exactly as found, or empty>","done":false}],"notes":["<a lasting fact about me you found, useful for my ' +
-    'watch, e.g. I ski at Crystal most winter Saturdays>"]}. At most 12 items and 5 notes.';
+    (prose ? 'Reply as a plain list, one line per thing: what it is, when (date and time), where, and which app or chat you ' +
+             'found it in. At most 12 lines, nothing else.'
+           : 'Reply with only this JSON and nothing else: ' + SHAPE + '. At most 12 items and 5 notes.');
+}
+
+// What came back when it couldn't be read, without what it says: how long, whether there was a list.
+function shape(t) {
+  t = String(t || '');
+  return { len: t.length, brace: t.indexOf('{') >= 0, refused: /\b(can't|cannot|unable|don't have access|not able|isn't available|turn on)\b/i.test(t) };
 }
 
 function extract(text) {
@@ -223,21 +246,30 @@ function pullGemini(screen, snapshot, force) {
   var chain = Promise.resolve();
   order.forEach(function (i) {
     chain = chain.then(function () {
-      var pass = PASSES[i], kbNow = store.getJson(GEM_KB, EMPTY);
-      return mygemini.ask(question(now, snapshot, kbNow, pass)).then(function (r) {
-        var o = extract(r.text);
-        if (!o) throw new Error('Gemini\'s answer had no list I could read');
+      var pass = PASSES[i], kbNow = store.getJson(GEM_KB, EMPTY), prose = agent.ready(), seen = null;
+      var q = question(now, snapshot, kbNow, pass, prose);
+      function ask() {   // a connection that drops mid-answer gets one more try straight away
+        return mygemini.ask(q).catch(function (e) { if (/dropped|too long/.test(e.message)) return mygemini.ask(q); throw e; });
+      }
+      return ask().then(function (r) {
+        seen = shape(r.text);
+        if (!prose) return extract(r.text);
+        if (!String(r.text || '').trim()) return null;
+        return agent.ask(STRUCTURE, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
+                         String(r.text).slice(0, 6000), { maxTokens: 2500 });
+      }).then(function (o) {
+        if (!o) { var err = new Error('Gemini\'s answer had no list I could read'); err.seen = seen; throw err; }
         var m = merge(kbNow, o, Date.now(), pass.key);
         m.kb.pass = (i + 1) % PASSES.length;
         store.setJson(GEM_KB, m.kb);
         changed = true;
-        logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length });
+        logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length, prose: prose, seen: seen });
       }).catch(function (e) {
         errors.push(e.message);
         var k = store.getJson(GEM_KB, EMPTY);
         k.pass = (i + 1) % PASSES.length;   // a pass that fails doesn't block the others
         store.setJson(GEM_KB, k);
-        logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), error: e.message, errors: [e.message] });
+        logGem({ by: 'Gemini', pass: pass.key, at: Date.now(), error: e.message, errors: [e.message], prose: prose, seen: e.seen || seen });
       });
     });
   });
@@ -253,6 +285,36 @@ function active(k, now) {
   return ((k && k.items) || []).filter(function (it) {
     return (it.from == null || it.from <= now) && it.until >= now;
   }).sort(function (a, b) { return (b.importance - a.importance) || ((a.from || 0) - (b.from || 0)); });
+}
+
+// What your assistant knows, split into what is worth a card now and background the agents should
+// know but not show. A card is for something within about a day: at a set time in the next 24 hours,
+// or ending within 36. A trip in February, a laptop you were researching, the places you like: those
+// are background. An item about a calendar event that has ended, or whose time is over an hour gone,
+// is over: neither.
+var CARD_AHEAD = 24 * 3600000, CARD_SPAN = 36 * 3600000, OVER_AFTER = 3600000;
+function split(k, now, events) {
+  var ended = (events || []).filter(function (e) { return e.end <= now && e.end > now - 18 * 3600000; });
+  var later = (events || []).filter(function (e) { return e.end > now; });
+  var out = { cards: [], background: [] };
+  ((k && k.items) || []).forEach(function (it) {
+    if (it.until < now) return;
+    if (it.time && it.time < now - OVER_AFTER) return;
+    if (eventFor(it, ended) && !eventFor(it, later)) return;
+    var open = it.from == null || it.from <= now;
+    var soon = it.time ? it.time <= now + CARD_AHEAD : it.until - now <= CARD_SPAN;
+    if (open && soon) out.cards.push(it);
+    else out.background.push(it);
+  });
+  out.cards.sort(function (a, b) { return (b.importance - a.importance) || ((a.from || 0) - (b.from || 0)); });
+  out.background.sort(function (a, b) { return b.importance - a.importance; });
+  return out;
+}
+// Background as short lines for a prompt ("Tokyo ski trip via YVR: departing Feb 13…").
+function backgroundLines(k, now, events) {
+  return split(k, now, events).background.slice(0, 8).map(function (it) {
+    return clip(it.title + (it.detail ? ': ' + it.detail : ''), 160);
+  });
 }
 
 // The calendar event an item is about, so the event and what your assistant knows about it make one
@@ -276,6 +338,6 @@ function status() {
            error: src === 'gemini' ? gst.error : st.error, rev: k.rev, items: k.items, notes: k.notes, at: k.at || null };
 }
 
-module.exports = { sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
+module.exports = { split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
                    forget: forget, retire: retire, wipe: wipe, status: status, on: on, source: source, _norm: norm,
                    _merge: merge, _question: question, PASSES: PASSES, _extract: extract };

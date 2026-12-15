@@ -986,6 +986,7 @@ function renderRelay(r) {
   if (r.connector) { el('relayLinkBox').style.display = 'block'; el('relayLink').value = r.connector; el('relayIngest').value = r.ingest || ''; }
   var last = (r.syncs || [])[0];
   var PASS = { mail: 'its Gmail pass', calendar: 'its Calendar pass', life: 'its pass on your interests and places' };
+  if (last && last.seen && last.seen.refused) t += ' · Gemini said it could not open that app: check that Gmail, Calendar and Maps are on in Gemini\'s Apps settings (gemini.google.com/apps).';
   if (r.source && last) t += ' · last from ' + (last.by || 'your assistant') + (PASS[last.pass] ? ', ' + PASS[last.pass] : '') + ', ' + ago(last.at) +
     (last.same ? ' (no change)' : ' (' + (last.saved || 0) + ' saved' + (last.dropped ? ', ' + last.dropped + ' dropped for not saying where they came from' : '') + (last.errors && last.errors.length ? ', ' + last.errors.length + ' problems: ' + last.errors[0] : '') + ')') +
     (last.coverage ? ' · ' + Object.keys(last.coverage).map(function (k) { return k + ' ' + last.coverage[k]; }).join(', ') : '');
