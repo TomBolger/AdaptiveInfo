@@ -51,6 +51,21 @@ test('an answer is merged: trips keep when to leave, ideas replace last time\'s 
   assert.ok(!split.cards.some(i => /^idea:/.test(i.about)));
 });
 
+test('the same thing found by two questions is kept once, the newest telling; two days of a pickup stay two', () => {
+  const now = at(12);
+  const a = K._merge({}, { items: [
+    { about: 'project:pebbleos-ns', title: 'PebbleOS-NS Build Failed', source: 'gmail' },
+    { about: 'event:zoe-pickup-mon', title: 'Zoe Pickup', time: '2026-12-10T15:15', source: 'calendar' }
+  ], notes: ['Weekly board game session at Bellwether Brewing on Fridays at 5:30 PM'] }, now, 'mail');
+  const b = K._merge(a.kb, { items: [
+    { about: 'alert:pebbleos-build', title: 'PebbleOS-NS build failed', source: 'gmail' },
+    { about: 'event:zoe-pickup-tue', title: 'Zoe Pickup', time: '2026-12-11T15:15', source: 'calendar' }
+  ], notes: ['Recurring weekly board game sessions start at 5:30 PM on Fridays at Bellwether Brewing (2019 N Monroe St).'] }, now + 1000, 'life');
+  assert.deepEqual(b.kb.items.map(i => i.about).sort(), ['alert:pebbleos-build', 'event:zoe-pickup-mon', 'event:zoe-pickup-tue']);
+  assert.equal(b.kb.notes.length, 1);
+  assert.match(b.kb.notes[0].text, /Monroe/);
+});
+
 test('ideas say when and where they belong; never two of a topic', () => {
   const items = [
     { about: 'idea:maps-review', title: 'Trattoria Lucia', detail: 'Cacio e pepe night.', importance: 4, place: 'Trattoria Lucia', until: at(21) },

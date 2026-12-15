@@ -314,10 +314,38 @@ function merge(prev, o, now, pass, by) {
     if (!t || noteBook.vague(t) || notes.some(function (m) { return m.text.toLowerCase() === t.toLowerCase(); })) return;
     notes.push({ id: 'g' + now.toString(36) + notes.length, text: t, by: by || 'Gemini', at: now });
   });
-  var list = Object.keys(items).map(function (k) { return items[k]; })
+  var list = newest(Object.keys(items).map(function (k) { return items[k]; }), function (it) { return it.title; }, 0.8)
     .sort(function (a, b) { return b.importance - a.importance || a.until - b.until; }).slice(0, 40);
+  notes = newest(notes, function (m) { return m.text; }, 0.55);
   return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now, last: prev.last || {}, failed: prev.failed || {} },
            saved: saved, dropped: dropped };
+}
+
+// The same thing found twice (by two passes, under two names) is kept once: the newest telling.
+// Alike means sharing most of their words (and at least three), roughly stemmed.
+var STOP = /^(the|and|for|with|from|that|this|are|was|has|have|her|his|its|our|your|their|into|about|on|at|in|of|to|a|an)$/;
+function words(t) {
+  return String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w.length > 1 && !STOP.test(w); })
+    .map(function (w) { return w.replace(/s$/, '').slice(0, 5); });
+}
+function alike(a, b, share) {
+  var x = words(a), y = words(b);
+  if (!x.length || !y.length) return false;
+  if (x.join(' ') === y.join(' ')) return true;
+  var set = {}; x.forEach(function (w) { set[w] = 1; });
+  var both = 0, seen = {};
+  y.forEach(function (w) { if (set[w] && !seen[w]) { seen[w] = 1; both++; } });
+  var small = Math.min(Object.keys(set).length, y.filter(function (w, i) { return y.indexOf(w) === i; }).length);
+  return both >= 3 && both / small >= share;
+}
+function newest(list, textOf, share) {
+  var keep = [];
+  list.slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); }).forEach(function (it) {
+    if (!keep.some(function (k) {   // the same pickup on two days is two things
+      return !(k.time && it.time && Math.abs(k.time - it.time) > 12 * 3600000) && alike(textOf(k), textOf(it), share);
+    })) keep.push(it);
+  });
+  return list.filter(function (it) { return keep.indexOf(it) >= 0; });
 }
 
 function logGem(entry) {
@@ -493,7 +521,8 @@ function status() {
            passes: src === 'gemini' ? schedule(k, Date.now()) : [], progress: progress() };
 }
 
-module.exports = { split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
+module.exports = {
+  _alike: alike, split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
                    forget: forget, retire: retire, wipe: wipe, status: status, on: on, source: source, _norm: norm,
                    _merge: merge, _question: question, PASSES: PASSES, _extract: extract, _shape: shape,
                    duePasses: duePasses, progress: progress, note: note, onChange: onChange, asker: asker, _stuckMs: function (ms) { STUCK_MS = ms; } };
