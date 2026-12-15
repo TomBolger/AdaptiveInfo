@@ -155,6 +155,9 @@ select.pw { max-width: 48%; }
 .note span { flex: 1; }
 .note small { color: var(--sub); }
 .note button { flex: none; width: 30px; height: 28px; padding: 0; background: var(--field); color: var(--sub); }
+.link { padding: 8px 0 2px; border-top: 1px solid var(--sep); font-size: 14px; }
+.link small { color: var(--sub); }
+.link .btns { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -505,41 +508,43 @@ select.pw { max-width: 48%; }
       <input type="text" id="relayUrl" placeholder="https://adaptiveinfo-relay.tombolger.workers.dev" autocomplete="off" spellcheck="false">
       <p class="hint">Leave it as it is unless you run your own relay. Nothing is sent until you make a link below.</p>
     </div>
-    <div class="btns"><button class="ghost" id="relayConnector">Make a connector link</button><button class="ghost" id="relaySync">Check now</button></div>
+    <p class="hint"><b>Your links.</b> Each assistant gets its own link, kept on this phone so you can copy it again any time.
+      Making a new link for one assistant, or cutting one off, leaves the others working. Treat a link like a password: anyone
+      with it can write to your watch. <span id="relayCopied"></span></p>
+    <div id="relayLinks"></div>
+    <div class="row"><label for="linkFor">Make a link for</label><select id="linkFor"><option>Billy</option><option>ChatGPT</option><option>Claude</option><option>Another assistant</option></select></div>
+    <div class="btns"><button class="ghost" id="relayConnector">Make the link</button><button class="ghost" id="relaySync">Check now</button></div>
+    <textarea id="linkCopyBox" rows="1" readonly style="position:absolute;left:-9999px;height:1px"></textarea>
     <p class="hint" id="relayState">—</p>
-    <div id="relayLinkBox" style="display:none">
-      <p class="hint"><b>ChatGPT (works on Plus):</b> a scheduled task writes your watch's knowledge into a private Google Doc, and a
-        small Google Apps Script you own sends the Doc here every 10 minutes.</p>
+    <details class="sub">
+      <summary>Billy</summary>
+      <p class="hint">Make a link for Billy above, copy it, and paste it into Billy's settings under <i>AdaptiveInfo connector link</i>
+        (in the Pebble app's Billy settings, and in the Billy Companion app if you use it). Then you can ask Billy what's on your
+        watchface, have it put something on the face or remember something about you, and ask for changes as you would here
+        ("show the weather bigger", "no more recipe ideas"): the face's own assistant makes them the next time the phone syncs,
+        within minutes while the face is on the watch, and its answer shows here under <i>Another assistant</i>. When Billy's
+        Android companion starts Google Maps navigation, the face takes that exact place as where you're driving to.</p>
+    </details>
+    <details class="sub">
+      <summary>Claude, or ChatGPT if your plan lets custom connectors write</summary>
+      <p class="hint">Make a link for it above and add the link as a connector in ChatGPT (Settings, Apps &amp; Connectors, Create) or
+        Claude (Settings, Connectors, Add custom connector). Then make a scheduled task there with this prompt.</p>
+      <textarea id="relayPrompt" rows="6" readonly></textarea>
+      <div class="btns"><button class="ghost" id="copyRelayPrompt">Copy prompt</button></div>
+    </details>
+    <details class="sub">
+      <summary>ChatGPT on Plus (through a Google Doc)</summary>
+      <p class="hint">A scheduled task writes your watch's knowledge into a private Google Doc, and a small Google Apps Script you own
+        sends the Doc here every 10 minutes.</p>
       <p class="hint"><b>1.</b> In ChatGPT, with Gmail, Google Calendar and Google Drive connected, make a scheduled task that runs every hour
         with this prompt. Its first run creates the Doc.</p>
       <textarea id="docPrompt" rows="8" readonly></textarea>
       <div class="btns"><button class="ghost" id="copyDocPrompt">Copy prompt</button></div>
-      <p class="hint"><b>2.</b> Open script.google.com, make a new project and paste in
+      <p class="hint"><b>2.</b> Make a link for ChatGPT above. Open script.google.com, make a new project and paste in
         <i>Collector.gs</i> from the AdaptiveInfo repository (relay/apps-script). At its top, put the Doc's id between the quotes of
-        <i>DOC_ID</i>, and this Collector link between the quotes of <i>INGEST_URL</i>. Then run <i>install</i> once.
-        Treat the link like a password: anyone with it can write to your watch.</p>
-      <textarea id="relayIngest" rows="2" readonly></textarea>
-      <div class="btns"><button class="ghost" id="copyRelayIngest">Copy Collector link</button></div>
-      <details class="sub">
-        <summary>Or connect directly (Claude, or ChatGPT if your plan lets custom connectors write)</summary>
-        <p class="hint">Add this connector link in ChatGPT (Settings, Apps &amp; Connectors, Create) or Claude (Settings, Connectors, Add custom
-          connector), and make a scheduled task there with the prompt below.</p>
-        <textarea id="relayLink" rows="2" readonly></textarea>
-        <div class="btns"><button class="ghost" id="copyRelayLink">Copy link</button></div>
-        <textarea id="relayPrompt" rows="6" readonly></textarea>
-        <div class="btns"><button class="ghost" id="copyRelayPrompt">Copy prompt</button></div>
-      </details>
-      <details class="sub">
-        <summary>Billy</summary>
-        <p class="hint">Paste the connector link (above, under <i>connect directly</i>) into Billy's settings, under <i>AdaptiveInfo connector link</i>.
-          Then you can ask Billy what's on your watchface, have it put something on the face or remember something about you, and
-          ask for changes as you would here ("show the weather bigger", "no more recipe ideas"): the face's own assistant makes them
-          the next time the phone syncs, within minutes while the face is on the watch, and its answer shows here under
-          <i>Another assistant</i>. When Billy's Android companion starts Google Maps navigation, the face takes that exact place
-          as where you're driving to.</p>
-      </details>
-      <p class="hint"><i>Make a connector link</i> again cuts off both links; paste the new ones in. <span id="relayCopied"></span></p>
-    </div>
+        <i>DOC_ID</i>, and ChatGPT's <i>Collector link</i> (its Copy for Apps Script button above) between the quotes of
+        <i>INGEST_URL</i>. Then run <i>install</i> once.</p>
+    </details>
   </div>
 </details>
 
@@ -1301,7 +1306,7 @@ function renderRelay(r) {
   if (r.source && r.error) t += ' · problem: ' + r.error;
   if (r.job && r.job.pending) t = 'Working…';
   else if (r.job && r.job.error) t += ' · ' + r.job.error;
-  if (r.connector) { el('relayLinkBox').style.display = 'block'; el('relayLink').value = r.connector; el('relayIngest').value = r.ingest || ''; }
+  renderLinks(r.links || []);
   var last = (r.syncs || [])[0];
   var PASS = { mail: 'its email question', calendar: 'its calendar question', trips: 'its trips question', life: 'its interests and ideas question' };
   if (last && last.seen && last.seen.nothing && !last.seen.refused) t += ' · Gemini said it found nothing to list.';
@@ -1561,24 +1566,55 @@ function relayDo(m) {
     })();
   });
 }
+// Connector links, one per assistant: each with Copy (and, for ChatGPT's Apps Script, its Collector link) and Cut off.
+var shownLinks = [];
+function renderLinks(list) {
+  shownLinks = list;
+  el('relayLinks').innerHTML = list.length ? list.map(function (l, i) {
+    var used = l.lost ? 'This phone no longer has this link, so it can\'t be shown. Cut it off and make a new one if you need it.'
+      : l.gone ? 'The relay no longer knows this link: it doesn\'t work. Make a new one.'
+      : l.used ? 'Last used ' + since(l.used) : l.used === 0 ? 'Not used yet' : 'Made ' + (l.at ? since(l.at) : 'earlier');
+    return '<div class="link"><b>' + esc(l.name) + '</b><br><small>' + esc(used) + '</small>' +
+      '<div class="btns">' +
+      (l.url ? '<button class="ghost" data-copy="' + i + '">Copy link</button>' : '') +
+      (l.url && /chatgpt/i.test(l.name) ? '<button class="ghost" data-ingest="' + i + '">Copy for Apps Script</button>' : '') +
+      '<button class="ghost" data-cut="' + i + '">Cut off</button></div></div>';
+  }).join('') : '<p class="hint">No links yet.</p>';
+}
+el('relayLinks').addEventListener('click', function (ev) {
+  var b = ev.target.closest ? ev.target.closest('button') : ev.target;
+  if (!b || !b.dataset) return;
+  var l;
+  if (b.dataset.copy != null) { l = shownLinks[+b.dataset.copy]; el('linkCopyBox').value = l.url; copyFrom('linkCopyBox', l.name + '\'s link copied'); }
+  else if (b.dataset.ingest != null) { l = shownLinks[+b.dataset.ingest]; el('linkCopyBox').value = l.ingest; copyFrom('linkCopyBox', 'Collector link copied'); }
+  else if (b.dataset.cut != null) {
+    l = shownLinks[+b.dataset.cut];
+    if (confirm('Cut off ' + l.name + '\'s link? It stops working right away; your other links keep working.')) relayDo({ action: 'cutoff', id: l.id });
+  }
+});
 el('relayConnector').onclick = function () {
-  if (el('relayLink').value && !confirm('Make a new link? The one your assistant has now will stop working.')) return;
-  relayDo({ action: 'connector' });
+  var name = el('linkFor').value;
+  var has = shownLinks.some(function (l) { return l.name === name && !l.lost; });
+  if (has && !confirm('Make a new link for ' + name + '? Its current link stops working, so paste the new one into ' + name + '. Your other links keep working.')) return;
+  relayDo({ action: 'connector', name: name });
 };
 el('relayOn').addEventListener('change', function () { setTimeout(loadRelay, 600); });
 el('relaySync').onclick = function () { relayDo({ action: 'sync' }); };
 el('relayWipe').onclick = function () {
   var gem = lastRelay && lastRelay.source === 'gemini';
-  if (confirm(gem ? 'Delete what your Gemini account has told the face? (Kept on this phone only.)' : 'Delete everything your assistant stored for this watch, and its connector link?')) relayDo({ action: 'wipe' });
+  if (confirm(gem ? 'Delete what your Gemini account has told the face? (Kept on this phone only.)' : 'Delete everything your assistants stored for this watch, and all its connector links?')) relayDo({ action: 'wipe' });
 };
-function copyFrom(id) {
-  var box = el(id); box.select();
-  try { document.execCommand('copy'); el('relayCopied').textContent = 'Copied'; } catch (e) { el('relayCopied').textContent = 'Select and copy it'; }
+function copyFrom(id, said) {
+  var box = el(id), text = box.value, done = function () { el('relayCopied').textContent = said || 'Copied'; };
+  if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () { legacy(); }); return; }
+  legacy();
+  function legacy() {
+    box.select();
+    try { document.execCommand('copy'); done(); } catch (e) { el('relayCopied').textContent = 'Couldn\'t copy: ' + text; }
+  }
 }
-el('copyRelayLink').onclick = function () { copyFrom('relayLink'); };
 el('copyRelayPrompt').onclick = function () { copyFrom('relayPrompt'); };
 el('copyDocPrompt').onclick = function () { copyFrom('docPrompt'); };
-el('copyRelayIngest').onclick = function () { copyFrom('relayIngest'); };
 
 Pebble.addEventListener('ready', function (e) {
   if (e.target !== 'pkjs') return;

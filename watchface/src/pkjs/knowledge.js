@@ -23,7 +23,7 @@ var ideas = require('./ideas');
 var ratings = require('./ratings');
 var google = require('./google');
 
-var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs', ANSWERS = 'ai.relay.answers';
+var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', LINKS = 'ai.relay.links', SYNCS = 'ai.relay.syncs', ANSWERS = 'ai.relay.answers';
 var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs', GEM_HELD = 'ai.gem.held', HELD_FOR = 2 * 3600000;
 var SYNC_EVERY = 5 * 60000;
 
@@ -104,6 +104,7 @@ function relaySync(screen, snapshot, force) {
       store.setJson(ANSWERS, (store.getJson(ANSWERS, []) || []).filter(function (a) { return !sent[a.id]; }));
     }
     if (r.syncs) store.setJson(SYNCS, r.syncs);
+    if (r.links) st.links = r.links;
     takeAsks(r.asks);
     if (r.same) return false;
     store.setJson(KB, { rev: r.rev, items: r.items || [], notes: r.notes || [], at: Date.now() });
@@ -138,13 +139,38 @@ function takeAsks(list) {
   });
 }
 
-// A new connector URL for your assistant; the previous one stops working.
-function newConnector() {
+// Connector links: one per assistant (Billy, ChatGPT, Claude...). The relay keeps only a hash of each,
+// so this phone is where the links themselves live, shown in settings to copy again any time.
+// Making a link replaces only the one with the same name; cutting one off leaves the others working.
+// A link made before named links is "First link" (the relay calls it that too).
+function links() {
+  var list = store.getJson(LINKS, null);
+  if (!Array.isArray(list)) {
+    var old = store.getJson(CONNECTOR, '');
+    list = old ? [{ id: 'first', name: 'First link', url: old, at: 0 }] : [];
+  }
+  return list;
+}
+function saveLinks(list) {
+  store.setJson(LINKS, list);
+  store.setJson(CONNECTOR, list.length ? list[0].url : '');
+}
+function newConnector(name) {
   if (!hasBase()) return Promise.reject(new Error('Set the relay address first'));
-  return post('connector').then(function (r) { store.setJson(CONNECTOR, r.url); return r.url; });
+  return post('connector', { name: name || 'First link' }).then(function (r) {
+    saveLinks(links().filter(function (l) { return l.name !== r.name; }).concat([{ id: r.id || 'first', name: r.name || name || 'First link', url: r.url, at: Date.now() }]));
+    st.last = 0;
+    return r.url;
+  });
+}
+function cutOff(id) {
+  return post('cutoff', { id: id }).then(function (r) {
+    saveLinks(links().filter(function (l) { return l.id !== id; }));
+    if (r && r.links) st.links = r.links;
+  });
 }
 
-function connector() { return store.getJson(CONNECTOR, ''); }
+function connector() { var l = links(); return l.length ? l[0].url : ''; }
 
 function editGem(fn) { var k = store.getJson(GEM_KB, EMPTY); fn(k); k.retired = k.retired || {}; store.setJson(GEM_KB, k); return Promise.resolve(); }
 function forget(id) {
@@ -164,7 +190,7 @@ function retire(about) {
 function wipe() {
   store.setJson(GEM_HELD, null);   // a kept answer from your Gemini account goes too
   if (source() === 'gemini') { store.setJson(GEM_KB, EMPTY); store.setJson(GEM_SYNCS, []); return Promise.resolve(); }
-  return post('wipe').then(function () { store.setJson(KB, { rev: null, items: [], notes: [] }); store.setJson(CONNECTOR, ''); store.setJson(SYNCS, []); });
+  return post('wipe').then(function () { store.setJson(KB, { rev: null, items: [], notes: [] }); saveLinks([]); st.links = []; store.setJson(SYNCS, []); });
 }
 
 // ---- Gather: your own AI, asked on the phone -----------------------------------------------------
@@ -607,11 +633,24 @@ function eventFor(it, events) {
   })[0] || null;
 }
 
+// Each link with when its assistant last used it (from the relay's last answer); a link the relay
+// has that this phone lost shows too, without its address, so it can be cut off.
+function linkStatus() {
+  var theirs = st.links || null, mine = links();
+  var out = mine.map(function (l) {
+    var t = theirs && theirs.filter(function (x) { return x.id === l.id; })[0];
+    return { id: l.id, name: l.name, url: l.url, ingest: l.url.replace('/mcp/', '/ingest/'), at: l.at || (t && t.at) || 0, used: t ? t.used || 0 : null, gone: !!(theirs && !t) };
+  });
+  (theirs || []).forEach(function (t) {
+    if (!mine.some(function (l) { return l.id === t.id; })) out.push({ id: t.id, name: t.name, url: '', ingest: '', at: t.at || 0, used: t.used || 0, lost: true });
+  });
+  return out;
+}
 function status() {
   var k = kb(), src = source();
   var c = connector();
   return { on: on(), source: src, inbox: inbox(), google: google.status(), relayOn: relayOn(), configured: configured(), gemini: mygemini.enabled() ? mygemini.status().state : 'off',
-           url: base(), connector: c, ingest: c ? c.replace('/mcp/', '/ingest/') : '',
+           url: base(), connector: c, ingest: c ? c.replace('/mcp/', '/ingest/') : '', links: linkStatus(),
            syncs: store.getJson(src === 'gemini' ? GEM_SYNCS : SYNCS, []), lastSync: src === 'gemini' ? (k.at || 0) : st.last,
            error: src === 'gemini' ? gst.error : st.error, rev: k.rev, items: k.items, notes: k.notes, at: k.at || null,
            asker: src === 'gemini' ? asker() : null, pace: store.get().gatherPace || 'normal',
@@ -619,7 +658,7 @@ function status() {
 }
 
 module.exports = {
-  _alike: alike, split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
+  _alike: alike, split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, cutOff: cutOff, links: links, connector: connector,
                    forget: forget, retire: retire, onAsk: onAsk, inbox: inbox, poll: function () { return relaySync(null, null, true); }, wipe: wipe, status: status, on: on, source: source, _norm: norm,
                    _merge: merge, _question: question, PASSES: PASSES, _extract: extract, _shape: shape,
                    duePasses: duePasses, progress: progress, note: note, onChange: onChange, asker: asker, _stuckMs: function (ms) { STUCK_MS = ms; } };

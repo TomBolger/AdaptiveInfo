@@ -105,11 +105,25 @@ test('worker: phone syncs, makes a connector, the connector writes, the phone se
   assert.equal(r.items[0].by, 'ChatGPT');
   var again = await (await phone('sync', { since: r.rev })).json();
   assert.equal(again.same, true);
-  // a wrong phone key can't read this watch; a new connector retires the old one
+  // a wrong phone key can't read this watch
   var other = await worker.fetch(new Request(base + '/v1/sync', { method: 'POST', headers: { authorization: 'Bearer ' + 'cd'.repeat(32) }, body: '{}' }), e);
   assert.equal((await other.json()).items.length, 0);
+  // a link for another assistant leaves this one working; a new link with the same name replaces it
+  var billy = await (await phone('connector', { name: 'Billy' })).json();
+  assert.equal(billy.name, 'Billy');
+  assert.equal((await mcp({ jsonrpc: '2.0', id: 3, method: 'ping' })).status, 200);
+  var bm = (m) => worker.fetch(new Request(billy.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(m) }), e);
+  await bm({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'remember', arguments: { text: 'Skis at Crystal most winter Saturdays' } } });
+  r = await (await phone('sync', {})).json();
+  assert.equal(r.notes[0].by, 'Billy');          // no user agent to go by: the link's name
+  assert.deepEqual(r.links.map((l) => l.name), ['First link', 'Billy']);
+  assert.ok(r.links[1].used > 0);
   await phone('connector');
   assert.equal((await mcp({ jsonrpc: '2.0', id: 3, method: 'ping' })).status, 404);
+  assert.equal((await bm({ jsonrpc: '2.0', id: 5, method: 'ping' })).status, 200);
+  var links = (await (await phone('cutoff', { id: billy.id })).json()).links;
+  assert.deepEqual(links.map((l) => l.name), ['First link']);
+  assert.equal((await bm({ jsonrpc: '2.0', id: 6, method: 'ping' })).status, 404);
   assert.equal((await worker.fetch(new Request(url, { method: 'GET' }), e)).status, 405);
   await phone('wipe');
   assert.equal((await (await phone('sync', {})).json()).items.length, 0);
@@ -287,4 +301,22 @@ test('Google sign-in: link settings, callback holds the code, the phone claims t
 
   delete e.GOOGLE_CLIENT_SECRET;
   assert.equal((await (await go('/google/config')).json()).configured, false);
+});
+
+test('a watch from before named links keeps its link, as "First link", when it makes one for Billy', async () => {
+  var storage = memStorage(), w = new Watch({ storage: storage }, {});
+  var sha = async (s) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))).map((b) => b.toString(16).padStart(2, '0')).join('');
+  var old = 'ab'.repeat(18);
+  await storage.put('meta', { rev: 1, keyHash: 'k', tokenHash: await sha(old) });
+  var call = async (op, b) => (await w.fetch(new Request('https://watch/do/' + op, { method: 'POST', body: JSON.stringify(b) }))).json();
+  var ping = (secret) => w.fetch(new Request('https://watch/do/mcp', { method: 'POST', body: JSON.stringify({ secret: secret, message: { jsonrpc: '2.0', id: 1, method: 'ping' }, collector: 'ChatGPT' }) }));
+  assert.equal((await ping(old)).status, 200);
+  var billy = await call('phone', { keyHash: 'k', action: 'connector', name: 'Billy' });
+  assert.equal((await ping(old)).status, 200);
+  assert.equal((await ping(billy.secret)).status, 200);
+  var links = (await call('phone', { keyHash: 'k', action: 'links' })).links;
+  assert.deepEqual(links.map((l) => l.name), ['First link', 'Billy']);
+  await call('phone', { keyHash: 'k', action: 'cutoff', id: 'first' });
+  assert.equal((await ping(old)).status, 404);
+  assert.equal((await ping(billy.secret)).status, 200);
 });

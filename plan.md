@@ -379,3 +379,69 @@ Context engine, agent and composer are plain JS modules, testable in Node with r
 | 2026-12-11 | The trip card lays its words out around the route's shape (draw_trip in ui.c). The phone sends the route filling the 256 square; the watch tries the words as one-line pills (where/when on top, how long/traffic below) and as two-line boxes down the left, and for each searches boxes beside or between them (every 3 rows top and bottom, since on round a shorter box is often wider) for the one that draws the route biggest, its ends kept a marker's radius clear. East-west routes take the band between pills; north-south ones the tall space right of them; square ones usually the two-line boxes. The watch draws the route and its ends itself and tells the phone the box (EVT_AREA: the box in the card, and the card's size; kept in localStorage); the Google picture is the card's whole size, centred so the route's extent lands on that box, at a fractional zoom (the next whole zoom in, shrunk nearest-neighbour by 1-2x), with no path or markers. The watch shows it only when its id (a hash of the box and card size, computed on both sides) matches the box it drew. The leave time drops its am/pm on this card. Header: the date shows two-letter weekdays and tries a 15px page before dropping the weekday; the battery falls back to "87", then the bar alone, where "87%" doesn't fit (Time 2). |
 | 2026-12-11 | At the desk your calendar is one card (calendarCard): the next event alone, or with more to come the next one's countdown over a list of them all (two in two rows, up to four in three), shown beside the trip card too; the separate "Later today" card is gone. Network: a request that gets no answer at all says how long it took and any status the phone saw, and is tried once more after 1.5 s (GETs, and the stateless AI and Routes POSTs). Settings has "Test connections": google.com, the OSRM router, each AI key's models list, Maps Static and Routes, each with its time and the service's own error, keys cut out. |
 | 2026-12-11 | The calendar card leaves out the event the trip card is taking you to (compose.tripEvent): the one the planner names in its new `event` field (the rule-based trip names its own event), else one at the trip's place starting around your arrival, else the first event with a place starting between leaving and 30 min after arriving. Its last other event shows as one row; none, no calendar card. The same at home/idle and for a pinned next-event card. |
+
+## Hosted service (tabled 2026-12-15: refine the face and its integrations first)
+
+Goal: offer AdaptiveInfo, Billy, Pebble Maps and the Tesla app as one paid, hosted service (monthly), with a free
+self-hosted option from the same code. Gemini stays the AI for now; other AIs later.
+
+### What a customer does (about two minutes; Tesla optional)
+1. On the website, **Continue with Google**: one consent screen for sign-in plus Calendar and Tasks (and Gmail, if included).
+2. **Pay** with Stripe Checkout (free trial, Apple Pay and Google Pay).
+3. **Install** the apps from links on the site: the face, Billy, Pebble Maps, the Tesla app.
+4. **Link the watch**: the face shows a short code (like `ABC-123`) and the site's address; type it on the site. No keys, no pasting
+   into Pebble settings, no "copy this link into Chrome". If all four apps are published under one Pebble developer account,
+   `Pebble.getAccountToken()` may be the same across them, so linking one links all (test on Core's current Pebble app;
+   otherwise each app shows its own code once).
+5. **Tesla (optional)**: "Connect Tesla", sign in with Tesla, then next to the car tap "Add key" and approve it in the Tesla app.
+   Two taps, down from today's four steps and ten minutes. This is the floor: Tesla requires the owner to approve a key at the car
+   before an app can send commands or stream data.
+
+### What the server does
+- **Account = the customer's Google identity.** Holds their Google and Tesla sign-ins, subscription, and linked watches.
+- **Gemini on your API key** replaces the face's keys, Billy's Gemini key and the Gemini cookie path. Gather runs on the server on a
+  schedule, so the face stays current while the phone sleeps.
+- **Google Maps on your Maps key**: Pebble Maps calls go through the server; no customer key.
+- **Tesla**: one registered Tesla Fleet API app on your domain; the server signs car commands and receives the car's data as a
+  stream (Fleet Telemetry) instead of polling.
+- **Build**: Cloudflare Workers + Durable Objects (already one record per watch) plus a database for accounts and billing. The Tesla
+  stream needs an always-on TLS server, which Workers can't be: a small container (Fly.io, Cloud Run).
+- **Self-hosted**: same code with a setting switched, using today's bring-your-own-keys setup (own Google Cloud project, Gemini key,
+  Tesla developer app, Maps key, Cloudflare). Only self-hosters keep the signed-in-Gemini route.
+
+### What to know
+1. **Gmail is the biggest gate.** `calendar.readonly` and `tasks.readonly` are *sensitive*: Google app review (verified domain,
+   privacy policy, demo video), usually weeks. `gmail.readonly` is *restricted*: because the server handles Gmail data, Google also
+   requires a paid security assessment (CASA) every year; price unconfirmed (a forum post says ~$540/yr, vendors claim far more).
+   Before approval, up to 100 users can use the app past an "unverified app" warning: fine for a paid beta. Google's consent screen
+   lets people untick individual permissions, so the service must cope with a missing one.
+2. **Gemini**: paid tier only (free-tier data may be used to improve Google's products, which breaks Google's rules for Gmail data).
+   The hosted version can't use customers' signed-in Gemini: that means storing their Google cookies (full account access, against
+   Google's terms). Hosted customers lose what only the Gemini app sees (its memory of them, search history; no API). Ask Gemini only
+   when new mail or events arrive, not on a timer. Check current Flash pricing before setting a price.
+3. **Tesla charges you, per car.** Fleet API is pay-per-use; the $10 monthly credit is per developer account, not per customer.
+   Late-2024 rates: $0.002/data request, $0.02/wake, $0.001/command, $0.0001/streamed signal. Tesla's example: streaming about
+   $0.0067/hour per car vs $0.12/hour polling `vehicle_data`. Registration needs a domain, a public key hosted on it, and a card on
+   file with Tesla. Consider Tesla as a paid add-on.
+4. **You'd hold the keys to customers' cars.** Today each Tesla Remote user's car key stays on their phone. A hosted Tesla app has one
+   signing key that works on every customer's car: a breach could unlock cars. Keep it in a small separate signing service, encrypt
+   stored sign-ins, and write a breach plan. This replaces the "relay stores no sign-ins" rule; the hosted privacy policy must say so.
+5. **Maps costs**: each Maps feature has a free monthly allowance, then per call; place photos and details are the expensive ones.
+   Cap usage per customer.
+6. **Business**: Stripe Checkout + Billing + customer portal; an LLC; terms of service and privacy policy; check the Pebble app
+   store's rules on apps that need a subscription; rebrand the bundle (names using "Tesla", "Pebble", "Google Maps" are others'
+   trademarks); pick a licence (MIT lets anyone resell the hosted service; AGPL makes hosted forks share changes; check Billy's,
+   forked from Bobby). Make a new Google Cloud project named after the brand: its name is what customers see when signing in.
+
+### Order
+1. **Private beta (≤100 users, unverified app)**: website with Google sign-in, Stripe and watch codes; the face and Billy on
+   server-side Gemini; Calendar and Tasks; Tesla through your registered Tesla app.
+2. **Launch**: Google app review; Pebble Maps through the server; the Tesla streaming server; Gmail once the annual assessment is
+   worth paying for.
+3. **Later**: other AI providers.
+
+Open decisions: brand and domain; price (base plan + Tesla add-on?); licence; Gmail at launch or later.
+
+Sources: developer.tesla.com/docs/fleet-api/billing-and-limits, teslemetry.com/blog/tesla-fleet-api-pay-per-use,
+support.google.com/cloud/answer/13465431, developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification,
+ai.google.dev/gemini-api/docs/pricing

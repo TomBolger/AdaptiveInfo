@@ -5,7 +5,8 @@
 //                            Google Apps Script that forwards the Doc a ChatGPT scheduled task writes
 //   POST /v1/sync            the phone: send the screen and answers, get the knowledge and requests
 //                            for the face's assistant   (Authorization: Bearer <phone key>)
-//   POST /v1/connector       the phone: make or replace the connector token (the old one stops working)
+//   POST /v1/connector       the phone: a connector link for one assistant ({name}); one with that name is replaced
+//   POST /v1/cutoff          the phone: cut off one link ({id}); the others keep working
 //   POST /v1/wipe            the phone: delete everything stored for this watch
 //   POST /lab/<secret>/<op>  the layout lab and a debug build of the face (lab.js); its own store
 //   /google/...              Google sign-in for the face (google.js): tokens pass through to the phone,
@@ -64,6 +65,18 @@ function collectorOf(req) {
   return 'assistant';
 }
 
+// Connector links: one per assistant (Billy, ChatGPT, Claude...), each cut off on its own. Only a hash
+// of each secret is kept, so a link can't be shown again from here: the phone keeps the links.
+// A watch from before named links has one tokenHash: it is the link named "First link".
+var MAX_LINKS = 8;
+function tokensOf(m) {
+  var t = Array.isArray(m.tokens) ? m.tokens.slice() : [];
+  if (m.tokenHash && !t.some(function (x) { return x.id === 'first'; })) t.unshift({ id: 'first', name: 'First link', hash: m.tokenHash, at: 0, used: 0 });
+  return t;
+}
+function linksOf(m) { return tokensOf(m).map(function (t) { return { id: t.id, name: t.name, at: t.at || 0, used: t.used || 0 }; }); }
+function linkName(n) { return String(n || '').replace(/[^\w .'-]/g, '').trim().slice(0, 24) || 'First link'; }
+
 // The Durable Object's storage, in the shape kb.js expects.
 function storeOf(storage) {
   return {
@@ -109,16 +122,25 @@ export class Watch {
         await kb.answerAsks(store, input.answers, now);
         var meta = await kb.meta(store);
         var syncs = (await kb.syncLog(store)).slice(0, 5), asks = await kb.waitingAsks(store, now);
-        if (input.since != null && input.since === meta.rev) return json({ rev: meta.rev, same: true, connector: !!meta.tokenHash, syncs: syncs, asks: asks });
+        if (input.since != null && input.since === meta.rev) return json({ rev: meta.rev, same: true, connector: tokensOf(meta).length > 0, links: linksOf(meta), syncs: syncs, asks: asks });
         var k = await kb.knowledge(store, now);
-        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: !!meta.tokenHash, syncs: syncs, asks: asks });
+        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: tokensOf(meta).length > 0, links: linksOf(meta), syncs: syncs, asks: asks });
       }
-      if (a === 'connector') {
-        var secret = randomHex(18);
-        m.tokenHash = await sha256hex(secret);
+      if (a === 'connector') {       // a link for one assistant; a link with the same name is replaced
+        var name = linkName(input.name), secret = randomHex(18), lid = randomHex(4);
+        var keep = tokensOf(m).filter(function (t) { return t.name !== name; });
+        m.tokens = keep.concat([{ id: lid, name: name, hash: await sha256hex(secret), at: now, used: 0 }]).slice(-MAX_LINKS);
+        delete m.tokenHash;
         await store.put('meta', m);
-        return json({ secret: secret });
+        return json({ secret: secret, id: lid, name: name });
       }
+      if (a === 'cutoff') {          // cut off one link; the others keep working
+        m.tokens = tokensOf(m).filter(function (t) { return t.id !== input.id; });
+        delete m.tokenHash;
+        await store.put('meta', m);
+        return json({ links: linksOf(m) });
+      }
+      if (a === 'links') return json({ links: linksOf(m) });
       if (a === 'forget') return json(await kb.forget(store, input.id));
       if (a === 'retire') return json(await kb.upsert(store, [{ about: input.about, done: true }], 'phone', now));
       if (a === 'wipe') { await kb.wipe(store); await store.put('meta', { rev: m.rev + 1, keyHash: m.keyHash }); return json({ wiped: true }); }
@@ -126,7 +148,14 @@ export class Watch {
     }
 
     if (op === 'mcp' || op === 'ingest') {
-      if (!m.tokenHash || !same(m.tokenHash, await sha256hex(input.secret || ''))) return json({ error: 'unknown connector' }, 404);
+      var h = await sha256hex(input.secret || ''), tok = tokensOf(m).filter(function (t) { return same(t.hash, h); })[0];
+      if (!tok) return json({ error: 'unknown connector' }, 404);
+      if (!input.collector || input.collector === 'assistant') input.collector = tok.name;
+      if (now - (tok.used || 0) > 10 * 60000) {   // when each link was last used, for settings (at most every 10 min)
+        m.tokens = tokensOf(m).map(function (t) { return t.id === tok.id ? Object.assign({}, t, { used: now }) : t; });
+        delete m.tokenHash;
+        await store.put('meta', m);
+      }
       if (op === 'ingest') {
         var payload = input.payload;
         if (payload == null) {
@@ -199,7 +228,7 @@ export default {
         if (g) return g;
       }
 
-      var pm = /^\/v1\/(sync|connector|forget|retire|wipe)$/.exec(path);
+      var pm = /^\/v1\/(sync|connector|cutoff|links|forget|retire|wipe)$/.exec(path);
       if (pm && req.method === 'POST') {
         var auth = req.headers.get('authorization') || '', key = auth.replace(/^Bearer\s+/i, '');
         if (!/^[a-f0-9]{48,128}$/.test(key)) return json({ error: 'missing phone key' }, 401);
@@ -210,7 +239,7 @@ export default {
         var r = await forward(env, id, 'phone', input);
         if (pm[1] === 'connector' && r.status === 200) {
           var j = await r.json();
-          return json({ url: url.origin + '/mcp/' + id + '.' + j.secret });
+          return json({ url: url.origin + '/mcp/' + id + '.' + j.secret, id: j.id, name: j.name });
         }
         return r;
       }

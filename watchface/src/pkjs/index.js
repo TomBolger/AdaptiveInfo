@@ -1548,7 +1548,8 @@ if (typeof Pebble !== 'undefined') {
           return;
         case 'relayDo': {
           var act = String(m.action || ''), job = null;
-          if (act === 'connector') job = knowledge.newConnector();
+          if (act === 'connector') job = knowledge.newConnector(String(m.name || '').slice(0, 24));
+          else if (act === 'cutoff') job = knowledge.cutOff(String(m.id || ''));
           else if (act === 'sync') job = syncRelay(true);
           else if (act === 'forget') job = knowledge.forget(String(m.id || ''));
           else if (act === 'retire') job = knowledge.retire(String(m.about || ''));
