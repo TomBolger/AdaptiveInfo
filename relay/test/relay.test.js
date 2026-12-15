@@ -191,3 +191,35 @@ test('the lab mailbox: jobs out to the phone, answers back, retaken when lost, a
   assert.equal((await other.json()).jobs, 0);
   assert.equal((await worker.fetch(new Request('https://relay.test/lab/short/status', { method: 'POST', body: '{}' }), e)).status, 404);
 });
+
+test('requests for the face\'s assistant: asked through the connector, picked up and answered by the phone', async () => {
+  var e = env(), key = 'ef'.repeat(32), base = 'https://relay.example';
+  var phone = (op, b) => worker.fetch(new Request(base + '/v1/' + op, { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: JSON.stringify(b || {}) }), e);
+  var url = (await (await phone('connector')).json()).url;
+  var call = async (name, args) => (await (await worker.fetch(new Request(url, { method: 'POST', headers: { 'x-collector': 'Billy' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args || {} } }) }), e)).json()).result;
+  var q = await call('ask_watchface', { request: 'Show the weather bigger and stop showing recipes' });
+  assert.equal(q.isError, false);
+  var id = q.structuredContent.id;
+  var r = await (await phone('sync', {})).json();
+  assert.deepEqual(r.asks.map(a => [a.id, a.text, a.by]), [[id, 'Show the weather bigger and stop showing recipes', 'Billy']]);
+  var same = await (await phone('sync', { since: r.rev })).json();
+  assert.equal(same.same, true);
+  assert.equal(same.asks.length, 1, 'still waiting until answered');
+  var replies = (await call('get_watchface_replies')).structuredContent.requests;
+  assert.equal(replies[0].answer, null);
+  r = await (await phone('sync', { since: r.rev, answers: [{ id, text: 'Weather is pinned as a square; recipes are off.' }, { id: 'nope', text: 'x' }] })).json();
+  assert.equal(r.asks.length, 0);
+  replies = (await call('get_watchface_replies')).structuredContent.requests;
+  assert.equal(replies[0].answer, 'Weather is pinned as a square; recipes are off.');
+  assert.equal(replies[0].ok, true);
+  assert.equal((await call('ask_watchface', { request: '  ' })).isError, true);
+  for (var i = 0; i < 5; i++) await call('ask_watchface', { request: 'change ' + i });
+  assert.match((await call('ask_watchface', { request: 'one too many' })).structuredContent.error, /already waiting/);
+});
+
+test('requests older than a day are gone', async () => {
+  var s = kbStore();
+  await kb.ask(s, 'old one', 'Billy', NOW);
+  assert.equal((await kb.waitingAsks(s, NOW + 3600e3)).length, 1);
+  assert.equal((await kb.waitingAsks(s, NOW + 86400e3 + 1)).length, 0);
+});

@@ -163,6 +163,36 @@ async function snapshot(store, now) {
   return s && now - s.at < SNAPSHOT_TTL ? s : null;
 }
 
+// ---- requests for the face's own assistant ------------------------------------------------------------
+// Another assistant (Billy, or any connector) can ask the face to change itself: "show the weather
+// bigger", "stop showing recipes". The face's assistant runs on the phone, so a request waits here until
+// the phone next syncs, and the answer waits here until the asker looks again. Both go after a day.
+var ASK_TTL = DAY, ASK_KEEP = 20, ASK_WAITING = 5;
+async function asks(store, now) { return ((await store.get('asks')) || []).filter(function (a) { return now - a.at < ASK_TTL; }); }
+async function ask(store, text, by, now) {
+  var t = str(text, 500);
+  if (!t) return { error: 'Say what to change.' };
+  var list = await asks(store, now);
+  if (list.filter(function (a) { return !a.answer; }).length >= ASK_WAITING) return { error: ASK_WAITING + ' requests are already waiting for the watch.' };
+  var id = 'r' + now.toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  list.push({ id: id, text: t, by: str(by, 24) || 'assistant', at: now });
+  await store.put('asks', list.slice(-ASK_KEEP));
+  return { id: id, queued: true };
+}
+async function waitingAsks(store, now) {
+  return (await asks(store, now)).filter(function (a) { return !a.answer; }).map(function (a) { return { id: a.id, text: a.text, by: a.by, at: a.at }; });
+}
+async function answerAsks(store, answers, now) {
+  if (!Array.isArray(answers) || !answers.length) return 0;
+  var list = await asks(store, now), n = 0;
+  answers.slice(0, ASK_WAITING * 2).forEach(function (x) {
+    var a = list.filter(function (y) { return x && y.id === x.id && !y.answer; })[0];
+    if (a) { a.answer = str(x.text, 600) || 'Done.'; a.ok = x.ok !== false; a.answeredAt = now; n++; }
+  });
+  if (n) await store.put('asks', list);
+  return n;
+}
+
 async function wipe(store) {
   var keys = Object.keys(mapOf(await store.list('')));
   for (var i = 0; i < keys.length; i++) await store.delete(keys[i]);
@@ -264,4 +294,4 @@ function jsonIn(text) {
   try { return { value: JSON.parse(raw) }; } catch (e) { return { error: 'the JSON does not parse: ' + e.message }; }
 }
 
-export { LIMITS, aboutKey, normItem, upsert, remember, forget, knowledge, setScreen, screen, snapshot, wipe, meta, ingest, syncLog, jsonIn, fromRecord };
+export { ask, asks, waitingAsks, answerAsks, LIMITS, aboutKey, normItem, upsert, remember, forget, knowledge, setScreen, screen, snapshot, wipe, meta, ingest, syncLog, jsonIn, fromRecord };

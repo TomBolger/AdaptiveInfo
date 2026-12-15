@@ -3,7 +3,8 @@
 //   POST /mcp/<token>        the MCP connector you add to ChatGPT or Claude (the token is the secret)
 //   POST /ingest/<token>     a whole snapshot (JSON, or a document's text with JSON in it), e.g. from the
 //                            Google Apps Script that forwards the Doc a ChatGPT scheduled task writes
-//   POST /v1/sync            the phone: send the screen, get the knowledge   (Authorization: Bearer <phone key>)
+//   POST /v1/sync            the phone: send the screen and answers, get the knowledge and requests
+//                            for the face's assistant   (Authorization: Bearer <phone key>)
 //   POST /v1/connector       the phone: make or replace the connector token (the old one stops working)
 //   POST /v1/wipe            the phone: delete everything stored for this watch
 //   POST /lab/<secret>/<op>  the layout lab and a debug build of the face (lab.js); its own store
@@ -90,11 +91,12 @@ export class Watch {
       var a = input.action;
       if (a === 'sync') {
         await kb.setScreen(store, input.screen, input.share ? input.snapshot : null, now);
+        await kb.answerAsks(store, input.answers, now);
         var meta = await kb.meta(store);
-        var syncs = (await kb.syncLog(store)).slice(0, 5);
-        if (input.since != null && input.since === meta.rev) return json({ rev: meta.rev, same: true, connector: !!meta.tokenHash, syncs: syncs });
+        var syncs = (await kb.syncLog(store)).slice(0, 5), asks = await kb.waitingAsks(store, now);
+        if (input.since != null && input.since === meta.rev) return json({ rev: meta.rev, same: true, connector: !!meta.tokenHash, syncs: syncs, asks: asks });
         var k = await kb.knowledge(store, now);
-        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: !!meta.tokenHash, syncs: syncs });
+        return json({ rev: k.rev, items: k.items, notes: k.notes, connector: !!meta.tokenHash, syncs: syncs, asks: asks });
       }
       if (a === 'connector') {
         var secret = randomHex(18);
@@ -149,7 +151,8 @@ export default {
         var msg;
         try { msg = await body(req); } catch (e) { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
         if (Array.isArray(msg)) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batches are not supported' } }, 400);
-        return forward(env, mm[1], 'mcp', { secret: mm[2], message: msg, collector: collectorOf(req) });
+        var named = String(req.headers.get('x-collector') || '').replace(/[^\w .-]/g, '').trim().slice(0, 24);
+        return forward(env, mm[1], 'mcp', { secret: mm[2], message: msg, collector: named || collectorOf(req) });
       }
 
       var im = /^\/ingest\/([a-f0-9]{24})\.([a-f0-9]{36})\/?$/.exec(path);

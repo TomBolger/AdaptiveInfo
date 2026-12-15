@@ -657,6 +657,8 @@ function startDrive() {
   S.lastImg = 'drive';
   S.driveDestTried = 0;
   pickDriveDest();
+  // A navigation Billy just started may be in the connector inbox: look now, not at the next sync.
+  if (knowledge.on()) knowledge.poll().then(function (changed) { if (changed && drive.active() && followTold()) render(); });
 }
 
 // Set the driving destination yourself (the shake menu, the settings chat). null: no route.
@@ -672,11 +674,25 @@ function driveTo(d) {
 // never one you've already driven away from; no good guess, no route.
 // Where the car (tesla.js) or a companion app says you're going beats any guess: a new one
 // replaces the route, and cancelling the car's navigation drops it (no guessing for a while).
+// Where something that knows told you you're going: the car's own navigation first (you're in it),
+// then a Google Maps navigation that Billy started (it puts the exact place in the connector inbox).
 function toldDest() {
   var c = tesla.destination(S.pos, now());
   if (c && !c.none && c.lat != null) return { name: c.name, lat: c.lat, lon: c.lon, from: 'car' };
+  var b = navFromInbox();
+  if (b) return b;
   if (c && c.none) return { none: true, from: 'car' };
   return null;
+}
+function navFromInbox() {
+  var t = now(), it = (knowledge.kb().items || []).filter(function (x) {
+    return /^nav:/.test(x.about || '') && x.place && x.place.lat != null && x.place.lon != null &&
+           (x.until == null || x.until > t) && (x.from == null || t - x.from < 6 * 3600000);
+  }).sort(function (a, b) { return (b.from || 0) - (a.from || 0); })[0];
+  if (!it) return null;
+  if (S.pos && geo.distance(S.pos, { lat: it.place.lat, lon: it.place.lon }) < 150) return null;   // already there
+  return { name: String(it.place.name || it.title || 'Destination').replace(/^(Navigating|Driving) to /i, '').slice(0, 40),
+           lat: it.place.lat, lon: it.place.lon, from: 'maps' };
 }
 function followTold() {
   if (!drive.active()) return false;
@@ -927,6 +943,11 @@ function act(a, cards) {
 function sendAsk(msg) { sender.send(Object.assign({ cmd: P.CMD.ASK }, msg), 'ask'); }
 
 talk.init({ screen: screen, act: act, send: sendAsk });
+// Another assistant (Billy) asked the face to change something, through the connector: the face's own
+// assistant handles it like a request typed in settings, in its own conversation, and answers.
+knowledge.onAsk(function (text, by) {
+  return talk.chat(by + ' passed on this request from you: ' + text, { kind: 'assistant' }).then(function (r) { render(); return r; });
+});
 knowledge.onChange(function () { render(); });   // each of Gather's answers shows as it comes
 
 // ---- compose + map ---------------------------------------------------------------------------
@@ -1052,6 +1073,7 @@ function syncRelay(force) {
   } : {};
   snap = Object.assign(gather, snap);
   return knowledge.sync({ cards: cards, situation: named || P.CTX_NAMES[ctx] || '' }, snap, force).then(function (changed) {
+    if (changed && drive.active()) followTold();
     if (changed) render();
     return changed;
   });

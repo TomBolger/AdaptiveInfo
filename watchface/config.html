@@ -473,7 +473,8 @@ select.pw { max-width: 48%; }
   <div class="body">
     <p class="hint">The AI that already knows you reads your email, calendar and what it remembers, then stores short notes for your
       watch on the AdaptiveInfo relay. Your keys and sign-ins never go to the relay; only these short notes do, and they expire
-      within a week. While it's on, the face doesn't gather on the phone.</p>
+      within a week. While it's on, the face gathers on the phone only through your Gemini account, if it's signed in: then
+      the connector is an inbox for other assistants, such as Billy.</p>
     <div class="row"><label for="relayOn"><b>Use the connector</b></label><input type="checkbox" id="relayOn"></div>
     <div class="row"><label for="relayShare">Also tell it roughly where I am and what I'm doing</label><input type="checkbox" id="relayShare"></div>
     <div class="stack">
@@ -504,6 +505,15 @@ select.pw { max-width: 48%; }
         <div class="btns"><button class="ghost" id="copyRelayLink">Copy link</button></div>
         <textarea id="relayPrompt" rows="6" readonly></textarea>
         <div class="btns"><button class="ghost" id="copyRelayPrompt">Copy prompt</button></div>
+      </details>
+      <details class="sub">
+        <summary>Billy</summary>
+        <p class="hint">Paste the connector link (above, under <i>connect directly</i>) into Billy's settings, under <i>AdaptiveInfo connector link</i>.
+          Then you can ask Billy what's on your watchface, have it put something on the face or remember something about you, and
+          ask for changes as you would here ("show the weather bigger", "no more recipe ideas"): the face's own assistant makes them
+          the next time the phone syncs, within minutes while the face is on the watch, and its answer shows here under
+          <i>Another assistant</i>. When Billy's Android companion starts Google Maps navigation, the face takes that exact place
+          as where you're driving to.</p>
       </details>
       <p class="hint"><i>Make a connector link</i> again cuts off both links; paste the new ones in. <span id="relayCopied"></span></p>
     </div>
@@ -777,7 +787,7 @@ function renderBadges(st) {
   badge('b_places', [s.home && 'Home', s.work && 'Work'].filter(Boolean).join(', ') || 'Not set');
   badge('b_battery', BATTERY_NAME[(st.power || {}).profile || s.battery] || '');
   badge('b_shake', s.hourlyVibe === 'hour' ? 'Hourly chime' : s.hourlyVibe === 'half' ? 'Half-hour chime' : '');
-  badge('b_relay', !s.relayOn ? 'Off' : g.source === 'relay' ? 'On' : 'Not linked', !s.relayOn ? '' : g.source === 'relay' ? 'ok' : 'warn');
+  badge('b_relay', !s.relayOn ? 'Off' : g.on ? (g.inbox ? 'Inbox' : 'On') : 'Not linked', !s.relayOn ? '' : g.on ? 'ok' : 'warn');
   badge('b_debug', st.ctx || '');
   var chips = ['<span class="chip ctx">' + esc(st.ctx || '…') + '</span>'];
   if (st.weather) chips.push('<span class="chip">' + esc(st.weather) + '</span>');
@@ -907,7 +917,7 @@ function bump(key, d) {
 
 // ---- talking to the agent -------------------------------------------------------------
 var chatId = null, chatList = [], chatBusy = false, viewing = null;
-var KINDS = { chat: 'Settings', shake: 'Shake', voice: 'Voice', drive: 'Driving' };
+var KINDS = { chat: 'Settings', shake: 'Shake', voice: 'Voice', drive: 'Driving', assistant: 'Another assistant' };
 var IDEAS = ['Why these cards?', 'Less news at work', 'I eat lunch around noon', 'Hide the weather card for an hour', 'What do you know about me?'];
 function when(ms) { var d = new Date(ms), t = d.toTimeString().slice(0, 5); return new Date().toDateString() === d.toDateString() ? t : d.toDateString().slice(4, 10) + ' ' + t; }
 function showChat(c, typing) {

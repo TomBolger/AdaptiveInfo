@@ -61,6 +61,13 @@ export var TOOLS = [
     description: 'Remove a note that is wrong or no longer true.',
     inputSchema: obj({ id: { type: 'string' } }, ['id']),
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } },
+  { name: 'ask_watchface', title: 'Ask the watchface to change',
+    description: 'Pass a request to the watchface\'s own assistant, as if the person said it in the watchface settings: which cards to show more or less, card shapes and pins, look, battery, places, what to remember. It runs on the phone, so it is applied the next time the phone syncs (within minutes while the watchface is on the watch). Check the answer later with get_watchface_replies.',
+    inputSchema: obj({ request: { type: 'string', maxLength: 500, description: 'What the person wants, in their words.' } }, ['request']),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
+  { name: 'get_watchface_replies', title: 'Read the watchface\'s answers',
+    description: 'Requests from the last day and the watchface assistant\'s answers; a request without an answer is still waiting for the phone.',
+    inputSchema: obj({}), annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: 'get_screen', title: 'See what the watch shows',
     description: 'The cards on the watch right now and, if the person allowed it, roughly where they are and what they are doing.',
     inputSchema: obj({}), annotations: { readOnlyHint: true, openWorldHint: false } }
@@ -99,6 +106,12 @@ async function call(name, args, store, ctx) {
   }
   if (name === 'remember') { var m = await kb.remember(store, args.text, args.id, ctx.collector, now); return textResult(m, !!m.error); }
   if (name === 'forget') { var f = await kb.forget(store, args.id); return textResult(f, !!f.error); }
+  if (name === 'ask_watchface') { var q = await kb.ask(store, args.request, ctx.collector, now); return textResult(q, !!q.error); }
+  if (name === 'get_watchface_replies') {
+    return textResult({ now: iso(now), requests: (await kb.asks(store, now)).map(function (a) {
+      return { id: a.id, request: a.text, asked: iso(a.at), answer: a.answer || null, ok: a.answer ? a.ok : null, answered: iso(a.answeredAt) };
+    }) });
+  }
   if (name === 'get_screen') {
     var sc = await kb.screen(store, now), sn = await kb.snapshot(store, now);
     return textResult({ now: iso(now), shown_at: iso(sc.at), situation: sc.situation || null, cards: sc.cards, where: sn ? { place: sn.place, moving: sn.moving, situation: sn.situation } : null });

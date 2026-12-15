@@ -36,8 +36,11 @@ test('a connector that is turned off keeps its link, and Gemini answers instead'
   assert.deepEqual(K.kb().items, [], 'the relay\'s items wait while it is off');
   assert.equal(store.getJson('ai.relay.connector', ''), 'https://relay.example/mcp/abc');
   store.set({ relayOn: true });
-  assert.equal(K.source(), 'relay');
-  assert.equal(K.kb().items[0].about, 'x:relay');
+  assert.equal(K.source(), 'gemini', 'your Gemini account keeps gathering');
+  assert.ok(K.inbox(), 'and the relay is an inbox');
+  assert.equal(K.kb().items[0].about, 'x:relay', 'whose items join Gemini\'s');
+  store.set({ myGemini: false });
+  assert.equal(K.source(), 'relay', 'with no Gemini account, the connector alone');
 });
 
 test('Gemini\'s answer is read even with words and code fences around it', () => {
@@ -223,4 +226,32 @@ test('when making the list fails, Gemini\'s answer is kept and the next pull use
     assert.equal(K.status().syncs[0].seen.held, true);
     assert.equal(store.getJson('ai.gem.held', 'x'), null, 'used up');
   } finally { agent.ask = keep; store.set({ geminiKey: '' }); }
+});
+
+test('inbox: another assistant\'s request goes to the face\'s assistant and the answer goes back; Gather\'s position never does', async () => {
+  reset();
+  store.set({ myGemini: true, relayUrl: 'https://relay.example', relayOn: true, relayShare: true });
+  store.setJson('ai.relay.connector', 'https://relay.example/mcp/abc');
+  const net = require('../src/pkjs/net');
+  const posted = [];
+  let reply = { rev: 'r1', items: [], notes: [], asks: [{ id: 'q1', text: 'show the weather bigger', by: 'Billy' }] };
+  const keep = net.postJson;
+  net.postJson = (url, body) => { posted.push({ url, body }); return Promise.resolve(reply); };
+  const heard = [];
+  K.onAsk((text, by) => { heard.push([text, by]); return Promise.resolve({ reply: 'Weather is pinned as a square.' }); });
+  try {
+    const snap = { place: 'Home', moving: 'still', situation: 'evening', pos: { lat: 47.6, lon: -117.4 }, events: ['9:00 Dentist'], asleep: true };
+    await K.sync({ cards: [] }, snap, false);
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].body.snapshot, { place: 'Home', moving: 'still', situation: 'evening' }, 'no position or calendar to the relay');
+    await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual(heard, [['show the weather bigger', 'Billy']]);
+    reply = { rev: 'r1', same: true, asks: [{ id: 'q1', text: 'show the weather bigger', by: 'Billy' }] };
+    await K.sync({ cards: [] }, snap, false);
+    assert.deepEqual(posted[1].body.answers, [{ id: 'q1', text: 'Weather is pinned as a square.', ok: true }]);
+    assert.equal(heard.length, 1, 'asked once, not again while the answer is on its way');
+    reply = { rev: 'r1', same: true, asks: [] };
+    await K.sync({ cards: [] }, snap, true);
+    assert.equal(posted[2].body.answers, undefined, 'sent once');
+  } finally { net.postJson = keep; K.onAsk(null); }
 });

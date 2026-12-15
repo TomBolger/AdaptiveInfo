@@ -4,9 +4,13 @@
 //     Doc sent by Apps Script); the phone pulls from it on its beat and tells it what the watch
 //     shows. The phone key is made here, kept here and never shown; the connector URL is shown in
 //     settings because you paste it into your assistant.
-//   - your signed-in Gemini account (mygemini.js), when the connector is off or not set up: the
-//     phone asks it directly, every check-in interval, sooner when you go somewhere else, and at once
-//     when you ask for new cards. Its answers are kept here, on the phone, apart from the relay's.
+//   - your signed-in Gemini account (mygemini.js), or your AI key when the connector is off or not
+//     set up: the phone asks it directly, every check-in interval, sooner when you go somewhere else,
+//     and at once when you ask for new cards. Its answers are kept here, on the phone, apart from the
+//     relay's.
+// With your Gemini account signed in and a connector link, both run: Gemini gathers, and the relay is
+// an inbox for other assistants (Billy): what they add joins Gemini's items, and what they ask the
+// face to change goes to the face's own assistant (talk.js), whose answer goes back on the next sync.
 // Turning the connector off keeps its address and link: on again, and it picks up where it was.
 
 var net = require('./net');
@@ -18,7 +22,7 @@ var agent = require('./agent');
 var ideas = require('./ideas');
 var ratings = require('./ratings');
 
-var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs';
+var KEY = 'ai.relay.key', KB = 'ai.relay.kb', CONNECTOR = 'ai.relay.connector', SYNCS = 'ai.relay.syncs', ANSWERS = 'ai.relay.answers';
 var GEM_KB = 'ai.gem.kb', GEM_SYNCS = 'ai.gem.syncs', GEM_HELD = 'ai.gem.held', HELD_FOR = 2 * 3600000;
 var SYNC_EVERY = 5 * 60000;
 
@@ -48,10 +52,13 @@ function hasBase() { return /^https:\/\/[^\s/]+/.test(base()); }
 function configured() { return hasBase() && !!connector(); }
 function relayOn() { return store.get().relayOn !== false; }
 function on() { return configured() && relayOn(); }
-function gemini() { return !on() && (mygemini.enabled() || agent.ready()); }
-// Where the face's knowledge comes from now: 'relay' (your assistant writes to it), 'gemini' (Gather
-// asks on the phone: your Gemini account, or your AI key) or null.
-function source() { return on() ? 'relay' : gemini() ? 'gemini' : null; }
+// Your Gemini account gathers even with the connector on (it costs nothing); an AI key only when the
+// connector is off or not set up (your assistant gathers then, and a key would pay for the same work).
+function gemini() { return mygemini.enabled() || (!on() && agent.ready()); }
+// Where the face's knowledge comes from now: 'gemini' (Gather asks on the phone: your Gemini account,
+// or your AI key), 'relay' (your assistant writes to it) or null. With both, the relay is an inbox.
+function source() { return gemini() ? 'gemini' : on() ? 'relay' : null; }
+function inbox() { return gemini() && on(); }
 
 function post(op, body) {
   return net.postJson(base() + '/v1/' + op, body || {}, { headers: { Authorization: 'Bearer ' + phoneKey() }, timeoutMs: 15000 });
@@ -60,20 +67,42 @@ function post(op, body) {
 var EMPTY = { rev: null, items: [], notes: [] };
 function kb() {
   var src = source();
-  return src === 'relay' ? store.getJson(KB, EMPTY) : src === 'gemini' ? store.getJson(GEM_KB, EMPTY) : EMPTY;
+  if (src === 'relay') return store.getJson(KB, EMPTY);
+  if (src !== 'gemini') return EMPTY;
+  var g = store.getJson(GEM_KB, EMPTY);
+  if (!inbox()) return g;
+  // Gemini's and the inbox's together: an item the inbox also has (same about) is the inbox's.
+  var r = store.getJson(KB, EMPTY), theirs = {};
+  (r.items || []).forEach(function (it) { theirs[it.about] = 1; });
+  return Object.assign({}, g, { items: (g.items || []).filter(function (it) { return !theirs[it.about]; }).concat(r.items || []),
+                                notes: (g.notes || []).concat(r.notes || []) });
 }
 
 // `screen`: the cards on the watch now ({title, body}); `snapshot`: rough place and situation,
 // sent only when you allow it in settings.
 function sync(screen, snapshot, force) {
-  if (gemini()) return pullGemini(screen, snapshot, force);
+  if (!gemini()) return relaySync(screen, snapshot, force);
+  if (!inbox()) return pullGemini(screen, snapshot, force);
+  return relaySync(screen, snapshot, force).then(function (a) {
+    return pullGemini(screen, snapshot, force).then(function (b) { return a || b; });
+  });
+}
+function relaySync(screen, snapshot, force) {
   if (!on() || st.busy) return Promise.resolve(false);
   if (!force && Date.now() - st.last < SYNC_EVERY) return Promise.resolve(false);
   st.busy = true;
-  var have = kb(), share = !!store.get().relayShare;
-  return post('sync', { since: have.rev, screen: screen || null, share: share, snapshot: share ? snapshot : null }).then(function (r) {
+  var have = store.getJson(KB, EMPTY), share = !!store.get().relayShare, answers = store.getJson(ANSWERS, []) || [];
+  // Only the rough place and situation, and only when you allow it: the position and calendar that
+  // Gather uses on the phone never go to the relay.
+  var snap = share && snapshot ? { place: snapshot.place || '', moving: snapshot.moving || '', situation: snapshot.situation || '' } : null;
+  return post('sync', { since: have.rev, screen: screen || null, share: share, snapshot: snap, answers: answers.length ? answers : undefined }).then(function (r) {
     st.last = Date.now(); st.error = null;
+    if (answers.length) {
+      var sent = {}; answers.forEach(function (a) { sent[a.id] = 1; });
+      store.setJson(ANSWERS, (store.getJson(ANSWERS, []) || []).filter(function (a) { return !sent[a.id]; }));
+    }
     if (r.syncs) store.setJson(SYNCS, r.syncs);
+    takeAsks(r.asks);
     if (r.same) return false;
     store.setJson(KB, { rev: r.rev, items: r.items || [], notes: r.notes || [], at: Date.now() });
     return true;
@@ -81,6 +110,30 @@ function sync(screen, snapshot, force) {
     st.last = Date.now(); st.error = e.message;
     return false;
   }).then(function (changed) { st.busy = false; return changed; });
+}
+
+// Requests from other assistants for the face's own assistant (index.js gives the handler: talk.chat).
+// One at a time; each answer goes back on the next sync, which comes soon after.
+var askHandler = null, asking = {}, answered = {};
+function onAsk(fn) { askHandler = fn; }
+function takeAsks(list) {
+  if (!askHandler || !Array.isArray(list)) return;
+  var done = {};
+  (store.getJson(ANSWERS, []) || []).forEach(function (a) { done[a.id] = 1; });
+  list.slice(0, 5).forEach(function (q) {
+    if (!q || !q.id || asking[q.id] || done[q.id] || answered[q.id]) return;
+    asking[q.id] = Date.now();
+    Promise.resolve().then(function () { return askHandler(String(q.text || '').slice(0, 500), String(q.by || 'another assistant')); }).then(function (r) {
+      return { id: q.id, text: String(r && r.reply || 'Done.').slice(0, 600), ok: !(r && r.error) };
+    }, function (e) { return { id: q.id, text: 'The watchface couldn\'t do that: ' + e.message, ok: false }; }).then(function (a) {
+      var list2 = store.getJson(ANSWERS, []) || [];
+      list2.push(a);
+      store.setJson(ANSWERS, list2.slice(-10));
+      delete asking[q.id];
+      answered[q.id] = Date.now();
+      st.last = 0;   // send it on the next beat
+    });
+  });
 }
 
 // A new connector URL for your assistant; the previous one stops working.
@@ -93,17 +146,18 @@ function connector() { return store.getJson(CONNECTOR, ''); }
 
 function editGem(fn) { var k = store.getJson(GEM_KB, EMPTY); fn(k); k.retired = k.retired || {}; store.setJson(GEM_KB, k); return Promise.resolve(); }
 function forget(id) {
-  if (source() === 'gemini') return editGem(function (k) { k.notes = (k.notes || []).filter(function (n) { return n.id !== id; }); });
-  return post('forget', { id: id }).then(function () { st.last = 0; return sync(null, null, true); });
+  if (source() === 'gemini' && !inRelay('notes', 'id', id)) return editGem(function (k) { k.notes = (k.notes || []).filter(function (n) { return n.id !== id; }); });
+  return post('forget', { id: id }).then(function () { st.last = 0; return relaySync(null, null, true); });
 }
 // Removing one of Gemini's items also keeps it from coming back on the next pull.
+function inRelay(list, field, v) { return inbox() && (store.getJson(KB, EMPTY)[list] || []).some(function (x) { return x[field] === v; }); }
 function retire(about) {
-  if (source() === 'gemini') return editGem(function (k) {
+  if (source() === 'gemini' && !inRelay('items', 'about', about)) return editGem(function (k) {
     k.items = (k.items || []).filter(function (it) { return it.about !== about; });
     k.retired = k.retired || {};
     k.retired[about] = Date.now() + 7 * 86400000;
   });
-  return post('retire', { about: about }).then(function () { st.last = 0; return sync(null, null, true); });
+  return post('retire', { about: about }).then(function () { st.last = 0; return relaySync(null, null, true); });
 }
 function wipe() {
   store.setJson(GEM_HELD, null);   // a kept answer from your Gemini account goes too
@@ -513,7 +567,7 @@ function eventFor(it, events) {
 function status() {
   var k = kb(), src = source();
   var c = connector();
-  return { on: on(), source: src, relayOn: relayOn(), configured: configured(), gemini: mygemini.enabled() ? mygemini.status().state : 'off',
+  return { on: on(), source: src, inbox: inbox(), relayOn: relayOn(), configured: configured(), gemini: mygemini.enabled() ? mygemini.status().state : 'off',
            url: base(), connector: c, ingest: c ? c.replace('/mcp/', '/ingest/') : '',
            syncs: store.getJson(src === 'gemini' ? GEM_SYNCS : SYNCS, []), lastSync: src === 'gemini' ? (k.at || 0) : st.last,
            error: src === 'gemini' ? gst.error : st.error, rev: k.rev, items: k.items, notes: k.notes, at: k.at || null,
@@ -523,6 +577,6 @@ function status() {
 
 module.exports = {
   _alike: alike, split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
-                   forget: forget, retire: retire, wipe: wipe, status: status, on: on, source: source, _norm: norm,
+                   forget: forget, retire: retire, onAsk: onAsk, inbox: inbox, poll: function () { return relaySync(null, null, true); }, wipe: wipe, status: status, on: on, source: source, _norm: norm,
                    _merge: merge, _question: question, PASSES: PASSES, _extract: extract, _shape: shape,
                    duePasses: duePasses, progress: progress, note: note, onChange: onChange, asker: asker, _stuckMs: function (ms) { STUCK_MS = ms; } };
