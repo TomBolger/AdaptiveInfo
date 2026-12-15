@@ -487,12 +487,16 @@ function gatherTrip(events) {
   }).sort(function (a, b) { return a.leave - b.leave; })[0];
   if (!it) return null;
   var e = knowledge.eventFor(it, events);
-  return { to: it.place, label: it.title.slice(0, 14), leave: it.leave, arrive: it.time || (e ? e.start : null), why: it.detail || it.title,
+  // A place from the relay can be an exact spot (Billy pins it on Google Maps): no geocoding then.
+  var pl = it.place, exact = pl && typeof pl === 'object' && isFinite(pl.lat) && isFinite(pl.lon);
+  return { to: pl && typeof pl === 'object' ? String(pl.name || it.title) : pl, pos: exact ? { lat: pl.lat, lon: pl.lon } : null,
+           label: it.title.slice(0, 14), leave: it.leave, arrive: it.time || (e ? e.start : null), why: it.detail || it.title,
            event: e ? e.title : '', about: it.about };
 }
 
 function destination(trip) {
   var s = settings(), to = String(trip.to || '').toLowerCase();
+  if (trip.pos) return Promise.resolve({ name: String(trip.to || 'Destination').slice(0, 40), pos: trip.pos });
   if (to === 'home' && s.home) return Promise.resolve({ name: 'Home', pos: s.home });
   if (to === 'work' && s.work) return Promise.resolve({ name: 'Work', pos: s.work });
   var p = places.resolveName(trip.to);

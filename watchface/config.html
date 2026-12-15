@@ -514,6 +514,10 @@ select.pw { max-width: 48%; }
           the next time the phone syncs, within minutes while the face is on the watch, and its answer shows here under
           <i>Another assistant</i>. When Billy's Android companion starts Google Maps navigation, the face takes that exact place
           as where you're driving to.</p>
+        <p class="hint"><b>Billy gathers for the face.</b> Billy's Android companion has your Google account signed in, so with
+          the link set it reads your Gmail, Calendar and Tasks itself every half hour, has Gemini pick out what matters for your watch,
+          and pins each place on Google Maps. While it does, the face's own Email and Calendar questions above say <i>by Billy</i>
+          and stop asking, and trips get exact places to drive to.</p>
       </details>
       <p class="hint"><i>Make a connector link</i> again cuts off both links; paste the new ones in. <span id="relayCopied"></span></p>
     </div>
@@ -720,11 +724,11 @@ function renderGather(st) {
   if (gem.state === 'needs_attention' || gem.state === 'not_signed_in')
     el('gatherWho').innerHTML = esc(who) + ' <b style="color:var(--bad)">Your Gemini account ' + (gem.state === 'not_signed_in' ? 'is not signed in' : 'needs signing in again') + '.</b>';
   var rows = (g.passes || []).map(function (p) {
-    var busy = run && run.pass === p.key, dot = busy ? 'busy' : !p.on ? 'off' : p.error ? 'bad' : p.last ? '' : 'off';
-    var when = busy ? 'asking now…' : !p.on ? '' : p.next && p.next > Date.now() + 30000 ? 'next ' + clock(p.next) : 'due';
-    var what = !p.on ? 'Needs ' + esc(p.needs || 'an AI') + '.' : p.error ? esc(p.error) :
+    var busy = run && run.pass === p.key, dot = busy ? 'busy' : p.by ? '' : !p.on ? 'off' : p.error ? 'bad' : p.last ? '' : 'off';
+    var when = busy ? 'asking now…' : p.by ? 'by ' + esc(p.by) : !p.on ? '' : p.next && p.next > Date.now() + 30000 ? 'next ' + clock(p.next) : 'due';
+    var what = p.by ? esc(p.by) + ' reads this with your Google sign-in, so the face doesn\'t ask.' : !p.on ? 'Needs ' + esc(p.needs || 'an AI') + '.' : p.error ? esc(p.error) :
       p.last ? 'Every ' + p.every + ' min · last ' + clock(p.last) + (p.saved != null ? ', ' + p.saved + ' saved' : '') : 'Every ' + p.every + ' min · not asked yet';
-    return '<div class="pass' + (p.on ? '' : ' off') + '"><b><span class="dot ' + dot + '"></span>' + esc(p.name) + '</b><span class="when">' + when + '</span>' +
+    return '<div class="pass' + (p.on || p.by ? '' : ' off') + '"><b><span class="dot ' + dot + '"></span>' + esc(p.name) + '</b><span class="when">' + when + '</span>' +
       '<span class="what' + (p.error && p.on ? ' bad' : '') + '">' + what + '</span></div>';
   });
   el('passes').innerHTML = rows.join('');

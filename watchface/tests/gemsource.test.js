@@ -255,3 +255,33 @@ test('inbox: another assistant\'s request goes to the face\'s assistant and the 
     assert.equal(posted[2].body.answers, undefined, 'sent once');
   } finally { net.postJson = keep; K.onAsk(null); }
 });
+
+test('Billy reads Gmail and Calendar with your Google sign-in: the face stops asking Gemini the same, until Billy goes quiet', async () => {
+  reset();
+  store.set({ myGemini: true, relayUrl: 'https://relay.example', relayOn: true, gatherPace: 'normal' });
+  store.setJson('ai.relay.connector', 'https://relay.example/mcp/abc');
+  const net = require('../src/pkjs/net');
+  const keep = net.postJson;
+  const now = Date.now();
+  const billy = { at: now - 10 * 60000, by: 'Billy', coverage: { gmail: 'ok', calendar: 'ok', tasks: 'no access' } };
+  net.postJson = () => Promise.resolve({ rev: 'r2', syncs: [billy], asks: [], notes: [],
+    items: [{ about: 'trip:dentist', title: 'Dentist', importance: 4, until: now + 3 * H, leave: now + H, time: now + 2 * H,
+              place: { name: 'Spokane Dental', lat: 47.66, lon: -117.42 }, by: 'Billy' }] });
+  try {
+    answer = '{"items":[],"notes":[]}';
+    await K.poll();   // the relay's last sync was moments ago in the test before; fetch Billy's report now
+    await K.sync(null, { place: 'Home', situation: 'Home' }, false);
+    assert.equal(asked.length, 1);
+    assert.doesNotMatch(asked[0], /^@Gmail|^@Google Calendar What/, 'Gmail and Calendar are Billy\'s now');
+    assert.equal(K._coveredBy('mail', now), 'Billy');
+    assert.equal(K._coveredBy('trips', now), null, 'trips and ideas still the face\'s');
+    const p = K.status().passes.filter(x => x.key === 'mail')[0];
+    assert.equal(p.by, 'Billy');
+    assert.equal(p.on, false);
+    assert.equal(K.kb().items.filter(i => i.about === 'trip:dentist')[0].place.lat, 47.66, 'Billy\'s exact place comes through');
+    asked = [];
+    await K.sync(null, { place: 'Home', situation: 'Home' }, 'all');
+    assert.ok(asked.every(q => !/^@Gmail/.test(q)), 'not even on Check in now');
+    assert.equal(K._coveredBy('mail', now + 60 * 60000), null, 'an hour without a report: the face asks again');
+  } finally { net.postJson = keep; }
+});

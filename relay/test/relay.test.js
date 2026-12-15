@@ -223,3 +223,21 @@ test('requests older than a day are gone', async () => {
   assert.equal((await kb.waitingAsks(s, NOW + 3600e3)).length, 1);
   assert.equal((await kb.waitingAsks(s, NOW + 86400e3 + 1)).length, 0);
 });
+
+test('a companion app\'s report: times, leave-by and icons kept, coverage logged with who sent it', async () => {
+  var s = kbStore();
+  var r = await kb.ingest(s, { schema: 'adaptiveinfo.sync/1', collector: 'Billy', coverage: { gmail: 'ok', calendar: 'ok', tasks: 'no access' },
+    items: [{ about: 'trip:dentist', title: 'Dentist', time: '2026-12-15T17:00:00Z', leave: '2026-12-15T16:35:00Z', icon: 'Calendar',
+              place: { name: 'Spokane Dental', lat: 47.66, lon: -117.42 }, source: 'calendar', until: '2026-12-15T18:00:00Z' },
+            { about: 'package:rei', title: 'REI order arrives', leave: '2026-12-15T16:00:00Z', source: 'gmail' }] }, 'Billy', NOW);
+  assert.equal(r.saved, 2);
+  assert.deepEqual((await kb.syncLog(s))[0].coverage, { gmail: 'ok', calendar: 'ok', tasks: 'no access' });
+  assert.equal((await kb.syncLog(s))[0].by, 'Billy');
+  var k = await kb.knowledge(s, NOW), trip = k.items.filter(function (i) { return i.about === 'trip:dentist'; })[0];
+  assert.equal(trip.time, Date.parse('2026-12-15T17:00:00Z'));
+  assert.equal(trip.leave, Date.parse('2026-12-15T16:35:00Z'));
+  assert.equal(trip.icon, 'calendar');
+  assert.equal(trip.by, 'Billy');
+  var pkg = k.items.filter(function (i) { return i.about === 'package:rei'; })[0];
+  assert.equal(pkg.leave, undefined, 'only trips have a time to leave');
+});

@@ -54,7 +54,8 @@ function fromItems(items, now) {
     c.from = it.from == null ? null : it.from;
     c.until = it.until;
     c.where = Array.isArray(it.where) && it.where.length ? it.where : ['any'];
-    if (it.place) { c.place = String(it.place).slice(0, 80); c.show = ['photo', 'stars', 'distance']; }
+    var pname = it.place && typeof it.place === 'object' ? it.place.name : it.place;
+    if (pname) { c.place = String(pname).slice(0, 80); c.show = ['photo', 'stars', 'distance']; }
     return c;
   }).filter(Boolean);
 }

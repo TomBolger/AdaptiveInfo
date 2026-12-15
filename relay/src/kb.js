@@ -63,6 +63,13 @@ function normItem(raw, now, old) {
     it.place = p.name || p.lat != null ? p : null;
   } else it.place = null;
   it.source = 'source' in raw ? str(raw.source, LIMITS.source) : o.source || '';
+  // When it happens (a pickup, a delivery window), when to leave for a trip, and the card's icon.
+  var time = 'time' in raw ? when(raw.time) : o.time == null ? null : o.time;
+  var leave = 'leave' in raw ? when(raw.leave) : o.leave == null ? null : o.leave;
+  if (time) it.time = time;
+  if (leave && /^trip:/.test(about)) it.leave = leave;
+  var icon = 'icon' in raw ? str(raw.icon, 20).toLowerCase() : o.icon || '';
+  if (icon) it.icon = icon;
   return { item: it };
 }
 

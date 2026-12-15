@@ -40,6 +40,9 @@ var ITEM = obj({
   from: { type: 'string', description: 'ISO 8601 time from which it is relevant (optional).' },
   until: { type: 'string', description: 'ISO 8601 time after which it no longer matters. Default: a day; max: a week.' },
   importance: { type: 'integer', minimum: 1, maximum: 5, description: '1 nice to know ... 5 must not miss. Default 3.' },
+  time: { type: 'string', description: 'ISO 8601 time it happens, when at a set time (a pickup, a delivery window, a reservation).' },
+  leave: { type: 'string', description: 'For a "trip:" item: ISO 8601 time to leave.' },
+  icon: { type: 'string', description: 'Card icon, one word (e.g. package, plane, food, calendar).' },
   place: obj({ name: { type: 'string' }, lat: { type: 'number' }, lon: { type: 'number' } }),
   source: { type: 'string', description: 'Where you learned it: email, calendar, chat, memory...' },
   done: { type: 'boolean', description: 'true retires the item (it happened, or no longer matters).' }
@@ -88,6 +91,8 @@ function forReading(k) {
       if (it.detail) o.detail = it.detail;
       if (it.why) o.why = it.why;
       if (it.place) o.place = it.place;
+      if (it.time) o.time = iso(it.time);
+      if (it.leave) o.leave = iso(it.leave);
       if (it.source) o.source = it.source;
       if (it.by) o.by = it.by;
       return o;
