@@ -150,6 +150,10 @@ test('Gemini answers stream in: words joined, thoughts left out, calls and signa
   assert.deepEqual(j, { items: [{ about: 'package:rei' }] });
   assert.match(sent.url, /gemini-3\.8-flash:streamGenerateContent\?alt=sse$/);
   assert.deepEqual(sent.body.generationConfig.thinkingConfig, { includeThoughts: true });
+  assert.equal(sent.body.generationConfig.maxOutputTokens, 700 + 8192, 'thinking gets its own room on top of the answer');
+  const cut = 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"items":[{"about":"pack' }] }, finishReason: 'MAX_TOKENS' }] });
+  net.request = () => Promise.resolve({ status: 200, text: cut, headers: '' });
+  await assert.rejects(agent.ask('sys', 'x', { uncounted: true }), /cut off at its length limit/);
   net.request = () => Promise.resolve({ status: 400, text: '[{"error":{"message":"API key not valid"}}]', headers: '' });
   await assert.rejects(agent.ask('sys', 'x', { uncounted: true }), /Gemini: API key not valid/);
   store.set({ geminiKey: '', agentProvider: 'auto', geminiModel: '' });

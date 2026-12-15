@@ -137,6 +137,7 @@ function using() {
 // Streamed, with thinking summaries on: the phone app drops a request that hears nothing for about
 // 10 seconds, and a whole answer at once is silence until the model has thought and written it all.
 function thinks(model) { return /^gemini-(2\.5|[3-9])/.test(model); }
+var THINKING_ROOM = 8192;
 
 // The streamed chunks ("data: {...}" lines, or one JSON reply) as one answer's parts: the words
 // joined, thoughts left out, function calls and thought signatures kept as they came.
@@ -151,9 +152,11 @@ function geminiParts(text) {
     try { var j = JSON.parse(t); chunks = Array.isArray(j) ? j : [j]; } catch (e) {}
   }
   var parts = [];
+  Object.defineProperty(parts, 'finish', { value: '', writable: true, enumerable: false });   // why it stopped, not a part
   chunks.forEach(function (ch) {
     if (ch && ch.error) throw new Error('Gemini: ' + String(ch.error.message || ch.error.status || 'error').slice(0, 120));
-    var c = ch && ch.candidates && ch.candidates[0] && ch.candidates[0].content;
+    var cand = ch && ch.candidates && ch.candidates[0], c = cand && cand.content;
+    if (cand && cand.finishReason) parts.finish = cand.finishReason;
     ((c && c.parts) || []).forEach(function (p) {
       if (p.thought) return;
       var last = parts[parts.length - 1];
@@ -173,7 +176,12 @@ function gemini(system, contents, declarations, opts) {
     contents: contents,
     generationConfig: { temperature: 0.4, maxOutputTokens: opts.maxTokens || 700 }
   };
-  if (thinks(model)) body.generationConfig.thinkingConfig = { includeThoughts: true };
+  // A Gemini model that thinks counts its thinking against maxOutputTokens: the limits here are for
+  // the answer, so thinking gets its own room on top, or the answer is cut off mid-list.
+  if (thinks(model)) {
+    body.generationConfig.thinkingConfig = { includeThoughts: true };
+    body.generationConfig.maxOutputTokens += THINKING_ROOM;
+  }
   var tools = [];
   if (opts.search) tools.push({ google_search: {} });
   if (declarations && declarations.length) tools.push({ functionDeclarations: declarations });
@@ -190,7 +198,8 @@ function gemini(system, contents, declarations, opts) {
         var msg = j && j.error && (j.error.message || j.error.status);
         throw new Error('Gemini: ' + (msg ? String(msg).slice(0, 120) : 'HTTP ' + r.status));
       }
-      return { role: 'model', parts: geminiParts(r.text) };
+      var parts = geminiParts(r.text);
+      return { role: 'model', parts: parts, finish: parts.finish };
     });
 }
 
@@ -337,9 +346,12 @@ function turn(system, contents, declarations, opts) {
 }
 
 // Any JSON answer under a system prompt; counts against the daily budget.
+// Resolves the answer's JSON, or null. An answer cut off at the token limit says so instead.
 function ask(system, prompt, opts) {
   return turn(system, [{ role: 'user', parts: [{ text: prompt }] }], [], opts).then(function (c) {
-    return extractJson(textOf(c.parts));
+    var j = extractJson(textOf(c.parts));
+    if (!j && /MAX_TOKENS/.test(c.finish || '')) throw new Error('The answer was cut off at its length limit.');
+    return j;
   });
 }
 
