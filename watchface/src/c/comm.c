@@ -47,6 +47,7 @@ static void parse_alts(const char *s) {
 }
 
 static void inbox(DictionaryIterator *it, void *ctx) {
+  g.msgs_in++;
   int cmd = i32(it, MESSAGE_KEY_cmd, 0);
   Tuple *hbe = dict_find(it, MESSAGE_KEY_hbEvery);
   if (hbe) {
@@ -169,6 +170,10 @@ static bool send_event_now(int evt, int arg) {
   dict_write_int32(out, MESSAGE_KEY_evt, evt);
   dict_write_int32(out, MESSAGE_KEY_evtArg, arg);
   dict_write_int32(out, MESSAGE_KEY_dism, g.dismissed ? 1 : 0);
+  dict_write_int32(out, MESSAGE_KEY_frames, (int32_t)g.frames);
+  dict_write_int32(out, MESSAGE_KEY_msgsIn, (int32_t)g.msgs_in);
+  g.frames = 0;
+  g.msgs_in = 0;
   if (evt == EVT_AREA) dict_write_int32(out, MESSAGE_KEY_area, s_area);
   return app_message_outbox_send() == APP_MSG_OK;
 }
@@ -217,6 +222,10 @@ void comm_send_heartbeat(void) {
   dict_write_int32(out, MESSAGE_KEY_act, (int32_t)health_service_peek_current_activities());
   dict_write_int32(out, MESSAGE_KEY_batt, battery_state_service_peek().charge_percent);
   dict_write_int32(out, MESSAGE_KEY_dism, g.dismissed ? 1 : 0);
+  dict_write_int32(out, MESSAGE_KEY_frames, (int32_t)g.frames);
+  dict_write_int32(out, MESSAGE_KEY_msgsIn, (int32_t)g.msgs_in);
+  g.frames = 0;
+  g.msgs_in = 0;
   app_message_outbox_send();
 }
 

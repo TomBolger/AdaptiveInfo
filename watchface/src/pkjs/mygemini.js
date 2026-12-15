@@ -25,9 +25,9 @@
 // so its questions don't fill your list or become "past chats" Gemini learns from. A delete that
 // fails (offline) is kept and tried again from the beat. Or ask in temporary chats (never saved,
 // but Google then leaves out your saved info and past chats), or keep them all.
+var stats = require('./stats');
 var net = require('./net');
 var store = require('./store');
-var busy = require('./busy');
 
 var STATE = 'ai.mygemini';
 var LAST = 'ai.mygemini.last';
@@ -492,7 +492,7 @@ function once(question, lang, j) {
 // Ask your Gemini account. Resolves {text, images, model}; rejects with a reason to show. The watch
 // shows its "thinking" dots meanwhile.
 // opts.full: no "(Brief answer…)" on the end, for questions that ask for a whole list in their own words.
-function ask(question, opts) { return busy.track(askNow(question, opts || {})); }
+function ask(question, opts) { stats.ai(Date.now(), 'account'); return askNow(question, opts || {}); }
 
 function askNow(question, opts) {
   var st0 = status();

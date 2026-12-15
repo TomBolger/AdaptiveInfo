@@ -180,6 +180,8 @@ typedef struct {
   uint8_t alt_ids[MAX_ALTS];         // and its card id
   int alt_count;
   bool busy;                      // the agent is working on cards
+  uint32_t frames;                // screen redraws since the last heartbeat (battery report)
+  uint32_t msgs_in;               // messages from the phone since the last heartbeat
   // animation progress 0..1000 (spring-eased per element)
   int32_t t;            // raw linear 0..1000
   bool animating;

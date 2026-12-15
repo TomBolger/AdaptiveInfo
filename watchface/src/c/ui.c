@@ -1522,6 +1522,7 @@ static void busy_draw(GContext *ctx) {
 
 // ---- Canvas -------------------------------------------------------------------------------
 static void canvas_update(Layer *layer, GContext *ctx) {
+  g.frames++;
   s_frame_need = 0;
   s_frame_wait = 60000;
   graphics_context_set_fill_color(ctx, ui_bg());

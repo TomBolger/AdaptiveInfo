@@ -2,10 +2,10 @@
 // goes stale, never on every heartbeat. It writes card *content*; it never positions anything.
 var net = require('./net');
 var store = require('./store');
-var busy = require('./busy');
+var stats = require('./stats');
 
-// Every call to the model shows the watch's "thinking" dots until it answers.
-function post(url, body, opts) { return busy.track(net.postJson(url, body, opts)); }
+// The watch's "thinking" dots are not shown here: only for a new screen you're waiting on (index.js).
+function post(url, body, opts) { return net.postJson(url, body, opts); }
 
 var USAGE_KEY = 'ai.agent.usage';
 var CACHE_KEY = 'ai.agent.cache';
@@ -79,7 +79,7 @@ function textOf(parts) { return (parts || []).map(function (p) { return p.text |
 // The provider's own error message ("invalid x-api-key", "model not found") beats "HTTP 400".
 function apiPost(who, url, body, headers, timeoutMs) {
   headers['Content-Type'] = 'application/json';
-  return busy.track(net.request('POST', url, { headers: headers, body: JSON.stringify(body), timeoutMs: timeoutMs, full: true, retry: 1 })).then(function (r) {
+  return net.request('POST', url, { headers: headers, body: JSON.stringify(body), timeoutMs: timeoutMs, full: true, retry: 1 }).then(function (r) {
     var j = null;
     try { j = JSON.parse(r.text); } catch (e) {}
     if (r.status >= 200 && r.status < 300 && j) return j;
@@ -188,8 +188,8 @@ function gemini(system, contents, declarations, opts) {
   if (tools.length) body.tools = tools;
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':streamGenerateContent?alt=sse';
   if (!opts.uncounted) spend();
-  return busy.track(net.request('POST', url, { headers: { 'x-goog-api-key': s.geminiKey, 'Content-Type': 'application/json' },
-                                               body: JSON.stringify(body), timeoutMs: opts.timeoutMs || 60000, full: true, retry: 1 }))
+  return net.request('POST', url, { headers: { 'x-goog-api-key': s.geminiKey, 'Content-Type': 'application/json' },
+                                    body: JSON.stringify(body), timeoutMs: opts.timeoutMs || 60000, full: true, retry: 1 })
     .then(function (r) {
       if (r.status < 200 || r.status >= 300) {
         var j = null;
@@ -337,6 +337,7 @@ function turn(system, contents, declarations, opts) {
   opts = opts || {};
   if (!p) return Promise.reject(new Error('no AI key'));
   if (!opts.uncounted && budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
+  stats.ai(Date.now(), 'key');
   var s = store.get(), quickModel = p === 'claude' ? s.claudeQuickModel : p === 'openai' ? s.openaiQuickModel : '';
   if (!opts.quick || !quickModel) return IMPL[p](system, contents, declarations, Object.assign({}, opts, { quick: false }));
   return IMPL[p](system, contents, declarations, opts).catch(function (e) {

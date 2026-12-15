@@ -150,6 +150,8 @@
       "act",
       "batt",
       "dism",
+      "frames",
+      "msgsIn",
       "evt",
       "evtArg",
       "area",

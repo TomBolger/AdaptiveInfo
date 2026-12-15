@@ -19,12 +19,12 @@ grep -q "  var input = {" $D/src/pkjs/index.js
 python3 - "$D/src/pkjs/index.js" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-hook = "  agent.ask(screenPlan.system(platform()), screenPlan.prompt(input)"
+hook = "  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input)"
 assert hook in s
 diag = ("{ ctx: P.CTX_NAMES[S.decision.ctx], source: knowledge.source && knowledge.source(), "
         "picked: (input.cands || []).filter(function (c) { return /^idea\\./.test(c.rate || ''); }).map(function (c) { return c.title; }), "
         "trip: S.trip ? { to: S.trip.to, leave: S.trip.leave, about: S.trip.about || '' } : null, agentError: S.agentError || null, "
-        "using: agent.using(), "
+        "using: agent.using(), usage: { hour: require('./stats').summary(Date.now(), 1), day: require('./stats').summary(Date.now(), 24) }, "
         "collector: (function (k) { return { source: k.source, asker: k.asker, error: k.error || null, lastSync: k.lastSync, syncs: k.syncs, passes: k.passes, progress: k.progress, "
         "items: (k.items || []).map(function (it) { return { about: it.about, title: it.title, from: it.from, until: it.until, time: it.time || null, leave: it.leave || null, src: it.src || it.source, pass: it.pass }; }), "
         "notes: (k.notes || []).map(function (n) { return n.text; }) }; })(knowledge.status()) }")

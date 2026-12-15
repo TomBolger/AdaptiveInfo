@@ -453,6 +453,7 @@ select.pw { max-width: 48%; }
       <button data-p="saver">Saver</button><button data-p="normal">Normal</button><button data-p="aggressive">Aggressive</button>
     </div>
     <p class="hint" id="batteryHint"></p>
+    <p class="hint" id="batteryUse"></p>
     <details class="more" id="powerBox">
       <summary>More options</summary>
       <p class="hint">Change any of these and the profile becomes <i>Custom</i>; pick a profile above to go back.</p>
@@ -632,10 +633,26 @@ var POWER_HINT = {
   aggressive: 'Freshest everything: check-ins every minute, countdowns to the minute, the driving map follows every move. Uses the most battery.',
   custom: 'Custom: your own mix, below.'
 };
+// What used the battery: counted on the watch and phone (stats.js), last hour and since the last charge.
+function usageText(u) {
+  if (!u || !u.hour) return '';
+  var h = u.hour, d = u.day || {}, out = [];
+  if (d.drain) out.push('<b>Battery:</b> ' + d.drain.from + '% → ' + d.drain.to + '% in ' + d.drain.hours + ' h, about ' + d.drain.perDay + '% a day.');
+  var sent = Object.keys(h.sent || {}).map(function (k) { return h.sent[k] + ' ' + k; }).join(', ');
+  var ai = h.ai || {}, asks = [];
+  if (ai.screen) asks.push(ai.screen + ' screen plans');
+  if (ai.key) asks.push(ai.key + ' on your API key');
+  if (ai.account) asks.push(ai.account + ' on your Gemini account');
+  out.push('<b>Last hour:</b> the screen was redrawn ' + (h.frames || 0) + ' times; the watch heard ' + (h.msgsIn || 0) + ' messages from the phone' +
+    (sent ? ' (' + esc(sent) + ')' : '') + ' and checked in ' + (h.hb || 0) + ' times' + (h.starts ? '; the face started ' + h.starts + ' times' : '') + '.');
+  if (asks.length) out.push('AI questions: ' + asks.join(', ') + '.');
+  return out.join('<br>');
+}
 function renderPower(st) {
   var p = st.power || {}, name = p.profile || 'normal';
   Array.prototype.forEach.call(el('batterySeg').children, function (b) { b.className = b.getAttribute('data-p') === name ? 'sel' : ''; });
   el('batteryHint').textContent = POWER_HINT[name] || '';
+  el('batteryUse').innerHTML = usageText(st.usage);
   Array.prototype.forEach.call(document.querySelectorAll('select.pw'), function (sel) {
     if (sel !== document.activeElement) sel.value = String(p[sel.id.slice(3)]);
   });

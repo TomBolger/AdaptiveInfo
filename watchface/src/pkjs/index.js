@@ -30,6 +30,7 @@ var ideas = require('./ideas');
 var demo = require('./demo');
 var sender = require('./sender');
 var busy = require('./busy');
+var stats = require('./stats');
 var fetchers = require('./fetchers');
 var signals = require('./signals');
 var countries = require('./countries');
@@ -1013,6 +1014,43 @@ function nearestLifts() {
   }).sort(function (a, b) { return a.distM - b.distM; }).slice(0, 3);
 }
 
+// ---- coming back to the face ----------------------------------------------------------------------
+// Leaving the face for another app stops the phone side too, so it would start over: no position,
+// no weather, "idle", no plan, and a screen built from that. Instead it keeps what it knew (every
+// beat, on this phone only) and, back within half an hour, puts the screen you left straight back
+// up and carries on from there.
+var WARM = 'ai.warm', WARM_FOR = 30 * 60000;
+function saveWarm() {
+  var p = S.plan2;
+  store.setJson(WARM, { at: now(), pos: S.pos, speed: S.speed, weather: S.weather, dwell: S.dwell, ctxState: S.ctxState, decision: S.decision,
+                        venues: S.venues, layout: S.lastLayout || '',
+                        plan: p && p.plan ? { plan: p.plan, sig: p.sig, lastTry: p.lastTry } : null });
+}
+function restoreWarm() {
+  var w = store.getJson(WARM, null);
+  if (!w || !w.at || now() - w.at > WARM_FOR) return false;
+  if (w.pos) S.pos = w.pos;
+  if (w.speed != null) S.speed = w.speed;
+  if (w.weather) S.weather = w.weather;
+  if (w.dwell) S.dwell = w.dwell;
+  if (w.ctxState) S.ctxState = w.ctxState;
+  if (w.decision && w.decision.ctx !== CTX.DRIVE) S.decision = w.decision;
+  if (w.ctxState && w.ctxState.ctx === CTX.DRIVE) S.ctxState = context.newState();
+  if (Array.isArray(w.venues)) S.venues = w.venues;
+  if (w.plan && w.plan.plan) S.plan2 = { plan: w.plan.plan, sig: w.plan.sig || '', busy: false, lastTry: w.plan.lastTry || 0, why: null };
+  var layout = null;
+  try { layout = w.layout ? JSON.parse(w.layout) : null; } catch (e) { layout = null; }
+  // Not a driving view: the drive itself starts over, so its old screen would be out of date.
+  if (layout && layout.cards && layout.cards.some(function (c) { return c.kind === P.KIND.NAV; })) layout = null;
+  if (layout && layout.cards && layout.cards.length) {
+    S.prevPos = packer.positions(layout.cards);
+    sendLayout(layout, true);
+    S.warm = true;
+  }
+  log('back on the face: ' + Math.round((now() - w.at) / 1000) + ' s later');
+  return true;
+}
+
 function render(force) {
   if (settings().demo) return;
   var s = settings(), ctx = S.decision.ctx;
@@ -1134,7 +1172,11 @@ function maybePlan(data, cands) {
     previous: why ? why.previous : screenNow(), dismissed: why && why.dismissed, fresh: !!(why && why.fresh),
     read: read.titles(readNow(), t).slice(-15)
   };
-  agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 2500 }).then(function (json) {
+  stats.ai(t, 'screen');
+  // The watch's thinking dots only when you're waiting for this screen: you asked for new cards or
+  // dismissed one, or there's no plan yet. A routine re-plan happens quietly.
+  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 2500 });
+  (why || !st.plan ? busy.track(ask) : ask).then(function (json) {
     var plan = screenPlan.clean(json, cands, now(), platform(), input.about.concat([input.situation.weather || '']));
     if (!plan) { log('composer: no usable plan'); return; }
     st.plan = plan;
@@ -1185,10 +1227,14 @@ function beat(force) {
     return refreshCommon();
   }).then(function () {
     decide();
-    render(force === true);   // a quick look sends only what changed
+    // Back on the face with what it knew a moment ago: the screen you left is already up, so
+    // nothing is drawn from half the facts; the next render, with everything fetched, decides.
+    if (!S.warm) render(force === true);   // a quick look sends only what changed
     return Promise.all([contextData(), refreshSignals()]);
   }).then(function () {
     render();
+    S.warm = false;
+    saveWarm();
     sendHb();
     syncRelay(false).catch(function (e) { log('knowledge: ' + e.message); });
     readCar();
@@ -1196,6 +1242,7 @@ function beat(force) {
     log('beat failed: ' + (e && e.message));
   }).then(function () {
     S.working = false;
+    S.warm = false;
   });
 }
 
@@ -1283,7 +1330,10 @@ function onEvent(evt, arg, payload) {
       sendBusy();
       sendHb(true);   // a freshly started watch beats every minute until told otherwise
       if (settings().demo) showDemo(true);
-      else { render(true); beat('quick'); }   // everything once, then a fresh look that sends only changes
+      else if (S.warm && S.lastLayout) {   // back on the face: the screen you left, until the facts are in
+        try { sendLayout(JSON.parse(S.lastLayout), true); } catch (e) { render(true); }
+        beat('quick');
+      } else { render(true); beat('quick'); }   // everything once, then a fresh look that sends only changes
       break;
     case P.EVT.REFRESH:   // "Fetch new cards?": every card up is read; fresh data, and the agent picks other things
       S.dismissed = null;
@@ -1357,7 +1407,7 @@ function status() {
   var shown = JSON.parse(JSON.stringify(s));
   shown.myGeminiCookies = '';   // the sign-in never goes back to the page
   return {
-    settings: shown, power: power.resolve(s), profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardTypes: cardTypes(), platform: platform(), tesla: teslaStatus(),
+    settings: shown, power: power.resolve(s), usage: { hour: stats.summary(now(), 1), day: stats.summary(now(), 24) }, profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardTypes: cardTypes(), platform: platform(), tesla: teslaStatus(),
     ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
     speed: S.speed, cadence: S.cadence, steps: S.steps,
@@ -1397,8 +1447,9 @@ if (typeof Pebble !== 'undefined') {
     calendar.onChange(function () { if (!settings().demo) render(); });
     composer.setCountdown(power.resolve(settings()).countdown);
     sendCfg();
+    stats.start(now());
     if (settings().demo) startDemo();
-    else beat(true);
+    else { restoreWarm(); beat(true); }
   });
 
   Pebble.addEventListener('appmessage', function (e) {
@@ -1408,6 +1459,7 @@ if (typeof Pebble !== 'undefined') {
       S.cadence = Math.round((p.cadence || 0) / 2);
       S.act = p.act || 0;
       S.watchBatt = p.batt;
+      stats.heartbeat(now(), p);
       beat(false);
     }
     if (p.evt != null) onEvent(p.evt, p.evtArg || 0, p);

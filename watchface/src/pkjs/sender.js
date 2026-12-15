@@ -2,6 +2,7 @@
 // queued messages of the same group, so a slow link never replays stale layouts.
 // Turn-by-turn messages go to the front, ahead of picture chunks; `done` runs once the last
 // message of a sendAll has reached the watch, `fail` if any of it didn't.
+var stats = require('./stats');
 var queue = [];
 var busy = false;
 
@@ -11,6 +12,7 @@ function pump() {
   var item = queue.shift();
   Pebble.sendAppMessage(item.msg, function () {
     busy = false;
+    stats.sent(Date.now(), item.group);
     if (item.done) item.done();
     pump();
   }, function (e) {
