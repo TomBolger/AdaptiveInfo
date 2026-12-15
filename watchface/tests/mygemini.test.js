@@ -195,3 +195,29 @@ test('chats: deleted after the answer, retried when offline, left alone when kep
     assert.deepEqual(asked, [null, null, 1]);
   } finally { net.request = real; store.set({ myGemini: false, myGeminiChats: 'delete', myGeminiCookies: '' }); }
 });
+
+test('a connection that drops after the answer arrived still gives the answer; a list question is not told to be brief', async () => {
+  const real = net.request;
+  store.set({ myGemini: true, myGeminiCookies: '__Secure-1PSID=s; __Secure-1PSIDTS=t' });
+  let body = null;
+  net.request = (m, url, opts) => {
+    if (/RotateCookies/.test(url)) return Promise.resolve({ status: 200, text: '', headers: '' });
+    if (/\/app$/.test(url)) return Promise.resolve({ status: 200, text: '"SNlM0e":"TOK"', headers: '' });
+    if (/batchexecute/.test(url)) return Promise.resolve({ status: 200, text: '', headers: '' });
+    body = decodeURIComponent(opts.body);
+    const e = new Error('network error https://gemini.google.com/_/BardChatUi/data/x/StreamGenerate (after 31.0 s, 9 KB in)');
+    e.network = true;
+    e.partial = streamBody(['- REI package', '- REI package arrives today 2-6pm (Gmail)']) + '\n120\n[["wrb.fr",null,"[nul';
+    return Promise.reject(e);
+  };
+  try {
+    const r = await G.ask('List my deliveries', { full: true });
+    assert.equal(r.text, '- REI package arrives today 2-6pm (Gmail)');
+    assert.equal(r.partial, true);
+    assert.doesNotMatch(body, /Brief answer/);
+    net.request = (m, url) => /StreamGenerate/.test(url)
+      ? Promise.reject(Object.assign(new Error('network error https://gemini.google.com/_/BardChatUi/data/x/StreamGenerate (after 31.0 s, nothing in)'), { network: true }))
+      : Promise.resolve({ status: 200, text: '"SNlM0e":"TOK"', headers: '' });
+    await assert.rejects(G.ask('again?'), /dropped while Gemini was answering \(after 31\.0 s, nothing in\)/);
+  } finally { net.request = real; store.set({ myGemini: false, myGeminiCookies: '' }); }
+});

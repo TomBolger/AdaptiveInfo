@@ -173,7 +173,10 @@ function question(now, snapshot, have, pass, prose) {
 // What came back when it couldn't be read, without what it says: how long, whether there was a list.
 function shape(t) {
   t = String(t || '');
-  return { len: t.length, brace: t.indexOf('{') >= 0, refused: /\b(can't|cannot|unable|don't have access|not able|isn't available|turn on)\b/i.test(t) };
+  t = t.replace(/[\u2018\u2019]/g, "'");   // Gemini writes can\u2019t
+  return { len: t.length, brace: t.indexOf('{') >= 0,
+           refused: /\b(can't|cannot|unable|don't have access|do not have access|not able|isn't available|turn on|connect|enable)\b/i.test(t),
+           nothing: /\b(nothing|no (events|plans|appointments|emails?|messages|deliveries|items|reminders|tasks)|don't see any|didn't find|couldn't find|no upcoming)\b/i.test(t) };
 }
 
 function extract(text) {
@@ -249,10 +252,11 @@ function pullGemini(screen, snapshot, force) {
       var pass = PASSES[i], kbNow = store.getJson(GEM_KB, EMPTY), prose = agent.ready(), seen = null;
       var q = question(now, snapshot, kbNow, pass, prose);
       function ask() {   // a connection that drops mid-answer gets one more try straight away
-        return mygemini.ask(q).catch(function (e) { if (/dropped|too long/.test(e.message)) return mygemini.ask(q); throw e; });
+        return mygemini.ask(q, { full: true }).catch(function (e) { if (/dropped|too long/.test(e.message)) return mygemini.ask(q, { full: true }); throw e; });
       }
       return ask().then(function (r) {
         seen = shape(r.text);
+        if (r.partial) seen.partial = true;
         if (!prose) return extract(r.text);
         if (!String(r.text || '').trim()) return null;
         return agent.ask(STRUCTURE, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
@@ -340,4 +344,4 @@ function status() {
 
 module.exports = { split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
                    forget: forget, retire: retire, wipe: wipe, status: status, on: on, source: source, _norm: norm,
-                   _merge: merge, _question: question, PASSES: PASSES, _extract: extract };
+                   _merge: merge, _question: question, PASSES: PASSES, _extract: extract, _shape: shape };

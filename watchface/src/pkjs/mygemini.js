@@ -447,8 +447,9 @@ function signedOutText(st) {
 }
 
 function friendly(reason) {
+  var after = (/\((after [^)]*)\)/.exec(reason) || [])[1];   // "after 31.2 s, 14 KB in": a fixed cut-off shows here
   if (/^timeout /.test(reason)) return 'Gemini took too long to answer (it will try again).';
-  if (/^network error .*StreamGenerate/.test(reason)) return 'The connection dropped while Gemini was answering (it will try again).';
+  if (/^network error .*StreamGenerate/.test(reason)) return 'The connection dropped while Gemini was answering' + (after ? ' (' + after + ')' : '') + ' (it will try again).';
   if (/^network error /.test(reason)) return 'No connection to Gemini (it will try again).';
   return reason;
 }
@@ -471,29 +472,35 @@ function once(question, lang, j) {
     .then(function (m) {
       var mode = chatMode();
       var r = buildRequest(question, lang, s, m, mode === 'temporary');
-      return req('POST', r.url, j, r.headers, r.body, ASK_TIMEOUT).then(function (res) {
+      return req('POST', r.url, j, r.headers, r.body, ASK_TIMEOUT).catch(function (e) {
+        // The answer streams in whole again with each chunk: when the connection drops after some
+        // arrived, the last complete chunk may hold all or most of it.
+        if (e.partial && parse(e.partial).text) return { status: 200, text: e.partial, headers: '', partial: true };
+        throw e;
+      }).then(function (res) {
         store.setJson(LAST, { at: Date.now(), question: question, status: res.status, body: res.text.slice(0, 60000) });
         if (res.status === 401 || res.status === 403) throw new Error('signed_out');
         if (res.status !== 200) throw new Error('Gemini returned HTTP ' + res.status + '.');
         var p = parse(res.text);
         if (p.cid && mode === 'delete') { forget(p.cid); tidy(j); }
         if (!p.text && !p.images.length) throw new Error(p.errorCode != null ? 'Gemini error code ' + p.errorCode + '.' : 'Empty answer (Google may have changed the website).');
-        return { text: plain(p.text), images: p.images, model: m ? m.label : 'default' };
+        return { text: plain(p.text), images: p.images, model: m ? m.label : 'default', partial: !!res.partial };
       });
     });
 }
 
 // Ask your Gemini account. Resolves {text, images, model}; rejects with a reason to show. The watch
 // shows its "thinking" dots meanwhile.
-function ask(question) { return busy.track(askNow(question)); }
+// opts.full: no "(Brief answer…)" on the end, for questions that ask for a whole list in their own words.
+function ask(question, opts) { return busy.track(askNow(question, opts || {})); }
 
-function askNow(question) {
+function askNow(question, opts) {
   var st0 = status();
   if (st0.state === 'off') return Promise.reject(new Error('The Gemini account link is turned off in settings.'));
   if (st0.state !== 'working') return Promise.reject(new Error(NEEDS_SIGN_IN + (st0.lastError ? ' (last problem: ' + st0.lastError + ')' : '')));
   var lang = (typeof navigator !== 'undefined' && navigator.language || 'en').split('-')[0] || 'en';
   var j = jar(), started = Date.now();
-  var prompt = question + "\n\n(Brief answer, it's for my smartwatch.)";
+  var prompt = opts && opts.full ? question : question + "\n\n(Brief answer, it's for my smartwatch.)";
   return once(prompt, lang, j).catch(function (e) {
     // Old tokens: fetch the page again (and refresh the cookie) once, if there's time.
     var pageProblem = e.message === 'signed_out' || /^Gemini returned HTTP/.test(e.message);

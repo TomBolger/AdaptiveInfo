@@ -24,7 +24,7 @@ test('a dropped connection is tried again once, and says how long it took', asyn
   assert.deepEqual(await net.getJson('https://x.test/a'), { a: 1 });
   assert.equal(seen.length, 2);
   seen = fakeXhr(['drop', 'drop']);
-  await assert.rejects(net.getJson('https://x.test/b?key=SECRET'), e => /^network error https:\/\/x\.test\/b \(after \d+\.\d s\)$/.test(e.message));
+  await assert.rejects(net.getJson('https://x.test/b?key=SECRET'), e => /^network error https:\/\/x\.test\/b \(after \d+\.\d s, nothing in\)$/.test(e.message));
   seen = fakeXhr(['drop']);
   await assert.rejects(net.postJson('https://x.test/c', {}), /network error/);   // POSTs aren't repeated unless asked
   assert.equal(seen.length, 1);

@@ -26,6 +26,8 @@ function once(method, url, opts) {
       try { xhr.abort(); } catch (e) {}
       reject(new Error('timeout ' + url.split('?')[0]));
     }, opts.timeoutMs || 20000);
+    var got = 0;   // bytes of the answer so far: a drop after some arrived is not the same as none
+    xhr.onprogress = function (e) { if (e && e.loaded) got = e.loaded; };
     xhr.open(method, url, true);
     if (opts.binary) xhr.responseType = 'arraybuffer';
     var headers = opts.headers || {};
@@ -56,8 +58,9 @@ function once(method, url, opts) {
       var st = 0;
       try { st = xhr.status; } catch (e) {}
       var err = new Error('network error ' + url.split('?')[0] + ' (after ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s' +
-                          (st ? ', HTTP ' + st : '') + ')');
+                          (st ? ', HTTP ' + st : '') + (got ? ', ' + Math.round(got / 1024) + ' KB in' : ', nothing in') + ')');
       err.network = true;
+      if (got) { try { err.partial = xhr.responseText || ''; } catch (e) {} }   // what had arrived (mygemini reads it)
       reject(err);
     };
     xhr.send(opts.body == null ? null : opts.body);

@@ -185,3 +185,12 @@ test('a dropped connection gets one more try straight away', async () => {
     assert.equal(K.kb().items[0].about, 'bill:power');
   } finally { mygemini.ask = keep; }
 });
+
+test('an answer is described by shape, curly apostrophes and all', () => {
+  assert.equal(K._shape('I can\u2019t access Google Calendar right now.').refused, true);
+  assert.equal(K._shape('You have no events today or tomorrow.').nothing, true);
+  assert.equal(K._shape('You have no events today or tomorrow.').refused, false);
+  const list = K._shape('- REI package arrives today, Gmail');
+  assert.equal(list.refused || list.nothing || list.brace, false);
+  assert.equal(list.len, '- REI package arrives today, Gmail'.length);
+});
