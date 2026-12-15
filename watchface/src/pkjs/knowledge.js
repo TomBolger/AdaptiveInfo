@@ -229,24 +229,12 @@ function asker() {
 }
 function passesFor(who) { return PASSES.filter(function (p) { return who === 'gemini' || !p.gemini; }); }
 
-// Another app that reads your Gmail or calendar itself (Billy, with your Google sign-in) says so in
-// its report to the relay. While its last report is under COVER_MIN old, the face doesn't ask Gemini
-// the same thing. Returns who covers the pass, or null.
-var COVER_MIN = 50, COVERS = { mail: 'gmail', calendar: 'calendar' };
-function coveredBy(key, now) {
-  if (!COVERS[key] || !on()) return null;
-  var s = (store.getJson(SYNCS, []) || []).filter(function (x) {
-    return x && x.coverage && /^(ok|success|done)$/i.test(String(x.coverage[COVERS[key]] || '')) && now - x.at < COVER_MIN * 60000;
-  })[0];
-  return s ? String(s.by || 'another app') : null;
-}
-
 // The passes due now, most overdue first. A pass that failed waits RETRY_MIN before another try; one
 // whose answer is kept (held) goes as soon as it may. Going somewhere else makes trips and ideas due
 // once they're MOVED_MIN old.
 function duePasses(k, now, who, moved) {
   var last = k.last || {}, failed = k.failed || {}, held = store.getJson(GEM_HELD, null);
-  return passesFor(who).filter(function (p) { return !coveredBy(p.key, now); }).map(function (p) {
+  return passesFor(who).map(function (p) {
     var age = now - (last[p.key] || 0), every = everyMin(p, k, now) * 60000;
     var retry = failed[p.key] && now - failed[p.key] < RETRY_MIN * 60000;
     var due = !retry && (age >= every || (held && held.pass === p.key && now - held.at < HELD_FOR) ||
@@ -260,9 +248,9 @@ function schedule(k, now) {
   var who = asker(), syncs = store.getJson(GEM_SYNCS, []);
   return PASSES.map(function (p) {
     var last = (k.last || {})[p.key] || 0, mine = syncs.filter(function (s) { return s.pass === p.key; })[0] || null;
-    var by = coveredBy(p.key, now), on = !by && !!who && passesFor(who).indexOf(p) >= 0;
+    var on = !!who && passesFor(who).indexOf(p) >= 0;
     return { key: p.key, name: p.name, every: everyMin(p, k, now), last: last || null, next: on ? Math.max(now, last + everyMin(p, k, now) * 60000) : null,
-             on: on, by: by, needs: !by && p.gemini && who !== 'gemini' ? 'your Gemini account' : '',
+             on: on, needs: p.gemini && who !== 'gemini' ? 'your Gemini account' : '',
              saved: mine && mine.saved != null ? mine.saved : null, error: mine && mine.error || null };
   });
 }
@@ -496,7 +484,7 @@ function pullGemini(screen, snapshot, force) {
   var where = snapshot ? (snapshot.place || '') + '|' + (snapshot.situation || '') : '';
   var moved = !!(gst.situation && where && where !== gst.situation);
   var list = duePasses(have, now, who, moved);
-  if (force === 'all') list = passesFor(who).filter(function (p) { return !coveredBy(p.key, now); });
+  if (force === 'all') list = passesFor(who);
   else if (force) list = [passOf('life')].concat(list.filter(function (p) { return p.key !== 'life'; }));
   else list = list.slice(0, 1);   // one pass a beat: each can take a minute
   if (!list.length) return Promise.resolve(false);
@@ -590,5 +578,5 @@ function status() {
 module.exports = {
   _alike: alike, split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, connector: connector,
                    forget: forget, retire: retire, onAsk: onAsk, inbox: inbox, poll: function () { return relaySync(null, null, true); }, wipe: wipe, status: status, on: on, source: source, _norm: norm,
-                   _merge: merge, _coveredBy: coveredBy, _question: question, PASSES: PASSES, _extract: extract, _shape: shape,
+                   _merge: merge, _question: question, PASSES: PASSES, _extract: extract, _shape: shape,
                    duePasses: duePasses, progress: progress, note: note, onChange: onChange, asker: asker, _stuckMs: function (ms) { STUCK_MS = ms; } };
