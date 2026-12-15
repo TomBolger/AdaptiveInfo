@@ -2,288 +2,427 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>AdaptiveInfo</title>
 <style>
-:root { color-scheme: light dark; --accent: #0aa0e0; }
-body { font: 16px system-ui, -apple-system, sans-serif; margin: 0; padding: 16px 18px 60px; }
-h1 { font-size: 24px; margin: 8px 0 2px; }
-h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; opacity: .6; margin: 28px 0 8px; }
-p.hint { font-size: 13px; opacity: .7; margin: 4px 0 10px; }
-ol.hint { font-size: 13px; opacity: .7; margin: 4px 0 10px; padding-left: 20px; }
-.card { border-radius: 12px; background: rgba(128,128,128,.12); padding: 4px 14px; }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(128,128,128,.18); }
+:root { color-scheme: light dark; --accent: #0aa0e0; --bg: #f2f2f7; --card: #fff; --text: #111; --sub: rgba(60,60,67,.62); --sep: rgba(60,60,67,.16);
+        --field: rgba(118,118,128,.10); --ok: #1a9a4b; --bad: #d33a2c; --warn: #c97a00; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #000; --card: #1c1c1e; --text: #f2f2f7; --sub: rgba(235,235,245,.6); --sep: rgba(84,84,88,.55); --field: rgba(118,118,128,.24); --ok: #30d158; --bad: #ff6b5e; --warn: #ffb340; }
+}
+* { box-sizing: border-box; }
+body { font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 14px 70px; background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%; }
+header.top { padding: 22px 4px 10px; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+.brand i { width: 30px; height: 30px; border-radius: 50%; background: conic-gradient(from 200deg, #00aaff, #aa00aa, #ff5500, #00aa55, #00aaff); box-shadow: inset 0 0 0 7px var(--bg); }
+.conn { font-size: 13px; color: var(--sub); margin: 4px 0 10px; }
+.strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; padding: 4px 10px; border-radius: 99px; background: var(--card); color: var(--text); }
+.chip.ctx { background: var(--accent); color: #fff; font-weight: 700; text-transform: capitalize; }
+.chip.bad { color: var(--bad); } .chip.ok { color: var(--ok); }
+
+details.sec { background: var(--card); border-radius: 14px; margin: 12px 0; overflow: hidden; }
+details.sec > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 13px 14px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+details.sec > summary::-webkit-details-marker { display: none; }
+details.sec > summary::after { content: ''; width: 8px; height: 8px; border-right: 2px solid var(--sub); border-bottom: 2px solid var(--sub); transform: rotate(-45deg); transition: transform .15s; margin-left: 2px; }
+details.sec[open] > summary::after { transform: rotate(45deg); }
+.ico { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-size: 16px; color: #fff; }
+.t { flex: 1; min-width: 0; font-weight: 600; }
+.t small { display: block; font-weight: 400; font-size: 12.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { flex: none; font-size: 13px; color: var(--sub); max-width: 38%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge.bad { color: var(--bad); font-weight: 600; } .badge.ok { color: var(--ok); } .badge.busy { color: var(--accent); font-weight: 600; } .badge.warn { color: var(--warn, #c77700); }
+.body { padding: 0 14px 12px; border-top: 1px solid var(--sep); }
+
+h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--sub); font-weight: 600; margin: 18px 0 4px; }
+p.hint, .hint { font-size: 13px; color: var(--sub); margin: 6px 0 8px; }
+ol.hint { padding-left: 20px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--sep); }
 .row:last-child { border-bottom: 0; }
 .row label { flex: 1; }
-select, input[type=text], input[type=password], input[type=number] { font-size: 16px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.45); background: transparent; color: inherit; }
-input[type=text], input[type=password] { width: 100%; box-sizing: border-box; }
-textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.45); background: transparent; color: inherit; }
-input[type=number] { width: 70px; }
-input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
-button { font-size: 15px; padding: 9px 14px; border-radius: 9px; border: 0; background: var(--accent); color: #fff; font-weight: 600; }
-button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
-.stack { padding: 10px 0; border-bottom: 1px solid rgba(128,128,128,.18); }
+.stack { padding: 11px 0; border-bottom: 1px solid var(--sep); }
 .stack:last-child { border-bottom: 0; }
-.status { font-size: 14px; line-height: 1.5; }
-.pill { display: inline-block; padding: 2px 10px; border-radius: 99px; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
+select, input[type=text], input[type=password], input[type=number], textarea { font: inherit; font-size: 16px; padding: 8px 10px; border-radius: 9px; border: 0; background: var(--field); color: inherit; }
+select { max-width: 60%; }
+input[type=text], input[type=password], textarea { width: 100%; }
+textarea { font-size: 15px; }
+input[type=number] { width: 74px; }
+input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; width: 46px; height: 28px; border-radius: 99px; background: var(--field); position: relative; transition: background .15s; margin: 0; }
+input[type=checkbox]::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .15s; }
+input[type=checkbox]:checked { background: var(--ok); }
+input[type=checkbox]:checked::after { transform: translateX(18px); }
+button { font: inherit; font-size: 15px; padding: 9px 14px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font-weight: 600; }
+button.ghost { background: var(--field); color: var(--accent); }
+button:disabled { opacity: .45; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+.status { font-size: 14px; line-height: 1.55; padding: 10px 0; }
+.pill { display: inline-block; padding: 1px 9px; border-radius: 99px; background: var(--accent); color: #fff; font-weight: 600; font-size: 12px; }
 code, pre { font-size: 12px; }
-.swatch { width: 34px; height: 26px; border-radius: 7px; border: 1px solid rgba(128,128,128,.6); padding: 0; background-clip: padding-box; }
-.autotag { font-size: 12px; opacity: .6; margin-right: 8px; }
+pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; background: var(--field); padding: 8px; border-radius: 8px; }
+details.more > summary, details.sub > summary { padding: 11px 0; color: var(--accent); font-weight: 600; cursor: pointer; }
+details.sub { border-bottom: 1px solid var(--sep); }
+details.sub:last-child { border-bottom: 0; }
+.seg { display: flex; gap: 2px; padding: 3px; margin: 10px 0 4px; border-radius: 10px; background: var(--field); }
+.seg button { flex: 1; background: transparent; color: var(--text); font-weight: 500; padding: 7px 4px; border-radius: 8px; font-size: 14px; }
+.seg button.sel { background: var(--card); color: var(--text); font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+select.pw { max-width: 48%; }
+
+/* What the face knows: the passes */
+.passes { margin: 6px 0 2px; }
+.pass { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 0; border-bottom: 1px solid var(--sep); }
+.pass:last-child { border-bottom: 0; }
+.pass b { font-weight: 600; }
+.pass .when { font-size: 13px; color: var(--sub); text-align: right; }
+.pass .what { grid-column: 1 / -1; font-size: 13px; color: var(--sub); }
+.pass .what.bad { color: var(--bad); }
+.pass.off { opacity: .55; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--ok); vertical-align: 1px; }
+.dot.bad { background: var(--bad); } .dot.off { background: var(--sub); } .dot.busy { background: var(--accent); animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.gatherNow { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+#gatherInfo { font-size: 13.5px; line-height: 1.45; }
+
+/* colours */
+.swatch { width: 34px; height: 26px; border-radius: 7px; border: 1px solid var(--sep); padding: 0; background-clip: padding-box; }
+.autotag { font-size: 12px; color: var(--sub); margin-right: 8px; }
 .palette { display: none; grid-template-columns: repeat(8, 1fr); gap: 5px; padding: 6px 0 12px; }
 .palette.open { display: grid; }
-.palette button { height: 30px; border-radius: 6px; border: 1px solid rgba(128,128,128,.4); padding: 0; }
+.palette button { height: 30px; border-radius: 6px; border: 1px solid var(--sep); padding: 0; }
 .palette button.sel { outline: 3px solid var(--accent); outline-offset: 1px; }
-.palette .wide { grid-column: span 8; background: transparent; color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
+.palette .wide { grid-column: span 8; background: var(--field); color: var(--accent); font-weight: 600; }
 .presets { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
-.presets button { display: flex; align-items: center; gap: 6px; background: transparent; color: inherit; border: 1px solid rgba(128,128,128,.45); padding: 6px 10px; font-weight: 500; }
-.presets i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(128,128,128,.5); }
-#preview { display: block; margin: 6px auto 4px; }
-details.card > summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
-.rate { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid rgba(128,128,128,.18); }
+.presets button { display: flex; align-items: center; gap: 6px; background: var(--field); color: inherit; padding: 6px 10px; font-weight: 500; }
+.presets i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--sep); }
+#preview { display: block; margin: 12px auto 4px; }
+
+/* card type scores */
+.rate { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid var(--sep); }
 .rate .name { flex: 1; line-height: 1.25; }
-.rate .name small { display: block; font-size: 12px; opacity: .6; }
+.rate .name small { display: block; font-size: 12px; color: var(--sub); }
 .rate .score { min-width: 40px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .rate .score.pin { color: var(--accent); }
-.rate .score.never { color: #d33; }
+.rate .score.never { color: var(--bad); }
 .rate.never .name { opacity: .45; text-decoration: line-through; }
-.rate button { width: 38px; height: 34px; padding: 0; font-size: 15px; background: transparent; color: var(--accent); border: 1px solid var(--accent); }
-.rate button:disabled { opacity: .3; }
-.chat { padding: 10px 0 12px; }
+.rate button { width: 38px; height: 34px; padding: 0; font-size: 15px; background: var(--field); color: var(--accent); }
+
+/* chat */
+.chat { padding: 12px 0; }
 .msgs { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; padding: 4px 0 10px; }
-.msg { max-width: 82%; padding: 8px 12px; border-radius: 16px; line-height: 1.3; font-size: 15px; white-space: pre-wrap; word-wrap: break-word; }
+.msg { max-width: 82%; padding: 8px 12px; border-radius: 17px; line-height: 1.3; font-size: 15px; white-space: pre-wrap; word-wrap: break-word; }
 .msg.you { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 5px; }
-.msg.agent { align-self: flex-start; background: rgba(128,128,128,.22); border-bottom-left-radius: 5px; }
-.msg.face { align-self: center; max-width: 92%; font-size: 12px; opacity: .65; padding: 2px 8px; text-align: center; }
-.msg.empty { align-self: center; font-size: 13px; opacity: .6; text-align: center; max-width: 100%; }
-.typing { align-self: flex-start; display: flex; gap: 5px; padding: 12px 14px; border-radius: 16px; background: rgba(128,128,128,.22); }
+.msg.agent { align-self: flex-start; background: var(--field); border-bottom-left-radius: 5px; }
+.msg.face { align-self: center; max-width: 92%; font-size: 12px; color: var(--sub); padding: 2px 8px; text-align: center; }
+.msg.empty { align-self: center; font-size: 13px; color: var(--sub); text-align: center; max-width: 100%; }
+.typing { align-self: flex-start; display: flex; gap: 5px; padding: 12px 14px; border-radius: 16px; background: var(--field); }
 .typing i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .55; animation: hop 1s infinite ease-in-out; }
 .typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
 @keyframes hop { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-6px); } }
 .compose { display: flex; gap: 8px; align-items: flex-end; }
 .compose textarea { flex: 1; resize: none; min-height: 42px; max-height: 120px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 2px; }
-.chips button { background: transparent; color: var(--accent); border: 1px solid var(--accent); font-weight: 500; font-size: 13px; padding: 5px 10px; border-radius: 99px; }
-.hist { padding: 8px 0; border-top: 1px solid rgba(128,128,128,.18); display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
-.hist .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hist small { opacity: .6; font-size: 12px; white-space: nowrap; }
-.kind { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 1px 7px; border-radius: 99px; border: 1px solid currentColor; opacity: .7; }
-.note { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(128,128,128,.18); font-size: 14px; }
+.chips button { background: var(--field); color: var(--accent); font-weight: 500; font-size: 13px; padding: 5px 11px; border-radius: 99px; }
+.hist { padding: 8px 0; border-top: 1px solid var(--sep); display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+.hist .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.hist small { color: var(--sub); font-size: 12px; white-space: nowrap; }
+.kind { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 1px 7px; border-radius: 99px; border: 1px solid currentColor; color: var(--sub); }
+.note { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid var(--sep); font-size: 14px; }
 .note span { flex: 1; }
-.note button { width: 30px; height: 28px; padding: 0; background: transparent; color: inherit; border: 1px solid rgba(128,128,128,.45); }
-.seg { display: flex; gap: 6px; padding: 12px 0 6px; }
-.seg button { flex: 1; background: transparent; color: var(--accent); border: 1px solid var(--accent); font-weight: 600; padding: 9px 4px; }
-.seg button.sel { background: var(--accent); color: #fff; }
-select.pw { max-width: 48%; }
-details.more > summary { padding: 10px 0; color: var(--accent); font-weight: 600; cursor: pointer; }
-pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; background: rgba(128,128,128,.12); padding: 8px; border-radius: 8px; }
+.note small { color: var(--sub); }
+.note button { flex: none; width: 30px; height: 28px; padding: 0; background: var(--field); color: var(--sub); }
 </style>
 </head>
 <body>
-<h1>AdaptiveInfo</h1>
-<p class="hint" id="conn">Connecting to the watchface…</p>
+<header class="top">
+  <div class="brand"><i></i>AdaptiveInfo</div>
+  <p class="conn" id="conn">Connecting to the watchface…</p>
+  <div class="strip" id="strip"></div>
+</header>
 
-<h2>Talk to the agent</h2>
-<div class="card">
-  <div class="chat">
-    <div class="msgs" id="msgs"></div>
-    <div class="compose"><textarea id="chatText" rows="1" placeholder="Tell it what you want from your face…"></textarea><button id="chatSend">Send</button></div>
-    <div class="chips" id="chips"></div>
-  </div>
-  <details class="stack" id="histBox">
-    <summary><b>Recent conversations</b> <span class="hint" id="histCount"></span></summary>
-    <p class="hint">What you typed here, the yes/no questions from the shake menu, and what the face did about them.
-      Tap one to read it; tap a settings chat to carry on with it.</p>
-    <div id="hist"></div>
-    <div class="row"><button class="ghost" id="newChat">New conversation</button> <button class="ghost" id="clearChats">Clear history</button></div>
-  </details>
-  <details class="stack" id="notesBox">
-    <summary><b>What it remembers about you</b> <span class="hint" id="notesCount"></span></summary>
-    <p class="hint">Learned from your answers. Every AI call that picks or writes cards reads these.</p>
-    <div id="notes"></div>
-    <div id="hiddenRow"></div>
-  </details>
-</div>
-
-<h2>Right now</h2>
-<div class="card status" id="now">—</div>
-<div class="stack"><span><button class="ghost" id="netTest">Test connections</button></span><div id="netResult" class="hint"></div></div>
-
-<h2>The agent</h2>
-<div class="card">
-  <p class="hint">The face's rules pick cards every minute on their own. With an AI, an agent also <b>checks in</b> now and then: it reads
-    your day, tells the rules what matters until next time (more of this card, less of that) and builds cards of its own: a place with
-    its Google Maps photo and stars, a reminder, an idea. Between check-ins the rules carry on with what it said.</p>
-  <div class="row"><label for="feed">Let the agent check in</label><input type="checkbox" id="feed"></div>
-  <div class="stack" id="whoBox">
-    <label for="agentProvider"><b>Who</b></label>
-    <select id="agentProvider"></select>
-    <p class="hint" id="whoHint"></p>
-    <div class="row" id="modelRow"><label for="modelPick">Model</label><select id="modelPick" style="width:60%"></select></div>
-    <div class="row" id="modelOtherRow" style="display:none"><label for="modelOther">Model id</label><input type="text" id="modelOther" style="width:60%"></div>
-  </div>
-  <p class="hint" id="noAgent" style="display:none">Add an AI key under <i>Your keys</i>, or link your Gemini account, and the agent can
-    start checking in. Until then the rules run the face alone.</p>
-  <div class="row"><label for="checkinMin">Check in every</label>
-    <select id="checkinMin"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">hour</option>
-      <option value="120">2 hours</option><option value="240">4 hours</option></select></div>
-  <p class="hint" id="checkinInfo"></p>
-  <span><button class="ghost" id="checkinNow">Check in now</button></span>
-</div>
-
-<h2>Battery</h2>
-<div class="card">
-  <div class="seg" id="batterySeg">
-    <button data-p="saver">Battery saver</button><button data-p="normal">Normal</button><button data-p="aggressive">Aggressive</button>
-  </div>
-  <p class="hint" id="batteryHint"></p>
-  <details class="more" id="powerBox">
-    <summary>More options</summary>
-    <p class="hint">Change any of these and the profile becomes <i>Custom</i>; pick a profile above to go back.</p>
-    <div class="row"><label for="pw_hbStill">Watch checks in with the phone while you sit still (on the move, or with something
-      coming up, it's every minute)</label><select id="pw_hbStill" class="pw"><option value="1">every minute</option><option value="2">2 minutes</option>
-      <option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></div>
-    <div class="row"><label for="pw_scrollEvery">Scroll text too long for its card</label><select id="pw_scrollEvery" class="pw">
-      <option value="1">every minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option>
-      <option value="15">15 minutes</option><option value="0">never</option></select></div>
-    <div class="row"><label for="pw_countdown">Countdowns ("in 25 min")</label><select id="pw_countdown" class="pw">
-      <option value="exact">every minute</option><option value="steps">by the minute when close</option>
-      <option value="coarse">5-minute steps</option></select></div>
-    <div class="row"><label for="pw_mapRefresh">Driving map pictures (with a Maps key)</label><select id="pw_mapRefresh" class="pw">
-      <option value="often">often (turn sooner)</option><option value="normal">normal</option><option value="rarely">rarely (fewest)</option></select></div>
-    <div class="row"><label for="pw_puck">Your position on the driving map</label><select id="pw_puck" class="pw">
-      <option value="every">every change</option><option value="normal">when it visibly moves</option><option value="saver">less often</option></select></div>
-    <div class="row"><label for="pw_fixStill">GPS fix while you sit still (the phone's battery)</label><select id="pw_fixStill" class="pw">
-      <option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></div>
-  </details>
-</div>
-
-<svg id="preview" width="180" height="180" viewBox="0 0 260 260"></svg>
-
-<h2>Clock</h2>
-<div class="card">
-  <div class="row"><label for="clockFont">Typeface</label><select id="clockFont"><option value="leco">LECO</option><option value="sans">Sans (Figtree)</option><option value="serif">Serif (EB Garamond)</option></select></div>
-  <div class="row"><label for="hoursBold">Hours weight</label><select id="hoursBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
-  <div class="row"><label for="minutesBold">Minutes weight</label><select id="minutesBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
-  <div class="row"><label for="hourFormat">Hours</label><select id="hourFormat"><option value="watch">As the watch is set</option><option value="12">12-hour</option><option value="24">24-hour</option></select></div>
-  <div class="row"><label for="ampm">AM / PM (12-hour)</label><input type="checkbox" id="ampm"></div>
-  <div class="row"><label for="leadingZero">Leading zero (09)</label><input type="checkbox" id="leadingZero"></div>
-  <div class="row"><label for="clockAlign">Line up</label><select id="clockAlign"><option value="right">Right, against the rail</option><option value="center">Centred</option></select></div>
-  <div class="row"><label for="anim">Animations</label><input type="checkbox" id="anim"></div>
-</div>
-
-<h2>Colours</h2>
-<div class="card">
-  <div class="presets" id="presets"></div>
-  <div id="colors"></div>
-  <p class="hint" id="railHint"></p>
-</div>
-
-<h2>With no cards</h2>
-<div class="card">
-  <p class="hint">Up to three widgets ride the rail when nothing else is on screen.</p>
-  <div class="row"><label for="w0">Top</label><select id="w0" class="widget"></select></div>
-  <div class="row"><label for="w1">Middle</label><select id="w1" class="widget"></select></div>
-  <div class="row"><label for="w2">Bottom</label><select id="w2" class="widget"></select></div>
-  <div class="row"><label for="idleCards">Cards anyway</label>
-    <select id="idleCards"><option value="none">None (just the time)</option><option value="weather">Weather</option><option value="next">Next event</option><option value="both">Weather + next event</option></select></div>
-  <div class="row"><label for="signals">Cards about where you are and what's coming (tides, exchange rates abroad, rain in 20 minutes, air quality, meteor showers, your parked car...). Free services, no keys</label><input type="checkbox" id="signals"></div>
-  <div class="row"><label for="stepGoal">Daily step goal (for the evening nudge)</label><input type="number" id="stepGoal" min="1000" max="50000" step="500"></div>
-  <div class="row"><label for="statusIcons">Show when the phone is away or quiet time is on</label><input type="checkbox" id="statusIcons"></div>
-  <div class="row"><label for="restfulSleep">Sleep widget counts restful sleep only</label><input type="checkbox" id="restfulSleep"></div>
-  <div class="row"><label for="units">Units</label><select id="units"><option value="auto">Automatic</option><option value="imperial">Imperial</option><option value="metric">Metric</option></select></div>
-</div>
-
-<h2>Card types</h2>
-<details class="card" id="ratingsBox">
-  <summary>Your score for each card type <span id="ratingsCount" class="hint"></span></summary>
-  <p class="hint">Most recently shown first. 0 leaves it to the face; up makes a type show more, down less.
-    <b>+10 pins it</b>: on screen whenever there's one to show (in every context but sleep and the full-screen driving view);
-    with more than 3 pinned, the 3 most useful of them stay pinned. <b>−10 never shows it again</b>. Your
-    scores are passed on to the agent too. The agent names its own kinds of card (place reviews, cooking, a show tonight...); they
-    appear here as it makes them, with how often you dismissed or hid them. It hears that, and so does −10.</p>
-  <div id="ratings"></div>
-</details>
-
-<h2>World clock widget</h2>
-<div class="card">
-  <div class="row"><label for="worldName">Label (up to 7 letters)</label><input type="text" id="worldName" maxlength="7" style="width:40%"></div>
-  <div class="row"><label for="worldZone">Time zone</label><input type="text" id="worldZone" placeholder="Europe/London" style="width:55%"></div>
-  <div class="row"><label for="worldOffset">Or hours from UTC</label><input type="number" id="worldOffset" step="0.5" min="-12" max="14"></div>
-</div>
-
-<h2>Buzzes</h2>
-<div class="card">
-  <div class="row"><label for="btVibe">When the phone disconnects</label><input type="checkbox" id="btVibe"></div>
-  <div class="row"><label for="hourlyVibe">Chime</label><select id="hourlyVibe"><option value="off">Off</option><option value="hour">Every hour</option><option value="half">Every half hour</option></select></div>
-</div>
-
-<h2>Shake menu</h2>
-<div class="card">
-  <p class="hint">A shake turns the backlight on and shows "Shake for menu". Shake again to open it: with cards up,
-    <i>Dismiss a card?</i> (which offers <i>Fetch new cards?</i>, then each card by name, then <i>Clear the screen?</i>;
-    after a card goes, <i>Was it irrelevant to you?</i> shows that kind less) then <i>Chat with the agent?</i>; with none, <i>Show cards?</i> then
-    <i>Chat with the agent?</i>; while driving, <i>Exit driving mode?</i>, <i>Chat with the agent?</i> and <i>Stop directions?</i>.
-    After you leave driving mode it stays off for the rest of the trip; while the face still thinks you're driving, the menu starts
-    with <i>Driving mode?</i> to bring it back. Shake for yes; waiting skips and never changes anything.
-    Dismissed cards stay away until there's a new reason for cards (somewhere new, an event coming up, a trip).</p>
-  <p class="hint"><b>Chat with the agent</b>: it asks up to three yes/no questions about what's on screen ("Going out for lunch?",
-    "Is the recipe card useful now?") and acts on your answers: a route, a card taken away for a while, a note about you.
-    While driving, a calendar event with a place that's on now or within the hour is always its first question.
-    It writes the questions while the menu opens, with your quick model below, so there's little waiting.</p>
-  <div class="row"><label for="vibe">Buzz when you choose</label><input type="checkbox" id="vibe"></div>
-  <div class="row"><label for="voiceOn">Also offer <i>Speak to the agent?</i> (dictation, experimental: the watch may not allow it on a watchface)</label><input type="checkbox" id="voiceOn"></div>
-</div>
-
-<h2>Places</h2>
-<div class="card">
-  <div class="row"><span>Home: <b id="homeText">not set</b></span><span><button class="ghost" data-here="home">Here</button></span></div>
-  <div class="row"><span>Work: <b id="workText">not set</b></span><span><button class="ghost" data-here="work">Here</button></span></div>
-  <div class="row"><label>Work hours</label><span><input type="number" id="workStart" min="0" max="23"> – <input type="number" id="workEnd" min="1" max="24"></span></div>
-  <div class="stack">
-    <label for="places"><b>Your places</b>: one per line, <i>Name: address</i>.</label>
-    <p class="hint">E.g. <i>School: 1200 Oak St, Springfield</i>. Trips to these get a route map with traffic.</p>
-    <textarea id="places" rows="4" placeholder="School: 1200 Oak St, Springfield&#10;Gym: 55 Main St, Springfield"></textarea>
-  </div>
-</div>
-
-<h2>About you</h2>
-<div class="card">
-  <div class="stack">
-    <label for="profile"><b>Your routine</b>: what the planner should know.</label>
-    <p class="hint">An API key (Gemini, Claude or ChatGPT) does <b>not</b> carry what that app knows about you: no saved memories, past chats,
-      Gmail or Maps history.
-      The planner only sees your phone's calendar, your places and this text. Write it the way you'd brief an assistant, e.g.
-      <i>"Weekdays I leave work at 2:50 to pick up my daughter Ava from School at 3:15. Wednesdays she has swim at the Y until 5."</i>
-      Up to 4000 characters, stored only on this phone and sent only to the AI you picked, with your key.</p>
-    <textarea id="profile" rows="8" maxlength="4000"></textarea>
-    <details>
-      <summary class="hint"><b>Bring over what ChatGPT (or Claude, or Gemini) already knows about you</b></summary>
-      <p class="hint">Copy this, paste it into a chat in the ChatGPT app, then paste its answer into the box above. Read it first and
-        take out anything you'd rather the face didn't know.</p>
-      <textarea id="importPrompt" rows="7" readonly></textarea>
-      <button class="ghost" id="copyImport">Copy</button> <span id="copyState" class="hint"></span>
+<details class="sec" id="sec_talk" open>
+  <summary><span class="ico" style="background:#0aa0e0">💬</span><span class="t">Talk to the agent<small>Ask why, or tell it what you want</small></span><span class="badge" id="b_talk"></span></summary>
+  <div class="body">
+    <div class="chat">
+      <div class="msgs" id="msgs"></div>
+      <div class="compose"><textarea id="chatText" rows="1" placeholder="Tell it what you want from your face…"></textarea><button id="chatSend">Send</button></div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <details class="sub" id="histBox">
+      <summary>Recent conversations <span class="hint" id="histCount"></span></summary>
+      <p class="hint">What you typed here, the yes/no questions from the shake menu, and what the face did about them.
+        Tap one to read it; tap a settings chat to carry on with it.</p>
+      <div id="hist"></div>
+      <div class="btns"><button class="ghost" id="newChat">New conversation</button><button class="ghost" id="clearChats">Clear history</button></div>
+    </details>
+    <details class="sub" id="notesBox">
+      <summary>What it remembers about you <span class="hint" id="notesCount"></span></summary>
+      <p class="hint">Learned from your answers. Every AI call that picks or writes cards reads these.</p>
+      <div id="notes"></div>
+      <div id="hiddenRow"></div>
     </details>
   </div>
-</div>
+</details>
 
-<h2>Your assistant (ChatGPT, Claude…)</h2>
-<div class="card">
-  <p class="hint">Let the AI that already knows you keep the face informed. It reads your email, calendar and what it remembers about
-    you, then stores short notes for your watch on the AdaptiveInfo relay: <i>"REI package arrives today, signature needed"</i>,
-    <i>"Dentist: bring the new insurance card"</i>. The face turns them into cards at the right time and place. Your keys and
-    sign-ins never go to the relay; only these short notes do, and they expire within a week.</p>
-  <div class="stack">
-    <label for="relayUrl"><b>Relay address</b></label>
-    <input type="text" id="relayUrl" placeholder="https://adaptiveinfo-relay.tombolger.workers.dev" autocomplete="off" spellcheck="false">
-    <p class="hint">Leave it as it is unless you run your own relay (see relay/README.md in the repository). Nothing is sent until you make a link below.</p>
+<details class="sec" id="sec_gather" open>
+  <summary><span class="ico" style="background:#aa00aa">✨</span><span class="t">What the face knows<small>Gathered from your email, calendar, trips and interests</small></span><span class="badge" id="b_gather"></span></summary>
+  <div class="body">
+    <p class="hint">Your own AI is asked one question at a time, each at its own pace, and what it finds becomes cards when its time
+      comes: a delivery today, when to leave for a pickup, an idea for tonight. Between questions the face keeps countdowns, traffic
+      and the weather fresh by itself.</p>
+    <p class="hint" id="gatherWho"></p>
+    <div class="seg" id="paceSeg"><button data-p="often">Often</button><button data-p="normal">Normal</button><button data-p="light">Light</button></div>
+    <p class="hint" id="paceHint"></p>
+    <div class="passes" id="passes"></div>
+    <div class="gatherNow"><button id="checkinNow">Check in now</button></div>
+    <div id="gatherInfo" class="hint"></div>
+    <div class="row"><label for="feed">Ideas picked for you<br><span class="hint">Recipes, places, a next step for a project: only today, from what it knows about you</span></label><input type="checkbox" id="feed"></div>
+    <details class="sub">
+      <summary>Everything it knows <span class="hint" id="knowCount"></span></summary>
+      <div id="relayItems" class="hint"></div>
+      <div class="btns"><button class="ghost" id="relayWipe">Delete everything it knows</button></div>
+    </details>
   </div>
-  <div class="row"><label for="relayOn"><b>Use the connector</b></label><input type="checkbox" id="relayOn"></div>
-  <p class="hint">Off keeps the relay address, your links and what it stored; on again picks up where it was. While it's off or
-    not set up, the face asks your signed-in Gemini account instead (Your Gemini account, below): every check-in interval, sooner
-    when you go somewhere else, and right away when you shake for new cards.</p>
-  <div class="row"><label for="relayShare">Also tell it roughly where I am and what I'm doing (home, work, driving…)</label><input type="checkbox" id="relayShare"></div>
-  <div class="stack">
-    <span><button class="ghost" id="relayConnector">Make a connector link</button> <button class="ghost" id="relaySync">Check now</button></span>
+</details>
+
+<details class="sec" id="sec_ai">
+  <summary><span class="ico" style="background:#5856d6">🧠</span><span class="t">AI and models<small>Who lays out the screen and chats with you</small></span><span class="badge" id="b_ai"></span></summary>
+  <div class="body">
+    <div class="stack" id="whoBox">
+      <div class="row"><label for="agentProvider">Who</label><select id="agentProvider"></select></div>
+      <p class="hint" id="whoHint"></p>
+      <div class="row" id="modelRow"><label for="modelPick">Model</label><select id="modelPick"></select></div>
+      <div class="row" id="modelOtherRow" style="display:none"><label for="modelOther">Model id</label><input type="text" id="modelOther" style="width:60%"></div>
+    </div>
+    <p class="hint" id="noAgent" style="display:none">Add an AI key under <i>Your keys</i>, or sign in to your Gemini account. Until then the
+      face's rules run the screen alone.</p>
+    <div class="row"><label for="composer">Your AI lays out the screen<br><span class="hint">Which cards, their order, words and size. About one call when what's on offer changes, after a dismiss, or each hour. Off: the face's rules do it.</span></label><input type="checkbox" id="composer"></div>
+    <div class="row"><label for="agentDailyLimit">Max AI calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
+    <div class="btns"><button class="ghost" id="testAgent">Test the AI</button> <span id="agentStatus" class="hint"></span></div>
+  </div>
+</details>
+
+<details class="sec" id="sec_gemini">
+  <summary><span class="ico" style="background:#1a73e8">G</span><span class="t">Your Gemini account<small>Unofficial: reads your Gmail, Calendar, Keep and Maps</small></span><span class="badge" id="b_gemini"></span></summary>
+  <div class="body">
+    <div class="row"><label for="myGemini">Use my Gemini account</label><input type="checkbox" id="myGemini"></div>
+    <p class="hint" id="gemState">—</p>
+    <p class="hint">Your Gemini account knows what an API key can't: saved info, past chats, Gmail, Calendar, Keep and the places
+      saved in Google Maps. Without a companion app the face can't show Google's sign-in, so it uses your gemini.google.com session cookies.</p>
+    <details class="sub">
+      <summary>How to sign in</summary>
+      <ol class="hint">
+        <li>On a computer, open a <b>Firefox</b> private window, sign in to gemini.google.com, and copy the cookies (below). Then close
+          the window without signing out. Not Chrome: on Windows and Mac, Chrome now ties a Google sign-in to that computer's security
+          chip, so cookies copied out of it stop working within the hour.</li>
+        <li>Easiest: Firefox's developer tools (F12), <i>Storage</i>, <i>Cookies</i>, <i>https://gemini.google.com</i>, type <i>PSID</i> in the filter, and copy
+          the values of <i>__Secure-1PSID</i> and <i>__Secure-1PSIDTS</i> as <i>__Secure-1PSID=…; __Secure-1PSIDTS=…</i>.</li>
+        <li>Or: the <i>Network</i> tab, reload, right-click any gemini.google.com request (e.g. <i>app</i>), then
+          <i>Copy Value → Copy as cURL</i>.</li>
+      </ol>
+      <p class="hint">Google swaps <i>__Secure-1PSIDTS</i> every few minutes; the face does the same every 9 minutes while it runs, so
+        the sign-in stays fresh. If the browser you copied from stays open, it competes with the face, so close it. Signing out
+        of Google in that browser ends the face's session too. A slow answer is not a sign-out: the face just tries again.</p>
+    </details>
+    <p class="hint"><b>These cookies are your Google sign-in.</b> They're stored only in this app on your phone and sent only to
+      gemini.google.com and accounts.google.com. This is unofficial: it can break whenever Google changes the site, and it may be
+      against Google's terms. To revoke it, sign out of that session from your Google account's devices page.</p>
+    <textarea id="myGeminiCookies" rows="3" autocomplete="off" spellcheck="false" placeholder="curl 'https://gemini.google.com/app' -H 'cookie: …'  or  __Secure-1PSID=…; __Secure-1PSIDTS=…"></textarea>
+    <div class="btns"><button class="ghost" id="gemForget">Forget the sign-in</button></div>
+    <div class="row"><label for="myGeminiChats">Its chats in your Gemini history</label>
+      <select id="myGeminiChats"><option value="delete">Delete after each answer</option><option value="temporary">Temporary chats</option><option value="keep">Keep them</option></select></div>
+    <p class="hint">Every question starts a chat in your Gemini list. <i>Delete</i> removes it once the answer is in. <i>Temporary chats</i>
+      are never saved, but Google then leaves out your saved info and past chats, so cards are less personal.</p>
+    <details class="sub">
+      <summary>Ask it something</summary>
+      <input type="text" id="gemQuestion" placeholder="What do I have going on for the rest of today?">
+      <div class="btns"><button class="ghost" id="gemTest">Ask my Gemini</button><button class="ghost" id="gemLast">Show last raw reply</button></div>
+      <div id="gemAnswer" class="hint" style="white-space:pre-wrap"></div>
+      <textarea id="gemRaw" rows="8" readonly style="display:none;font-family:monospace;font-size:11px"></textarea>
+    </details>
+  </div>
+</details>
+
+<details class="sec" id="sec_keys">
+  <summary><span class="ico" style="background:#8e8e93">🔑</span><span class="t">Your keys<small>Bring your own; stored only on this phone</small></span><span class="badge" id="b_keys"></span></summary>
+  <div class="body">
+    <p class="hint">Each answer is a plain API call with your key: it doesn't show up in your ChatGPT, Claude or Gemini chats. Pick which
+      one runs the face, and its model, under <i>AI and models</i>.</p>
+    <div class="stack">
+      <label for="geminiKey"><b>Gemini API key</b></label>
+      <p class="hint">Free at aistudio.google.com → Get API key.</p>
+      <input type="password" id="geminiKey" placeholder="AIza…" autocomplete="off">
+    </div>
+    <div class="stack">
+      <label for="claudeKey"><b>Anthropic API key</b> (Claude)</label>
+      <p class="hint">platform.claude.com → API keys. Paid by usage, separate from a Claude subscription.</p>
+      <input type="password" id="claudeKey" placeholder="sk-ant-…" autocomplete="off">
+      <div class="row"><label for="claudeQuickModel">Quick model (shake menu); empty: the main model</label><input type="text" id="claudeQuickModel" style="width:45%"></div>
+    </div>
+    <div class="stack">
+      <label for="openaiKey"><b>OpenAI API key</b> (ChatGPT)</label>
+      <p class="hint">platform.openai.com → API keys. Paid by usage, separate from a ChatGPT Plus subscription.</p>
+      <input type="password" id="openaiKey" placeholder="sk-…" autocomplete="off">
+      <div class="row"><label for="openaiQuickModel">Quick model (shake menu); empty: the main model</label><input type="text" id="openaiQuickModel" style="width:45%"></div>
+    </div>
+    <div class="stack">
+      <label for="mapsKey"><b>Google Maps Platform key</b>: map pictures and live traffic on trip cards, the moving map while you
+        drive, place photos and ratings.</label>
+      <p class="hint">console.cloud.google.com: enable <i>Maps Static API</i>, <i>Routes API</i>, <i>Geocoding API</i> and
+        <i>Places API (New)</i>, then create a key restricted to those four. Without one, trips still get a drawn route from the public
+        OSRM router, but no map picture and no traffic.</p>
+      <input type="password" id="mapsKey" placeholder="optional" autocomplete="off">
+    </div>
+    <div class="stack">
+      <label for="graphhopperKey"><b>GraphHopper key</b>: suggested running loops.</label>
+      <p class="hint">Free at graphhopper.com → Dashboard → API keys.</p>
+      <input type="password" id="graphhopperKey" placeholder="optional" autocomplete="off">
+      <div class="row"><label for="runLoopKm">Loop length (km)</label><input type="number" id="runLoopKm" min="1" max="42"></div>
+    </div>
+  </div>
+</details>
+
+<details class="sec" id="sec_look">
+  <summary><span class="ico" style="background:#ff5500">🎨</span><span class="t">Look<small>Clock, colours and widgets</small></span><span class="badge" id="b_look"></span></summary>
+  <div class="body">
+    <svg id="preview" width="170" height="170" viewBox="0 0 260 260"></svg>
+    <div class="presets" id="presets"></div>
+    <h3>Clock</h3>
+    <div class="row"><label for="clockFont">Typeface</label><select id="clockFont"><option value="leco">LECO</option><option value="sans">Sans (Figtree)</option><option value="serif">Serif (EB Garamond)</option></select></div>
+    <div class="row"><label for="hoursBold">Hours weight</label><select id="hoursBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
+    <div class="row"><label for="minutesBold">Minutes weight</label><select id="minutesBold"><option value="true">Bold</option><option value="false">Light</option></select></div>
+    <div class="row"><label for="hourFormat">Hours</label><select id="hourFormat"><option value="watch">As the watch is set</option><option value="12">12-hour</option><option value="24">24-hour</option></select></div>
+    <div class="row"><label for="ampm">AM / PM (12-hour)</label><input type="checkbox" id="ampm"></div>
+    <div class="row"><label for="leadingZero">Leading zero (09)</label><input type="checkbox" id="leadingZero"></div>
+    <div class="row"><label for="clockAlign">Line up</label><select id="clockAlign"><option value="right">Right, against the rail</option><option value="center">Centred</option></select></div>
+    <div class="row"><label for="anim">Animations</label><input type="checkbox" id="anim"></div>
+    <h3>Colours</h3>
+    <div id="colors"></div>
+    <p class="hint" id="railHint"></p>
+    <h3>With no cards</h3>
+    <p class="hint">Up to three widgets ride the rail when nothing else is on screen.</p>
+    <div class="row"><label for="w0">Top</label><select id="w0" class="widget"></select></div>
+    <div class="row"><label for="w1">Middle</label><select id="w1" class="widget"></select></div>
+    <div class="row"><label for="w2">Bottom</label><select id="w2" class="widget"></select></div>
+    <div class="row"><label for="statusIcons">Show when the phone is away or quiet time is on</label><input type="checkbox" id="statusIcons"></div>
+    <div class="row"><label for="restfulSleep">Sleep widget counts restful sleep only</label><input type="checkbox" id="restfulSleep"></div>
+    <h3>World clock widget</h3>
+    <div class="row"><label for="worldName">Label (up to 7 letters)</label><input type="text" id="worldName" maxlength="7" style="width:40%"></div>
+    <div class="row"><label for="worldZone">Time zone</label><input type="text" id="worldZone" placeholder="Europe/London" style="width:55%"></div>
+    <div class="row"><label for="worldOffset">Or hours from UTC</label><input type="number" id="worldOffset" step="0.5" min="-12" max="14"></div>
+  </div>
+</details>
+
+<details class="sec" id="sec_cards">
+  <summary><span class="ico" style="background:#00aa55">▦</span><span class="t">Cards<small>What shows, when, and your score for each kind</small></span><span class="badge" id="b_cards"></span></summary>
+  <div class="body">
+    <div class="row"><label for="idleCards">With nothing to show</label>
+      <select id="idleCards"><option value="none">Just the time</option><option value="weather">Weather</option><option value="next">Next event</option><option value="both">Weather + next event</option></select></div>
+    <div class="row"><label for="signals">Where you are and what's coming<br><span class="hint">Tides, exchange rates abroad, rain in 20 minutes, air quality, meteor showers, your parked car. Free services, no keys.</span></label><input type="checkbox" id="signals"></div>
+    <div class="row"><label for="stepGoal">Daily step goal (for the evening nudge)</label><input type="number" id="stepGoal" min="1000" max="50000" step="500"></div>
+    <div class="row"><label for="units">Units</label><select id="units"><option value="auto">Automatic</option><option value="imperial">Imperial</option><option value="metric">Metric</option></select></div>
+    <details class="sub" id="ratingsBox">
+      <summary>Your score for each kind of card <span id="ratingsCount" class="hint"></span></summary>
+      <p class="hint">Most recently shown first. 0 leaves it to the face; up shows a kind more, down less.
+        <b>+10 pins it</b>: on screen whenever there's one to show (with more than 3 pinned, the 3 most useful stay pinned).
+        <b>−10 never shows it again</b>. The AI names its own kinds of idea (place reviews, cooking, a show tonight…); they appear here as it
+        makes them, with how often you dismissed or hid them.</p>
+      <div id="ratings"></div>
+    </details>
+    <details class="sub">
+      <summary>Situations the face looks for</summary>
+      <div id="contexts"></div>
+    </details>
+  </div>
+</details>
+
+<details class="sec" id="sec_places">
+  <summary><span class="ico" style="background:#ff2d55">📍</span><span class="t">Places and routine<small>Home, work, your places, about you</small></span><span class="badge" id="b_places"></span></summary>
+  <div class="body">
+    <div class="row"><span>Home: <b id="homeText">not set</b></span><button class="ghost" data-here="home">Here</button></div>
+    <div class="row"><span>Work: <b id="workText">not set</b></span><button class="ghost" data-here="work">Here</button></div>
+    <div class="row"><label>Work hours</label><span><input type="number" id="workStart" min="0" max="23"> – <input type="number" id="workEnd" min="1" max="24"></span></div>
+    <div class="stack">
+      <label for="places"><b>Your places</b>: one per line, <i>Name: address</i>.</label>
+      <p class="hint">E.g. <i>School: 1200 Oak St, Springfield</i>. Trips to these get a route map with traffic.</p>
+      <textarea id="places" rows="4" placeholder="School: 1200 Oak St, Springfield&#10;Gym: 55 Main St, Springfield"></textarea>
+    </div>
+    <div class="stack">
+      <label for="profile"><b>About you</b>: what the AI should know.</label>
+      <p class="hint">An API key doesn't carry what that app knows about you, so write it the way you'd brief an assistant, e.g.
+        <i>"Weekdays I leave work at 2:50 to pick up my daughter Ava from School at 3:15."</i> Up to 4000 characters, stored only on
+        this phone and sent only to the AI you picked.</p>
+      <textarea id="profile" rows="7" maxlength="4000"></textarea>
+      <details class="sub">
+        <summary>Bring over what ChatGPT (or Claude) already knows about you</summary>
+        <p class="hint">Copy this, paste it into a chat in the ChatGPT app, then paste its answer into the box above. Read it first and
+          take out anything you'd rather the face didn't know.</p>
+        <textarea id="importPrompt" rows="6" readonly></textarea>
+        <div class="btns"><button class="ghost" id="copyImport">Copy</button> <span id="copyState" class="hint"></span></div>
+      </details>
+    </div>
+  </div>
+</details>
+
+<details class="sec" id="sec_battery">
+  <summary><span class="ico" style="background:#34c759">🔋</span><span class="t">Battery<small>How often the watch and phone wake up</small></span><span class="badge" id="b_battery"></span></summary>
+  <div class="body">
+    <div class="seg" id="batterySeg">
+      <button data-p="saver">Saver</button><button data-p="normal">Normal</button><button data-p="aggressive">Aggressive</button>
+    </div>
+    <p class="hint" id="batteryHint"></p>
+    <details class="more" id="powerBox">
+      <summary>More options</summary>
+      <p class="hint">Change any of these and the profile becomes <i>Custom</i>; pick a profile above to go back.</p>
+      <div class="row"><label for="pw_hbStill">Watch checks in with the phone while you sit still</label><select id="pw_hbStill" class="pw"><option value="1">every minute</option><option value="2">2 minutes</option>
+        <option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></div>
+      <div class="row"><label for="pw_scrollEvery">Scroll text too long for its card</label><select id="pw_scrollEvery" class="pw">
+        <option value="1">every minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option>
+        <option value="15">15 minutes</option><option value="0">never</option></select></div>
+      <div class="row"><label for="pw_countdown">Countdowns ("in 25 min")</label><select id="pw_countdown" class="pw">
+        <option value="exact">every minute</option><option value="steps">by the minute when close</option>
+        <option value="coarse">5-minute steps</option></select></div>
+      <div class="row"><label for="pw_mapRefresh">Driving map pictures</label><select id="pw_mapRefresh" class="pw">
+        <option value="often">often</option><option value="normal">normal</option><option value="rarely">rarely</option></select></div>
+      <div class="row"><label for="pw_puck">Your position on the driving map</label><select id="pw_puck" class="pw">
+        <option value="every">every change</option><option value="normal">when it visibly moves</option><option value="saver">less often</option></select></div>
+      <div class="row"><label for="pw_fixStill">GPS fix while you sit still</label><select id="pw_fixStill" class="pw">
+        <option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></div>
+    </details>
+  </div>
+</details>
+
+<details class="sec" id="sec_shake">
+  <summary><span class="ico" style="background:#ff9500">〰</span><span class="t">Shake menu and buzzes<small>Shake twice to open the menu</small></span><span class="badge" id="b_shake"></span></summary>
+  <div class="body">
+    <details class="sub">
+      <summary>How the shake menu works</summary>
+      <p class="hint">A shake turns the backlight on and shows "Shake for menu". Shake again to open it: with cards up,
+        <i>Dismiss a card?</i> (which offers <i>Fetch new cards?</i>, then each card by name, then <i>Clear the screen?</i>;
+        after a card goes, <i>Was it irrelevant to you?</i> shows that kind less) then <i>Chat with the agent?</i>; with none, <i>Show cards?</i>;
+        while driving, <i>Exit driving mode?</i>, <i>Chat with the agent?</i> and <i>Stop directions?</i>. Shake for yes; waiting skips and
+        never changes anything.</p>
+      <p class="hint"><b>Chat with the agent</b>: it asks up to three yes/no questions about what's on screen ("Going out for lunch?")
+        and acts on your answers: a route, a card taken away for a while, a note about you.</p>
+    </details>
+    <div class="row"><label for="vibe">Buzz when you choose</label><input type="checkbox" id="vibe"></div>
+    <div class="row"><label for="voiceOn">Also offer <i>Speak to the agent?</i> (experimental)</label><input type="checkbox" id="voiceOn"></div>
+    <div class="row"><label for="btVibe">Buzz when the phone disconnects</label><input type="checkbox" id="btVibe"></div>
+    <div class="row"><label for="hourlyVibe">Chime</label><select id="hourlyVibe"><option value="off">Off</option><option value="hour">Every hour</option><option value="half">Every half hour</option></select></div>
+  </div>
+</details>
+
+<details class="sec" id="sec_relay">
+  <summary><span class="ico" style="background:#10a37f">⇄</span><span class="t">Connector for ChatGPT or Claude<small>Let another assistant keep the face informed</small></span><span class="badge" id="b_relay"></span></summary>
+  <div class="body">
+    <p class="hint">The AI that already knows you reads your email, calendar and what it remembers, then stores short notes for your
+      watch on the AdaptiveInfo relay. Your keys and sign-ins never go to the relay; only these short notes do, and they expire
+      within a week. While it's on, the face doesn't gather on the phone.</p>
+    <div class="row"><label for="relayOn"><b>Use the connector</b></label><input type="checkbox" id="relayOn"></div>
+    <div class="row"><label for="relayShare">Also tell it roughly where I am and what I'm doing</label><input type="checkbox" id="relayShare"></div>
+    <div class="stack">
+      <label for="relayUrl"><b>Relay address</b></label>
+      <input type="text" id="relayUrl" placeholder="https://adaptiveinfo-relay.tombolger.workers.dev" autocomplete="off" spellcheck="false">
+      <p class="hint">Leave it as it is unless you run your own relay. Nothing is sent until you make a link below.</p>
+    </div>
+    <div class="btns"><button class="ghost" id="relayConnector">Make a connector link</button><button class="ghost" id="relaySync">Check now</button></div>
     <p class="hint" id="relayState">—</p>
     <div id="relayLinkBox" style="display:none">
       <p class="hint"><b>ChatGPT (works on Plus):</b> a scheduled task writes your watch's knowledge into a private Google Doc, and a
@@ -291,131 +430,42 @@ pre { white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow:
       <p class="hint"><b>1.</b> In ChatGPT, with Gmail, Google Calendar and Google Drive connected, make a scheduled task that runs every hour
         with this prompt. Its first run creates the Doc.</p>
       <textarea id="docPrompt" rows="8" readonly></textarea>
-      <button class="ghost" id="copyDocPrompt">Copy prompt</button>
+      <div class="btns"><button class="ghost" id="copyDocPrompt">Copy prompt</button></div>
       <p class="hint"><b>2.</b> Open script.google.com, make a new project and paste in
-        <i>Collector.gs</i> from the AdaptiveInfo repository (relay/apps-script). At its top, put the Doc's id (the long part of its
-        address) between the quotes of <i>DOC_ID</i>, and this Collector link between the quotes of <i>INGEST_URL</i>. Then run <i>install</i> once.
+        <i>Collector.gs</i> from the AdaptiveInfo repository (relay/apps-script). At its top, put the Doc's id between the quotes of
+        <i>DOC_ID</i>, and this Collector link between the quotes of <i>INGEST_URL</i>. Then run <i>install</i> once.
         Treat the link like a password: anyone with it can write to your watch.</p>
       <textarea id="relayIngest" rows="2" readonly></textarea>
-      <button class="ghost" id="copyRelayIngest">Copy Collector link</button>
-      <details>
-        <summary class="hint"><b>Or connect directly</b> (Claude, or ChatGPT if your plan lets custom connectors write)</summary>
+      <div class="btns"><button class="ghost" id="copyRelayIngest">Copy Collector link</button></div>
+      <details class="sub">
+        <summary>Or connect directly (Claude, or ChatGPT if your plan lets custom connectors write)</summary>
         <p class="hint">Add this connector link in ChatGPT (Settings, Apps &amp; Connectors, Create) or Claude (Settings, Connectors, Add custom
           connector), and make a scheduled task there with the prompt below.</p>
         <textarea id="relayLink" rows="2" readonly></textarea>
-        <button class="ghost" id="copyRelayLink">Copy link</button>
+        <div class="btns"><button class="ghost" id="copyRelayLink">Copy link</button></div>
         <textarea id="relayPrompt" rows="6" readonly></textarea>
-        <button class="ghost" id="copyRelayPrompt">Copy prompt</button>
+        <div class="btns"><button class="ghost" id="copyRelayPrompt">Copy prompt</button></div>
       </details>
-      <p class="hint"><i>Make a connector link</i> again cuts off both links; paste the new ones in.</p>
-      <span id="relayCopied" class="hint"></span>
+      <p class="hint"><i>Make a connector link</i> again cuts off both links; paste the new ones in. <span id="relayCopied"></span></p>
     </div>
   </div>
-  <details>
-    <summary class="hint"><b>What it has told the face</b></summary>
-    <div id="relayItems" class="hint"></div>
-    <p class="hint"><button class="ghost" id="relayWipe">Delete everything on the relay</button></p>
-  </details>
-</div>
+</details>
 
-<h2>Contexts</h2>
-<div class="card" id="contexts"></div>
-
-<h2>Your Gemini account (unofficial)</h2>
-<div class="card">
-  <div class="row"><label for="myGemini">Let the planner ask my Gemini account</label><input type="checkbox" id="myGemini"></div>
-  <p class="hint">Your Gemini account knows what the API key can't: saved info, past chats, Gmail, Keep, Drive and the Home and
-    Work places saved in Google Maps. The planner asks it at most once per plan. Without a companion app the face can't show
-    Google's sign-in, so it uses your gemini.google.com session cookies instead:</p>
-  <ol class="hint">
-    <li>On a computer, open a <b>Firefox</b> private window, sign in to gemini.google.com, and copy the cookies (below). Then close
-      the window without signing out. Not Chrome: on Windows and Mac, Chrome now ties a Google sign-in to that computer's security
-      chip, so cookies copied out of it stop working within the hour (the likely reason yours died after an hour).</li>
-    <li>Easiest: Firefox's developer tools (F12), <i>Storage</i>, <i>Cookies</i>, <i>https://gemini.google.com</i>, type <i>PSID</i> in the filter, and copy
-      the values of <i>__Secure-1PSID</i> and <i>__Secure-1PSIDTS</i> as <i>__Secure-1PSID=…; __Secure-1PSIDTS=…</i>.</li>
-    <li>Or: the <i>Network</i> tab, reload, right-click any gemini.google.com request (e.g. <i>app</i>), then
-      <i>Copy Value → Copy as cURL</i>.</li>
-  </ol>
-  <p class="hint">Google swaps <i>__Secure-1PSIDTS</i> every few minutes; the face does the same every 9 minutes while it runs, so
-    the sign-in stays fresh. If the browser you copied from stays open, it competes with the face, so close it. Signing out
-    of Google in that browser ends the face's session too. A slow answer is not a sign-out: the face just tries again.</p>
-  <p class="hint"><b>These cookies are your Google sign-in.</b> They're stored only in this app on your phone and sent only to
-    gemini.google.com and accounts.google.com. This is unofficial: it can break whenever Google changes the site, and it may be
-    against Google's terms. To revoke it, sign out of that session from your Google account's devices page.</p>
-  <div class="row"><label for="myGeminiChats">Its chats in your Gemini history</label>
-    <select id="myGeminiChats"><option value="delete">Delete each one after the answer</option><option value="temporary">Use temporary chats</option><option value="keep">Keep them</option></select></div>
-  <p class="hint">Every question starts a chat in your Gemini list. <i>Delete</i> removes it once the answer is in, so nothing
-    piles up and Gemini doesn't learn from the face's own questions. <i>Temporary chats</i> are never saved, but Google then
-    leaves out your saved info and past chats, so cards are less personal.</p>
-  <textarea id="myGeminiCookies" rows="3" autocomplete="off" spellcheck="false" placeholder="curl 'https://gemini.google.com/app' -H 'cookie: …'  or  __Secure-1PSID=…; __Secure-1PSIDTS=…"></textarea>
-  <div class="row"><span id="gemState" class="hint">—</span><span><button class="ghost" id="gemForget">Forget</button></span></div>
-  <div class="stack">
-    <input type="text" id="gemQuestion" placeholder="What do I have going on for the rest of today?">
-    <span><button class="ghost" id="gemTest">Ask my Gemini</button> <button class="ghost" id="gemLast">Show last raw reply</button></span>
-    <div id="gemAnswer" class="hint" style="white-space:pre-wrap"></div>
-    <textarea id="gemRaw" rows="8" readonly style="display:none;font-family:monospace;font-size:11px"></textarea>
+<details class="sec" id="sec_debug">
+  <summary><span class="ico" style="background:#636366">⚙</span><span class="t">Status and troubleshooting<small>What the face sees now, tests, demo</small></span><span class="badge" id="b_debug"></span></summary>
+  <div class="body">
+    <div class="status" id="now">—</div>
+    <div class="btns"><button class="ghost" id="netTest">Test connections</button></div>
+    <div id="netResult" class="hint"></div>
+    <div class="row"><label for="demo">Demo mode (cycles every situation with made-up data)</label><input type="checkbox" id="demo"></div>
+    <div class="btns"><button class="ghost" id="showTrace">Show recent heartbeats</button><button class="ghost" id="forget">Forget corrections</button></div>
+    <pre id="trace" style="display:none"></pre>
   </div>
-</div>
-
-<h2>Your keys (bring your own)</h2>
-<div class="card">
-  <p class="hint">Each answer is a plain API call with your key: it doesn't show up in your ChatGPT, Claude or Gemini chats. Pick which
-    one the agent uses, and its model, under <i>The agent</i>.</p>
-  <div class="stack">
-    <label for="openaiKey"><b>OpenAI API key</b> (ChatGPT)</label>
-    <p class="hint">platform.openai.com → API keys. Paid by usage, separate from a ChatGPT Plus subscription. Stored only on this phone.</p>
-    <input type="password" id="openaiKey" placeholder="sk-…" autocomplete="off">
-    <div class="row"><label for="openaiQuickModel">Quick model (shake menu); empty: the model above</label><input type="text" id="openaiQuickModel" style="width:45%"></div>
-  </div>
-  <div class="stack">
-    <label for="claudeKey"><b>Anthropic API key</b> (Claude)</label>
-    <p class="hint">platform.claude.com → API keys. Paid by usage, separate from a Claude subscription. Stored only on this phone.</p>
-    <input type="password" id="claudeKey" placeholder="sk-ant-…" autocomplete="off">
-    <div class="row"><label for="claudeQuickModel">Quick model (shake menu); empty: the model above</label><input type="text" id="claudeQuickModel" style="width:45%"></div>
-  </div>
-  <div class="stack">
-    <label for="geminiKey"><b>Gemini API key</b></label>
-    <p class="hint">Free at aistudio.google.com → Get API key. Stored only on this phone.</p>
-    <input type="password" id="geminiKey" placeholder="AIza…" autocomplete="off">
-  </div>
-  <div class="stack">
-    <div class="row"><label for="composer">Your AI lays out the screen</label><input type="checkbox" id="composer"></div>
-    <p class="hint">It picks the cards, their order and size, and can word them better or add one from what your assistant knows.
-      About one call when what's on offer changes, after you dismiss a card, or each hour. Off: the face's rules do it.</p>
-    <div class="row"><label for="agentDailyLimit">Max AI calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
-    <span><button class="ghost" id="testAgent">Test the AI</button> <span id="agentStatus" class="hint"></span></span>
-  </div>
-  <div class="stack">
-    <label for="graphhopperKey"><b>GraphHopper key</b> — suggested running loops.</label>
-    <p class="hint">Free at graphhopper.com → Dashboard → API keys.</p>
-    <input type="password" id="graphhopperKey" placeholder="optional" autocomplete="off">
-    <div class="row"><label for="runLoopKm">Loop length (km)</label><input type="number" id="runLoopKm" min="1" max="42"></div>
-  </div>
-  <div class="stack">
-    <label for="mapsKey"><b>Google Maps Platform key</b>: the map picture and live traffic on trip cards, the moving map while you
-      drive, and better address lookups.</label>
-    <p class="hint">console.cloud.google.com, enable <i>Maps Static API</i>, <i>Routes API</i>, <i>Geocoding API</i> and
-      <i>Places API (New)</i> (for the agent's place cards: rating, reviews and a photo), then create a key (restrict it to those four). Your PebbleMaps key works if it has them. Without a key, trips still get a drawn route from the public
-      OSRM router and OpenStreetMap lookups, but no map picture and no traffic. Turn-by-turn works either way; without a key the
-      driving map is drawn from OpenStreetMap roads.</p>
-    <input type="password" id="mapsKey" placeholder="optional" autocomplete="off">
-  </div>
-</div>
-
-<h2>Try it</h2>
-<div class="card">
-  <div class="row"><label for="demo">Demo mode (cycles every context with made-up data)</label><input type="checkbox" id="demo"></div>
-</div>
-
-<h2>Debug</h2>
-<div class="card">
-  <div class="stack"><button class="ghost" id="showTrace">Show recent heartbeats</button> <button class="ghost" id="forget">Forget corrections</button></div>
-  <pre id="trace" style="display:none"></pre>
-</div>
+</details>
 
 <script>
 var state = null;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'checkinMin', 'relayUrl', 'relayShare', 'composer', 'relayOn'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'relayUrl', 'relayShare', 'composer', 'relayOn'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -451,22 +501,19 @@ function render(st) {
   if (st.ski && st.ski.ski) lines.push('Ski area: ' + (st.ski.name || 'yes'));
   if (st.venues && st.venues.length) lines.push('Nearby: ' + esc(st.venues.join(', ')));
   lines.push('Calendar events seen: ' + st.events);
-  if (st.trip) lines.push('Trip: ' + esc(st.trip.to) + ', leave ' + new Date(st.trip.leave).toTimeString().slice(0, 5) + ', ' + st.trip.min + ' min (' + st.trip.source + ')');
-  else if (st.plan) lines.push('Planner: no trip coming up');
+  if (st.trip) lines.push('Trip: ' + esc(st.trip.to) + ', leave ' + hm(st.trip.leave) + ', ' + st.trip.min + ' min (' + st.trip.source + ')');
+  else lines.push('Trip: none in the next 3 hours');
   if (st.trip && st.mapPicture) lines.push('Map picture: ' + esc(st.mapPicture));
-  if (st.plan && st.plan.insight) lines.push('Insight: ' + esc(st.plan.insight.title) + ': ' + esc(st.plan.insight.body));
   if (st.drive) lines.push('Driving: ' + (st.drive.to ? 'to ' + esc(st.drive.to) + (st.drive.routed ? ' (' + esc(st.drive.source) + ')' : ', finding a route') : 'no destination') +
     (st.drive.next ? ' · next: ' + esc(st.drive.next) : '') + ' · GPS ' + esc(st.drive.gps) + ' · map: ' + esc(st.drive.map) + (st.drive.error ? ' · ' + esc(st.drive.error) : ''));
-  if (st.feed && st.feed.source) lines.push('Picked for you: ' + st.feed.cards + ' cards from ' + (st.feed.source === 'my-gemini' ? 'your Gemini account' : 'your ' + (st.agent.provider || 'AI') + ' key') +
-    (st.feed.at ? ' at ' + new Date(st.feed.at).toTimeString().slice(0, 5) : '') + (st.feed.error ? ' · last problem: ' + esc(st.feed.error) : ''));
-  else if (st.feed) lines.push('Picked for you: link your Gemini account or add an AI key');
   lines.push('AI: ' + (st.agent.provider || 'no key yet') + ' · calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
   el('now').innerHTML = lines.join('<br>');
   renderGem(st);
   renderRatings(st);
   renderModels(st);
-  renderCheckin(st);
+  renderGather(st);
   renderPower(st);
+  renderBadges(st);
   el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' + (st.agent.provider ? ' (' + st.agent.provider + ')' : '') : '');
 }
 
@@ -475,7 +522,6 @@ FIELDS.forEach(function (f) {
   e.onchange = function () {
     var v = e.type === 'checkbox' ? e.checked : (e.type === 'number' ? Number(e.value) : e.value.trim());
     if (v === 'true') v = true; else if (v === 'false') v = false;
-    if (f === 'checkinMin') v = Number(v);
     var patch = {}; patch[f] = v;
     send({ type: 'set', patch: patch });
   };
@@ -531,7 +577,7 @@ function renderAgent(st) {
 function current(st) {
   var s = st.settings;
   if (s.agentProvider && s.agentProvider !== 'auto') return s.agentProvider;
-  return st.feed && st.feed.source === 'my-gemini' ? 'mygemini' : st.agent.id || null;
+  return st.gather && st.gather.asker === 'gemini' && !st.agent.id ? 'mygemini' : st.agent.id || null;
 }
 // The company whose model the screen and chat use: with your Gemini account linked, check-ins ask
 // it, but the screen and chat still use your key.
@@ -543,7 +589,7 @@ function renderModels(st) {
     s.agentProvider === 'auto' && who ? 'Automatic: ' + (who === 'mygemini' ? 'your Gemini account' : (st.agent.provider || who)) + ' right now.' : '';
   var u = st.agent && st.agent.using;
   if (u) el('whoHint').textContent += (el('whoHint').textContent ? ' ' : '') + 'The screen and the chat use ' + u.who + ' ' + u.main +
-    (u.quick !== u.main ? ' (the shake menu: ' + u.quick + ')' : '') + (who === 'mygemini' ? '; check-ins and what it learns about you ask your Gemini account.' : '.');
+    (u.quick !== u.main ? ' (the shake menu: ' + u.quick + ')' : '') + (st.gather && st.gather.asker === 'gemini' ? '; what the face knows is gathered by your Gemini account.' : '.');
   who = modelWho(st);
   var field = MODEL_FIELD[who];
   el('modelRow').style.display = field ? '' : 'none';
@@ -584,46 +630,56 @@ el('modelOther').onchange = function () {
 };
 function hm(ms) { return new Date(ms).toTimeString().slice(0, 5); }
 function secs(ms) { var n = Math.max(0, Math.round(ms / 1000)); return n < 90 ? n + ' s' : Math.round(n / 60) + ' min'; }
+function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase(); }
+var PACE_HINT = { often: 'Email every 10 minutes, calendar and trips every 20, ideas every hour. Most up to date; asks your AI most.',
+  normal: 'Email every 15 minutes, calendar and trips every 30 (every 10 in the hour before you leave), ideas every 90.',
+  light: 'Email every 30 minutes, calendar and trips every hour, ideas every 3 hours. Easiest on your phone and your AI.' };
 var checkinPoll = null, watching = false;
-function renderCheckin(st) {
-  var f = st.feed || {}, lines = [], labels = {}, run = f.running, last = f.last || {}, g = f.gemini;
-  (st.cardTypes || []).forEach(function (t) { labels[t.key] = t.label; });
-  if (!st.settings.feed) lines.push('Off: the rules run the face alone.');
-  else if (!f.source) lines.push('No one to check in yet: add a key or sign in to your Gemini account.');
-  else {
-    var who = f.source === 'my-gemini' ? 'your Gemini account' : st.agent.provider || 'AI';
-    if (run) lines.push('<b>Checking in now: ' + esc(run.step) + ' (' + secs(Date.now() - run.since) + ')…</b>');
-    var next = f.at ? ' Next about ' + hm(f.at + (f.error ? 15 : f.every) * 60000) + '.' : '';
-    if (last.at && !run && last.ok) {
-      lines.push('<b>Check-in at ' + hm(last.at) + ' worked: ' + last.cards + ' card' + (last.cards === 1 ? '' : 's') + ' of its own.</b>' + next);
-    } else {
-      if (last.at && !run) lines.push('<b>Check-in at ' + hm(last.at) + " didn't work: " + esc(last.error) + '</b>');
-      if (f.at) lines.push('Last good check-in ' + hm(f.at) + ' (' + esc(who) + '): ' + f.cards + ' card' + (f.cards === 1 ? '' : 's') + ' of its own.' + next);
-      else if (!run) lines.push(f.cards ? 'Still showing ' + f.cards + ' card' + (f.cards === 1 ? '' : 's') + ' from an earlier check-in.' : 'No check-in has finished yet.');
-    }
-    if (f.why) lines.push('Its read on things: ' + esc(f.why));
-    var b = Object.keys(f.boost || {});
-    if (b.length) lines.push('Told the rules: ' + b.map(function (k) { var v = f.boost[k]; return esc(labels[k] || k) + ' ' + (v > 0 ? '+' + v : '−' + (-v)); }).join(', ') + '.');
-    if (f.digestAt) lines.push('What your Gemini account says about your day: read ' + hm(f.digestAt) + '.');
-    if (f.error && f.error !== last.error) lines.push('Last problem: ' + esc(f.error));
-    if (g && g.state && g.state !== 'working' && g.state !== 'off')
-      lines.push('Your Gemini account: ' + esc(g.state === 'not_signed_in' ? 'not signed in' : 'needs attention') + (g.lastError ? ': ' + esc(String(g.lastError).replace(/\.$/, '')) : '') + '.');
-  }
-  el('checkinInfo').innerHTML = lines.filter(Boolean).join('<br>');
-  el('checkinNow').disabled = !st.settings.feed || !f.source || !!run;
+// Gather (knowledge.js): who answers, each question's pace, how the last went, Check in now.
+function renderGather(st) {
+  var g = st.gather || {}, run = g.progress && g.progress.running, last = g.progress && g.progress.last, s = st.settings;
+  var pace = g.pace || s.gatherPace || 'normal';
+  Array.prototype.forEach.call(el('paceSeg').children, function (b) { b.className = b.getAttribute('data-p') === pace ? 'sel' : ''; });
+  el('paceHint').textContent = PACE_HINT[pace] || '';
+  var who = g.source === 'relay' ? 'Your assistant writes here through the connector, on its own schedule.' :
+    g.asker === 'gemini' ? 'Asking your Gemini account' + (st.agent.provider ? '; ' + st.agent.provider + ' turns its answers into a list.' : '.') :
+    g.asker === 'api' ? 'Asking ' + (st.agent.provider || 'your AI key') + ': it knows only what the phone tells it, so only trips and ideas. Sign in to your Gemini account for email and calendar.' :
+    'No AI to ask yet: sign in to your Gemini account (below) or add a key.';
+  el('gatherWho').textContent = who;
+  var gem = st.myGemini || {};
+  if (gem.state === 'needs_attention' || gem.state === 'not_signed_in')
+    el('gatherWho').innerHTML = esc(who) + ' <b style="color:var(--bad)">Your Gemini account ' + (gem.state === 'not_signed_in' ? 'is not signed in' : 'needs signing in again') + '.</b>';
+  var rows = (g.passes || []).map(function (p) {
+    var busy = run && run.pass === p.key, dot = busy ? 'busy' : !p.on ? 'off' : p.error ? 'bad' : p.last ? '' : 'off';
+    var when = busy ? 'asking now…' : !p.on ? '' : p.next && p.next > Date.now() + 30000 ? 'next ' + clock(p.next) : 'due';
+    var what = !p.on ? 'Needs ' + esc(p.needs || 'an AI') + '.' : p.error ? esc(p.error) :
+      p.last ? 'Every ' + p.every + ' min · last ' + clock(p.last) + (p.saved != null ? ', ' + p.saved + ' saved' : '') : 'Every ' + p.every + ' min · not asked yet';
+    return '<div class="pass' + (p.on ? '' : ' off') + '"><b><span class="dot ' + dot + '"></span>' + esc(p.name) + '</b><span class="when">' + when + '</span>' +
+      '<span class="what' + (p.error && p.on ? ' bad' : '') + '">' + what + '</span></div>';
+  });
+  el('passes').innerHTML = rows.join('');
+  el('passes').style.display = rows.length ? '' : 'none';
+  el('paceSeg').style.display = el('paceHint').style.display = g.source === 'gemini' ? '' : 'none';
+  var info = [];
+  if (run) info.push('<b>Checking in: ' + esc(run.step) + (run.of > 1 ? ' (' + run.n + ' of ' + run.of + ')' : '') + ', ' + secs(Date.now() - run.since) + '…</b>');
+  else if (last && last.at) info.push(last.ok ? '<b style="color:var(--ok)">Check-in at ' + clock(last.at) + ' worked' + (last.saved != null ? ': ' + last.saved + ' things saved' : '') + '.</b>' +
+                                                (last.error ? ' Some questions failed: ' + esc(last.error) : '')
+                                              : '<b style="color:var(--bad)">Check-in at ' + clock(last.at) + " didn't work: " + esc(last.error) + '</b>');
+  el('gatherInfo').innerHTML = info.join('<br>');
+  el('checkinNow').disabled = g.source !== 'gemini' || !g.asker || !!run;
   el('checkinNow').textContent = run ? 'Checking in…' : 'Check in now';
+  el('knowCount').textContent = (g.items || []).length ? '(' + (g.items || []).length + ' things, ' + (g.notes || []).length + ' notes)' : '';
   if (run && !watching) setTimeout(watchCheckin, 0);   // opened the page mid check-in
 }
-// Asks the phone how it is going every few seconds until the check-in ends (it gives up by itself
-// after a few minutes, so this does too).
+// Asks the phone how it is going every few seconds until the check-in ends.
 function watchCheckin() {
   var started = Date.now();
   clearTimeout(checkinPoll);
   watching = true;
-  function again(ms) { if (Date.now() - started < 5 * 60000) checkinPoll = setTimeout(poll, ms); else watching = false; }
+  function again(ms) { if (Date.now() - started < 8 * 60000) checkinPoll = setTimeout(poll, ms); else watching = false; }
   function poll() {
     send({ type: 'get' }).then(function (r) {
-      if (r && r.feed && r.feed.running) again(3000); else watching = false;
+      if (r && r.gather && r.gather.progress && r.gather.progress.running) again(3000); else { watching = false; loadRelay(); }
     }, function () { again(5000); });
   }
   poll();
@@ -631,12 +687,57 @@ function watchCheckin() {
 el('checkinNow').onclick = function () {
   el('checkinNow').textContent = 'Checking in…';
   el('checkinNow').disabled = true;
-  send({ type: 'checkin' }).then(watchCheckin, function (e) {
+  send({ type: 'checkin' }).then(function () { setTimeout(watchCheckin, 800); }, function (e) {
     el('checkinNow').textContent = 'Check in now';
     el('checkinNow').disabled = false;
-    el('checkinInfo').innerHTML = "<b>Couldn't reach the phone app: " + esc(e && e.message || e) + '</b>';
+    el('gatherInfo').innerHTML = "<b>Couldn't reach the phone app: " + esc(e && e.message || e) + '</b>';
   });
 };
+Array.prototype.forEach.call(el('paceSeg').children, function (b) {
+  b.onclick = function () { send({ type: 'set', patch: { gatherPace: b.getAttribute('data-p') } }); };
+});
+
+// ---- section badges and the strip at the top --------------------------------------------
+var BATTERY_NAME = { saver: 'Saver', normal: 'Normal', aggressive: 'Aggressive', custom: 'Custom' };
+var FONT_NAME = { leco: 'LECO', sans: 'Sans', serif: 'Serif' };
+function badge(id, text, cls) { var b = el(id); if (!b) return; b.textContent = text || ''; b.className = 'badge' + (cls ? ' ' + cls : ''); }
+function renderBadges(st) {
+  var s = st.settings, g = st.gather || {}, run = g.progress && g.progress.running, gem = st.myGemini || { state: 'off' };
+  badge('b_gather', run ? 'Checking in…' : g.source ? (g.items || []).length + ' things' : 'Off', run ? 'busy' : g.error ? 'bad' : '');
+  var u = st.agent && st.agent.using;
+  badge('b_ai', u ? u.main : 'No key', u ? '' : 'bad');
+  badge('b_gemini', GEM_STATES[gem.state] || gem.state, gem.state === 'working' ? 'ok' : gem.state === 'off' ? '' : 'bad');
+  var keys = ['geminiKey', 'claudeKey', 'openaiKey', 'mapsKey', 'graphhopperKey'].filter(function (k) { return s[k]; }).length;
+  badge('b_keys', keys ? keys + ' set' : 'None');
+  badge('b_look', FONT_NAME[s.clockFont] || '');
+  var set = Object.keys(s.ratings || {}).length;
+  badge('b_cards', set ? set + ' scored' : '');
+  badge('b_places', [s.home && 'Home', s.work && 'Work'].filter(Boolean).join(', ') || 'Not set');
+  badge('b_battery', BATTERY_NAME[(st.power || {}).profile || s.battery] || '');
+  badge('b_shake', s.hourlyVibe === 'hour' ? 'Hourly chime' : s.hourlyVibe === 'half' ? 'Half-hour chime' : '');
+  badge('b_relay', !s.relayOn ? 'Off' : g.source === 'relay' ? 'On' : 'Not linked', !s.relayOn ? '' : g.source === 'relay' ? 'ok' : 'warn');
+  badge('b_debug', st.ctx || '');
+  var chips = ['<span class="chip ctx">' + esc(st.ctx || '…') + '</span>'];
+  if (st.weather) chips.push('<span class="chip">' + esc(st.weather) + '</span>');
+  if (st.trip) chips.push('<span class="chip">Leave ' + clock(st.trip.leave) + ' · ' + esc(st.trip.to) + '</span>');
+  if (run) chips.push('<span class="chip ok">Checking in…</span>');
+  if (gem.state === 'needs_attention' || gem.state === 'not_signed_in') chips.push('<span class="chip bad">Gemini needs signing in</span>');
+  el('strip').innerHTML = chips.join('');
+}
+
+// Which sections you keep open, kept on this phone.
+(function () {
+  var KEY = 'ai.cfg.open', open = null;
+  try { open = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+  Array.prototype.forEach.call(document.querySelectorAll('details.sec'), function (d) {
+    if (open && d.id in open) d.open = !!open[d.id];
+    d.addEventListener('toggle', function () {
+      var o = {};
+      Array.prototype.forEach.call(document.querySelectorAll('details.sec'), function (x) { o[x.id] = x.open; });
+      try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {}
+    });
+  });
+})();
 
 // ---- card type scores ------------------------------------------------------------------
 var rates = null, ratesPending = 0;
@@ -938,7 +1039,8 @@ el('forget').onclick = function () { send({ type: 'forget' }); };
 // ---- your assistant (the relay) ----
 var RELAY_PROMPT = 'Use the AdaptiveInfo watch connector. First call get_knowledge. Then review my calendar, my recent email, and what you ' +
   'know about me, and keep the watch\'s knowledge current for the next 48 hours with upsert_items: deliveries, travel, bills and deadlines, ' +
-  'things to bring or do for an event, changed plans. Keep each item\'s "about" key the same across runs, and retire anything stale with ' +
+  'things to bring or do for an event, changed plans, where I need to go and when to leave (about "trip:...", with "leave"), and a few ' +
+  'ideas for today that fit me (about "idea:<topic>"). Keep each item\'s "about" key the same across runs, and retire anything stale with ' +
   'done: true. Use remember for lasting facts about me that change what is useful on my watch. If nothing changed, change nothing. ' +
   'Do not reply with a summary.';
 el('relayPrompt').value = RELAY_PROMPT;
@@ -970,32 +1072,32 @@ var DOC_PROMPT = [
   'keep last time\'s items for it rather than dropping them.'
 ].join('\n');
 el('docPrompt').value = DOC_PROMPT;
-function ago(t) { if (!t) return 'never'; var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; }
+function since(t) { if (!t) return 'never'; var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; }
 var lastRelay = null;
 function renderRelay(r) {
   if (!r) return;
   lastRelay = r;
-  el('relayWipe').textContent = r.source === 'gemini' ? 'Delete what Gemini told the face' : 'Delete everything on the relay';
+  el('relayWipe').textContent = r.source === 'gemini' ? 'Delete everything it knows' : 'Delete everything on the relay';
   var gem = r.source === 'gemini';
   var off = r.configured && !r.relayOn ? 'Connector off' : !r.url ? 'No relay address' : 'No connector link yet';
-  var t = !r.source ? off + (r.gemini === 'off' ? '. Turn on Your Gemini account below, or make a connector link.' : '. Your Gemini account needs signing in again (below).')
-    : (gem ? off + ': asking your Gemini account. ' : '') + 'Last check ' + ago(r.lastSync) + ' · ' + (r.items || []).length + ' items, ' + (r.notes || []).length + ' notes';
+  var t = !r.source ? off + '. Sign in to your Gemini account or add a key, or make a connector link.'
+    : (gem ? off + ': the face gathers on the phone (What the face knows, above). ' : '') + 'Last check ' + since(r.lastSync) + ' · ' + (r.items || []).length + ' items, ' + (r.notes || []).length + ' notes';
   if (r.source && r.error) t += ' · problem: ' + r.error;
   if (r.job && r.job.pending) t = 'Working…';
   else if (r.job && r.job.error) t += ' · ' + r.job.error;
   if (r.connector) { el('relayLinkBox').style.display = 'block'; el('relayLink').value = r.connector; el('relayIngest').value = r.ingest || ''; }
   var last = (r.syncs || [])[0];
-  var PASS = { mail: 'its Gmail pass', calendar: 'its Calendar pass', life: 'its pass on your interests and places' };
+  var PASS = { mail: 'its email question', calendar: 'its calendar question', trips: 'its trips question', life: 'its interests and ideas question' };
   if (last && last.seen && last.seen.nothing && !last.seen.refused) t += ' · Gemini said it found nothing to list.';
   if (last && last.seen && last.seen.refused) t += ' · Gemini said it could not open that app: check that Gmail, Calendar and Maps are on in Gemini\'s Apps settings (gemini.google.com/apps).';
-  if (r.source && last) t += ' · last from ' + (last.by || 'your assistant') + (PASS[last.pass] ? ', ' + PASS[last.pass] : '') + ', ' + ago(last.at) +
+  if (r.source && last) t += ' · last from ' + (last.by || 'your assistant') + (PASS[last.pass] ? ', ' + PASS[last.pass] : '') + ', ' + since(last.at) +
     (last.same ? ' (no change)' : ' (' + (last.saved || 0) + ' saved' + (last.dropped ? ', ' + last.dropped + ' dropped for not saying where they came from' : '') + (last.errors && last.errors.length ? ', ' + last.errors.length + ' problems: ' + last.errors[0] : '') + ')') +
     (last.coverage ? ' · ' + Object.keys(last.coverage).map(function (k) { return k + ' ' + last.coverage[k]; }).join(', ') : '');
   el('relayState').textContent = t;
   var act = r.active || [];
   var rows = (r.items || []).map(function (it) {
     var when = (it.from ? new Date(it.from).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '–' : 'until ') +
-      new Date(it.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+      new Date(it.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + (it.leave ? ' · leave ' + clock(it.leave) : '');
     return '<div class="note"><span><b>' + esc(it.title) + '</b>' + (act.indexOf(it.about) >= 0 ? ' <span class="pill">now</span>' : '') +
       (it.detail ? '<br>' + esc(it.detail) : '') + '<br><small>' + esc(when) + ' · importance ' + it.importance + (it.by ? ' · from ' + esc(it.by) + (it.src ? ' (' + esc(it.src) + ')' : '') : '') +
       '</small></span><button data-about="' + esc(it.about) + '" title="Remove">×</button></div>';
