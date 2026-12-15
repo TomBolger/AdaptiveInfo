@@ -125,13 +125,16 @@ function plan(d) {
   var key = (mygemini.enabled() ? 'g|' : '') + new Date(d.now).toDateString() + '|' + d.events.map(function (e) { return e.id + e.start; }).join(',') + '|' +
             (store.get().profile || '').length + '|' + notes.all().length + '|' + (store.get().places || '').length;
   var hit = store.getJson(CACHE, null);
-  if (hit && hit.key === key && d.now - hit.at < 30 * 60000) return Promise.resolve(hit.plan);
+  if (hit && hit.key === key && d.now - hit.at < (hit.retry ? 5 : 30) * 60000) return Promise.resolve(hit.plan);
   return run(d).then(function (r) {
     var p = clean(r.json, d.now);
     p.gemini = r.gemini;
-    // No silent fallback: if your Gemini account was asked and failed, say so on the watch.
-    if (r.gemini.error) p.insight = { title: 'My Gemini didn\'t answer', body: r.gemini.error.slice(0, 127), icon: 'alert' };
-    store.setJson(CACHE, { key: key, at: d.now, plan: p });
+    // A Gemini link that needs you shows on the watch (index.js gemTrouble). A one-off failure, such
+    // as a dropped connection, isn't a card: settings shows it, and it tries again in 5 minutes.
+    var st = r.gemini.error && mygemini.status();
+    var needsYou = st && (st.state === 'needs_attention' || st.state === 'not_signed_in');
+    if (needsYou) p.insight = { title: 'My Gemini didn\'t answer', body: r.gemini.error.slice(0, 127), icon: 'alert' };
+    store.setJson(CACHE, { key: key, at: d.now, plan: p, retry: !!r.gemini.error });
     return p;
   });
 }

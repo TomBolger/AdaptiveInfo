@@ -85,5 +85,13 @@ test('planner asks my Gemini through the tool, and says so when it fails', async
   const p = await planner.plan({ now: now + 1, ctx: 'desk', events: [{ id: 'x', start: now + 1e6, end: now + 2e6, title: 'x' }], weather: null });
   assert.equal(p.insight.title, "My Gemini didn't answer");
   assert.match(p.insight.body, /signed out/);
+
+  // A one-off dropped connection while the link still works isn't a card on the face.
+  const keepStatus = mygemini.status;
+  mygemini.status = () => ({ state: 'working', lastError: 'The connection dropped while Gemini was answering (it will try again).' });
+  mygemini.ask = () => Promise.reject(new Error('The connection dropped while Gemini was answering (it will try again).'));
+  const q = await planner.plan({ now: now + 2, ctx: 'desk', events: [{ id: 'y', start: now + 1e6, end: now + 2e6, title: 'y' }], weather: null });
+  mygemini.status = keepStatus;
+  assert.ok(!q.insight || !/didn't answer/.test(q.insight.title), 'no error card for a one-off drop');
   store.set({ myGemini: false });
 });
