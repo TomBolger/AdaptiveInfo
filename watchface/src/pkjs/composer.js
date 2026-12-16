@@ -15,6 +15,7 @@
 // set of things to show changes, when you dismiss a card (keeping the spirit of the rest), when
 // you ask for new cards, or when it gets old. Without an AI key, the rules' own ranking stands.
 var P = require('./protocol');
+var cats = require('./categories');
 var text = require('./text');
 var packer = require('./pack');
 var SIZE = P.SIZE, KIND = P.KIND;
@@ -83,6 +84,9 @@ function system(platform) {
   'fills the day ("Work" 9 to 5) is where they are, not news: leave it out or keep it small.',
   'One card alone is a calm screen (that card small under a big clock). Give several when several are worth a glance:',
   'the sky, what is next, an idea; never one big card of a few words.',
+  'Each candidate names its category (' + cats.CATS.map(function (c) { return c.id; }).join(', ') + '): at most one card per',
+  'category on the screen, the best of it (a card of your own counts in the category of what it is about), so the screen',
+  'shows different parts of their life and never says one thing twice. The watch drops any second card of a category.',
   'A good screen is two to four cards with nothing repeated: never two cards about the same thing or showing the same',
   'value (an event and a note about it are one card: keep the better one). Leave out what does not matter now.',
   'Cards marked "live" keep their own words (they update every minute); you choose only whether and in what order.',
@@ -136,7 +140,7 @@ function prompt(input) {
   L.push('Candidate cards:');
   input.cands.forEach(function (c) {
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
-    L.push('- ref ' + JSON.stringify(ref(c)) + ': ' + trim(words, 200) + ' (usefulness ' + Math.round(c.prio * 10) / 10 + '/10, ' +
+    L.push('- ref ' + JSON.stringify(ref(c)) + ': ' + trim(words, 200) + ' (' + cats.ofCard(c) + ', usefulness ' + Math.round(c.prio * 10) / 10 + '/10, ' +
            (own(c) ? 'words: yours' : 'live') + (c.kind === KIND.MAP ? ', a map' : '') + drawsOf(c) +
            (c.glance ? ', value "' + c.glance.value + '" ' + c.glance.label : '') + (c.line ? ', line "' + c.line + '"' : '') + ')');
   });

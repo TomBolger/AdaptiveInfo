@@ -136,13 +136,13 @@ test('rain in 20 minutes, frost, gusts; the car, the watch, steps, bed', () => {
 });
 
 test('signals become cards: stable ids, scored, urgent ones only while busy', () => {
-  const list = [{ key: 'tide', title: 'High tide 3pm', body: 'Low 9pm', icon: P.ICON.TIDE, type: 'sea', score: 6 },
+  const list = [{ key: 'fx', title: '1 EUR = 1.09 USD', body: '20 EUR = 21.80 USD', icon: P.ICON.MONEY, type: 'money', score: 6 },
                 { key: 'quake', title: 'M4.6 earthquake', body: '50 mi NW', icon: P.ICON.ALERT, type: 'alert', score: 9 }];
   const idle = C.compose({ ctx: P.CTX.HOME, now: at(2026, 12, 10, 15), events: [], signals: list });
-  assert.deepEqual(idle.cards.map(c => c.id).sort(), [C.ID.SIGNAL + Sig.KEYS.indexOf('tide'), C.ID.SIGNAL + Sig.KEYS.indexOf('quake')].sort());
+  assert.deepEqual(idle.cards.map(c => c.id).sort(), [C.ID.SIGNAL + Sig.KEYS.indexOf('fx'), C.ID.SIGNAL + Sig.KEYS.indexOf('quake')].sort());
   assert.equal(idle.cards[0].id, C.ID.SIGNAL + Sig.KEYS.indexOf('quake'), 'the most useful first');
   const run = C.compose({ ctx: P.CTX.RUN, now: at(2026, 12, 10, 15), events: [], run: {}, signals: list });
   assert.ok(run.cards.some(c => c.id === C.ID.SIGNAL + Sig.KEYS.indexOf('quake')));
-  assert.ok(!run.cards.some(c => c.id === C.ID.SIGNAL + Sig.KEYS.indexOf('tide')), 'no tides mid-run');
+  assert.ok(!run.cards.some(c => c.id === C.ID.SIGNAL + Sig.KEYS.indexOf('fx')), 'no exchange rates mid-run');
   assert.ok(Sig.KEYS.length <= 30, 'signal ids stay below 70');
 });

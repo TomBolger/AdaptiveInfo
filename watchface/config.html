@@ -585,8 +585,13 @@ select.pw { max-width: 48%; }
   </div>
 </details>
 
+<p class="hint" id="buildStamp" style="text-align:center"></p>
+
 <script>
 var state = null;
+// Which build this page came with (lab/build-phone.sh stamps it).
+var BUILD = '__BUILD__';
+if (BUILD.indexOf('__') !== 0) document.getElementById('buildStamp').textContent = 'Build ' + BUILD;
 var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'relayUrl', 'relayShare', 'composer', 'relayOn'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 

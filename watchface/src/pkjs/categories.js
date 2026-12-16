@@ -90,10 +90,24 @@ function of(rate) {
   return 'ideas';
 }
 
+// The category of a card on the screen: its kind's, or for one the composer wrote itself, what it
+// is about ("event:dentist" is your day, "package:rei" your email, "idea:recipe-..." food).
+function ofCard(c) {
+  if (!c) return null;
+  if (c.cat) return c.cat;
+  var about = String(c.about || (/^own:/.test(c.key || '') ? c.key.slice(4) : '') || '');
+  if (c.rate && c.rate !== 'composer') return of(c.rate);
+  if (about) {
+    var at = about.indexOf(':'), kind = at > 0 ? about.slice(0, at) : about, rest = at > 0 ? about.slice(at + 1) : '';
+    return kind === 'idea' ? of('idea.' + rest) : kind === 'weather' || kind === 'sky' ? 'weather' : of('know.' + kind);
+  }
+  return 'ideas';
+}
+
 function key(id) { return 'cat.' + id; }
 function get(id) { return BY_ID[id] || null; }
 function label(id) { var c = BY_ID[id]; return c ? c.label : null; }
 // Does this category offer that layout?
 function offers(id, code) { var c = BY_ID[id]; return !!c && c.layouts.indexOf(code) >= 0; }
 
-module.exports = { CATS: CATS, ACROSS: ACROSS, HALF: HALF, LAYOUT_NAMES: LAYOUT_NAMES, of: of, key: key, get: get, label: label, offers: offers };
+module.exports = { CATS: CATS, ACROSS: ACROSS, HALF: HALF, LAYOUT_NAMES: LAYOUT_NAMES, of: of, ofCard: ofCard, key: key, get: get, label: label, offers: offers };

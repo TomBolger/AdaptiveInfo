@@ -12,6 +12,7 @@ SECRET=$(node -e "console.log(require('./lab/secret.json').secret)")
 D=lab/build-phone/adaptiveinfo-lab
 rm -rf lab/build-phone && mkdir -p $D
 cp -r package.json resources src config.html $D/
+sed -i "s|__BUILD__|debug $(git rev-parse --short HEAD) · $(date -u '+%b %-d %H:%M') UTC|" $D/config.html
 [ -f wscript ] && cp wscript $D/
 sed -e "s|__RELAY__|$RELAY|" -e "s|__SECRET__|$SECRET|" lab/phone.js > $D/src/pkjs/labloop.js
 # Hook it in: start with the face, and send each composer input as a sample.

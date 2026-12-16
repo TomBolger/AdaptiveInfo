@@ -212,6 +212,9 @@ function pack(cards, opts) {
     return true;
   }
   function mark(col, row, u, v) { for (var y = row; y < row + u[1]; y++) for (var x = col; x < col + u[0]; x++) grid[y * COLS + x] = v; }
+  // At most one card of a group on the screen (card.group: its category, compose.js).
+  var taken = {};
+  function shut(k) { var g = list[k].group; return !!g && !!taken[g]; }
   function left() { var s = 0; for (var k = 0; k < list.length; k++) if (!used[k]) s += most[k]; return s; }
 
   function finish(score) {
@@ -228,7 +231,7 @@ function pack(cards, opts) {
     // Fillers (cards the composer didn't choose) only take room its cards can't use.
     var fill = 0, out = 0;
     for (var q = 0; q < used.length; q++) {
-      if (list[q].filler) { if (used[q]) fill++; } else if (!used[q] && opt[q].length) out++;
+      if (list[q].filler) { if (used[q]) fill++; } else if (!used[q] && opt[q].length && !shut(q)) out++;
     }
     if (fill && out) s -= FILLER_OVER * Math.min(fill, out);
     // Room for something temporary, when there is something: one at least is on.
@@ -247,7 +250,7 @@ function pack(cards, opts) {
     }
     // A card left off while a less useful one is on costs too: the room goes to what matters.
     for (var k = 0; k < used.length; k++) {
-      if (used[k] || !opt[k].length) continue;
+      if (used[k] || !opt[k].length || shut(k)) continue;   // its category is on already: not left off by choice
       for (var m = 0; m < used.length; m++) if (used[m] && list[m].prio < list[k].prio) s -= OMIT * (list[k].prio - list[m].prio + 0.5);
     }
     if (s > best.s) best = { s: s, at: used.map(function (x) { return x && { col: x.col, row: x.row, z: x.z }; }) };
@@ -259,14 +262,16 @@ function pack(cards, opts) {
     if (score + left() <= best.s) return;   // nothing left could beat the best so far
     var col = cell % COLS, row = (cell - col) / COLS;
     for (var k = 0; k < list.length; k++) {
-      if (used[k]) continue;
-      var os = opt[k];
+      if (used[k] || shut(k)) continue;
+      var os = opt[k], g = list[k].group;
       for (var j = 0; j < os.length; j++) {
         var o = os[j];
         if (o.col !== col || o.row !== row || !free(col, row, o.u)) continue;
         mark(col, row, o.u, k);
         used[k] = o;
+        if (g) taken[g] = true;
         step(cell + 1, score + o.v);
+        if (g) taken[g] = false;
         used[k] = null;
         mark(col, row, o.u, -1);
       }

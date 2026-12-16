@@ -462,6 +462,7 @@ var SIGNAL_COLOR = { alert: COLOR.red, rain: COLOR.cerulean, air: COLOR.orange, 
 var KEYS = require('./signals').KEYS;
 var ratings = require('./ratings');
 var history = require('./history');
+var cats = require('./categories');
 var knowledge = require('./knowledge');
 var read = require('./read');
 
@@ -806,6 +807,29 @@ function pinnedExtras(d, cards, upcoming) {
   return out.filter(Boolean);
 }
 
+// One card per category on the screen (categories.js): your day, the weather, your email... The
+// packer places at most one card of each (card.group), the best screen it can make that way; this
+// keeps the two most useful of each in the running, so when one doesn't fit the next can. Cards
+// you pinned always stay and take their category's place. What you're doing right now is one
+// screen, not a category among others: the restaurant and what to order there, the snow and the
+// nearest lift, a run and its route; and the driving view is the screen itself.
+var ACTIVITY = { venue: 1, order: 1, skiSnow: 1, lift: 1, walkSteps: 1 };
+function exempt(c) { return c.kind === KIND.NAV || ACTIVITY[c.rate] || !c.rate && !c.key; }
+function byCategory(cards, n) {
+  var pinned = {}, count = {}, keep = {};
+  cards.forEach(function (c) { if (c.pin && !exempt(c)) pinned[cats.ofCard(c)] = true; });
+  cards.map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) { return b.c.prio - a.c.prio || a.i - b.i; }).forEach(function (x) {
+    var c = x.c;
+    if (exempt(c) || c.pin) { c.group = null; keep[x.i] = true; return; }
+    var k = cats.ofCard(c);
+    if (pinned[k]) return;
+    c.group = k;
+    count[k] = (count[k] || 0) + 1;
+    if (count[k] <= (n || 1)) keep[x.i] = true;
+  });
+  return cards.filter(function (c, i) { return keep[i]; });
+}
+
 // Never two cards of the same type: the more useful one stays. Pinned cards always stay.
 function oneOfEach(cards) {
   var best = {};
@@ -844,19 +868,19 @@ function arrange(d, built) {
     // One card per story there too: the composer's own "Foggy morning" joins the weather card.
     cards = mergeRelated(cards);
     // Its own cards you've dismissed or read go too.
-    cards = packer.distinct(cards.filter(function (c) { return (!c.key || hidden.indexOf(c.key) < 0) && !(d.read && read.has(d.read, c, d.now)); }));
+    cards = byCategory(packer.distinct(cards.filter(function (c) { return (!c.key || hidden.indexOf(c.key) < 0) && !(d.read && read.has(d.read, c, d.now)); })), 2);
     // Room the plan doesn't use (it lost a card since, one read or an event over, or its cards
     // don't fill the screen) goes to what it left out, the most useful first, never a gap. They
     // rank below everything it chose, so they only take room nothing it chose can use.
     var low = cards.reduce(function (m, c) { return Math.min(m, c.prio); }, 10);
     var have = {};
     cards.forEach(function (c) { have[composer.ref(c)] = true; });
-    built.filter(function (c) { return !have[composer.ref(c)] && c.size !== SIZE.FULL && c.kind !== KIND.NAV && (!c.key || hidden.indexOf(c.key) < 0); })
+    byCategory(built.filter(function (c) { return !have[composer.ref(c)] && c.size !== SIZE.FULL && c.kind !== KIND.NAV && (!c.key || hidden.indexOf(c.key) < 0); }), 1)
       .sort(function (a, b) { return b.prio - a.prio; }).slice(0, 4).forEach(function (c, i) {
         cards.push(Object.assign({}, c, { prio: Math.max(0.2, Math.min(c.prio, low - 1) - i * 0.1), filler: true, small: true }));
       });
-    cards = packer.distinct(cards);
-  }
+    cards = byCategory(packer.distinct(cards), 2);
+  } else cards = byCategory(cards, 2);
   cards.forEach(function (c) { c.temp = life.temporary(c); });
   d.pool = cards;   // what the screen was made from: index.js updates values on the watch from it
   var rail = (plan && composer.railColor(plan)) || P.CTX_COLOR[d.ctx] || COLOR.cerulean;
@@ -880,5 +904,5 @@ function arrange(d, built) {
   return { ctx: d.ctx, railColor: rail, calm: !!quiet, cards: placed, situation: plan ? plan.situation : '' };
 }
 
-module.exports = { mergeRelated: mergeRelated, setCountdown: setCountdown, compose: compose, arrange: arrange, card: card, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
+module.exports = { byCategory: byCategory, mergeRelated: mergeRelated, setCountdown: setCountdown, compose: compose, arrange: arrange, card: card, build: build, tripEvent: tripEvent, pack: pack, ID: ID, tripCard: tripCard, feedCards: feedCards, weatherCard: weatherCard,
                    CALM_BELOW: CALM_BELOW, fmt: { clock: clock, until: until, dist: dist, duration: duration, pace: pace } };

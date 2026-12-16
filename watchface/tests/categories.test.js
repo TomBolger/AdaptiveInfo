@@ -80,3 +80,29 @@ test('thumbs down: that card never again, nor the same thing in other words; up:
   history.vote('idea:recipe-salmon-bowl', 0, t);
   assert.ok(!history.matches(history.all(), { rate: 'idea.recipe', key: 'idea:recipe-salmon-bowl', title: 'Salmon teriyaki rice bowl' }, -1), 'undone');
 });
+
+test('one card per category on the screen: an event and the AI\'s note about it are one; pins stay', () => {
+  const C = require('../src/pkjs/compose');
+  const next = { rate: 'next', prio: 7, title: 'Zoe pickup', kind: P.KIND.TEXT };
+  const note = { rate: 'composer', key: 'own:event:zoe-pickup', prio: 6, title: 'Pickup: Grandma today', kind: P.KIND.TEXT };
+  const pkg = { rate: 'know.package', key: 'know:package:rei', prio: 5, title: 'REI package', kind: P.KIND.TEXT };
+  const ownPkg = { rate: 'composer', key: 'own:package:rei', prio: 4, title: 'Sign for REI', kind: P.KIND.TEXT };
+  const wx = { rate: 'weather', prio: 4, title: '42°', kind: P.KIND.TEXT };
+  const moon = { rate: 'sig.moon', prio: 3, title: 'Full moon', kind: P.KIND.TEXT, pin: true };
+  const out = C.byCategory([next, note, pkg, ownPkg, wx, moon], 1);
+  assert.deepEqual(out.map((c) => c.title), ['Zoe pickup', 'REI package', 'Full moon']);
+  assert.equal(cats.ofCard(note), 'day');
+  assert.equal(cats.ofCard({ rate: 'composer', key: 'own:idea:recipe-miso' }), 'food');
+});
+
+test('the packer places one card per category: when the best of one doesn\'t fit, the next of it can', () => {
+  const pack = require('../src/pkjs/pack');
+  const t = (o) => Object.assign({ kind: P.KIND.TEXT, body: '' }, o);
+  const placed = pack.pack([t({ id: 1, prio: 8, title: '41° Cloudy', group: 'weather', size: SIZE.S }),
+                            t({ id: 2, prio: 7, title: 'Air quality 162', body: 'Unhealthy for sensitive groups', group: 'weather', size: SIZE.S }),
+                            t({ id: 3, prio: 6, title: 'REI package today', body: 'Arrives by 8pm', group: 'mail', size: SIZE.S }),
+                            t({ id: 4, prio: 5, title: 'PSE bill due Friday', body: '$84', group: 'mail', size: SIZE.S })], {});
+  const groups = placed.map((c) => c.group);
+  assert.equal(new Set(groups).size, groups.length, 'one of each');
+  assert.deepEqual(placed.map((c) => c.id).sort(), [1, 3]);
+});

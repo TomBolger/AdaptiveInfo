@@ -64,7 +64,8 @@ test('calm screen: one pin keeps it calm and is the card shown; two pins do not'
   assert.deepEqual(rates(one.cards), ['sig.moon']);
   const two = C.compose(base({ feed: [idea('recipe', 4)], signals: [sig('moon', 3)], ratings: { 'sig.moon': 10, 'idea.recipe': 10 } }));
   assert.equal(two.calm, false);
-  assert.deepEqual(rates(two.cards).sort(), ['idea.recipe', 'sig.moon', 'weather']);
+  // One card per category: the pinned moon takes Weather and sky's place from the weather card.
+  assert.deepEqual(rates(two.cards).sort(), ['idea.recipe', 'sig.moon']);
 });
 
 test('ideas: blocked types are dropped, pinned types come first, and Gather is told', () => {
