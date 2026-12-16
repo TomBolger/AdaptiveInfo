@@ -124,3 +124,4 @@ if (!CATS_ONLY) {
   fs.writeFileSync(MANIFEST, JSON.stringify(manifest));
   console.log('wrote ' + MANIFEST);
 }
+else cp.execFileSync('node', [path.join(__dirname, 'embedpics.js')], { stdio: 'inherit' });   // into settings
