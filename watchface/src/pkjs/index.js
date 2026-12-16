@@ -521,8 +521,9 @@ function planTrip() {
       if (geo.distance(dest.pos, S.pos) < 800) { S.trip = null; return; }   // already there (a campus, a car park)
       return directions.drive(S.pos, dest.pos, t.leave, s.mapsKey).then(function (r) {
         succeeded('trip');
-        var pic = S.trip && S.trip.to === t.to ? S.trip.pic : null;
-        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, event: t.event, about: t.about || '', dest: dest, route: r, at: now(), pic: pic };
+        var same = S.trip && S.trip.to === t.to;
+        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, event: t.event, about: t.about || '', dest: dest, route: r, at: now(),
+                   pic: same ? S.trip.pic : null, pics: same ? S.trip.pics : null };
         log('trip to ' + dest.name + ': ' + Math.round(r.durationS / 60) + ' min (' + r.source + ')');
         return tripPicture(S.trip);
       });
@@ -542,18 +543,28 @@ function darkFace() {
   return 2 * c(m[1]) + 3 * c(m[2]) + c(m[3]) < 9;
 }
 
+// The same road on the map: a re-plan for traffic brings a new route, mostly along the same way,
+// and its picture (a dozen messages to the watch) is still right.
+function routeSig(r) {
+  var p = r && r.pts || [];
+  if (!p.length) return '';
+  var at = function (i) { var q = p[Math.min(p.length - 1, i)]; return q ? (+q.lat || +q[0] || 0).toFixed(3) + ',' + (+q.lon || +q[1] || 0).toFixed(3) : ''; };
+  return [0, p.length >> 2, p.length >> 1, (3 * p.length) >> 2, p.length - 1].map(at).join(' ');
+}
+function sameRoad(a, b) { return a === b || !!a && !!b && routeSig(a) !== '' && routeSig(a) === routeSig(b); }
+
 function tripPicture(trip) {
   var key = settings().mapsKey;
   if (!key) { trip.pic = null; return; }
   var area = tripArea();
   if (!area) return;   // the watch says where, the first time it shows the card
   var id = staticmap.areaKey(area);
-  if (trip.pic && trip.pic.id === id && trip.pic.route === trip.route) return;
+  if (trip.pic && trip.pic.id === id && sameRoad(trip.pic.route, trip.route)) return;
   // The card went back to a size it had (a card dismissed, then new ones): that picture's here.
   var kept = (trip.pics || {})[id];
-  if (kept && kept.route === trip.route) { trip.pic = kept; return Promise.resolve(); }
+  if (kept && sameRoad(kept.route, trip.route)) { trip.pic = kept; return Promise.resolve(); }
   var job = trip.picJob;
-  if (job && job.id === id && job.route === trip.route) return job.p;   // already on its way
+  if (job && job.id === id && sameRoad(job.route, trip.route)) return job.p;   // already on its way
   job = trip.picJob = { id: id, route: trip.route };
   job.p = staticmap.picture({ area: area, style: darkFace() ? 'dark' : 'light', key: key, pts: trip.route.pts })
     .then(function (p) {
@@ -684,7 +695,8 @@ function driveTo(d) {
 // Where something that knows told you you're going: the car's own navigation first (you're in it),
 // then a Google Maps navigation that Billy started (it puts the exact place in the connector inbox).
 function toldDest() {
-  var c = tesla.destination(S.pos, now());
+  var ds = drive._st(), df = drive.active() && ds && ds.fix, pos = df && (!S.pos || df.t > S.pos.t) ? df : S.pos;
+  var c = tesla.destination(pos, now());
   if (c && !c.none && c.lat != null) return { name: c.name, lat: c.lat, lon: c.lon, from: 'car' };
   var b = navFromInbox();
   if (b) return b;
@@ -726,7 +738,8 @@ function followTold() {
 // you're driving and the cards.
 function teslaStatus() { return Object.assign(tesla.status(), { url: tesla.signInUrl(), job: S.teslaJob || null }); }
 function readCar() {
-  tesla.tick({ now: now(), driving: drive.active() || S.decision.ctx === CTX.DRIVE, pos: S.pos }).then(function (r) {
+  // Moving at driving speed counts too: the car's route is read before the driving view starts.
+  tesla.tick({ now: now(), driving: drive.active() || S.decision.ctx === CTX.DRIVE || S.speed > 6, pos: S.pos }).then(function (r) {
     if (!r) return;
     if (drive.active()) followTold();
     render();

@@ -193,3 +193,15 @@ test('an out-of-scope item kept from before (the interests question\'s pickup) n
     { about: 'idea:recipe', title: 'Miso salmon', source: 'gemini', pass: 'life', src: 'chats', until: Date.now() + 3600000, importance: 3 }] });
   assert.deepEqual(K.kb().items.map(i => i.about), ['idea:recipe']);
 });
+
+test('the same news told twice in other words is kept once; two things about the same person stay two', () => {
+  const now = Date.UTC(2026, 11, 15, 22, 0), end = now + 25 * 3600e3;
+  const r = K._merge({}, { items: [
+    { about: 'event:child-care-pickup', title: 'Zoe alternate pickup tomorrow', detail: 'Cait Yahnee picking up Zoe Bolger tomorrow (Wednesday, 12/16/2026). Alternate pickup arranged for tomorrow', until: end, source: 'gmail' },
+    { about: 'event:zoe-pickup', title: 'Cait Yahnee Picking Up Zoe', detail: 'Cait Yahnee is confirmed to pick Zoe up tomorrow.', until: end, source: 'gmail' },
+    { about: 'event:zoe-dentist', title: 'Zoe dentist tomorrow', detail: 'Dr. Park at 9, bring the insurance card.', until: end, source: 'gmail' },
+  ] }, now, 'mail');
+  assert.equal(r.kb.items.length, 2);
+  assert.equal(r.kb.items.filter(i => /pickup/.test(i.about)).length, 1, 'one pickup card');
+  assert.ok(r.kb.items.some(i => i.about === 'event:zoe-dentist'));
+});

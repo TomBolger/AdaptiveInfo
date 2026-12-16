@@ -167,13 +167,15 @@ var st = { at: 0, busy: false, error: null, parkedAt: 0, wasDriving: false };
 
 function data() {
   var c = cfg();
+  // A refusal of the car's location is asked again every few hours (a passing 403, or you allowed it since).
+  if (c.noLocation && Date.now() - (c.noLocationAt || 0) > 6 * 3600000) { c.noLocation = false; saveCfg(c); }
   var parts = 'charge_state;drive_state;vehicle_state' + (c.noLocation ? '' : ';location_data');
   return api('GET', '/api/1/vehicles/' + c.vin + '/vehicle_data?endpoints=' + encodeURIComponent(parts)).then(function (j) {
     var d = j.response || {};
     store.setJson(LAST, { at: Date.now(), d: slim(d) });
     return d;
   }, function (e) {
-    if (e.code === 'perm' && !c.noLocation) { var c2 = cfg(); c2.noLocation = true; saveCfg(c2); return data(); }
+    if (e.code === 'perm' && !c.noLocation) { var c2 = cfg(); c2.noLocation = true; c2.noLocationAt = Date.now(); saveCfg(c2); return data(); }
     throw e;
   });
 }
@@ -231,7 +233,12 @@ function destination(pos, now) {
   var L = last();
   if (!L || (now || Date.now()) - L.at > 3 * 60000) return null;
   var dr = L.d.drive;
-  if (pos && dr.lat != null && distanceM(pos, { lat: dr.lat, lon: dr.lon }) > 400) return null;   // not your car right now
+  // Not your car right now: you're far from it. Both of you move while driving, and the phone's fix
+  // and the car's reading are taken at different moments, so the allowance grows with the gap.
+  if (pos && dr.lat != null) {
+    var gap = Math.abs((pos.t || now || Date.now()) - L.at) / 1000;
+    if (distanceM(pos, { lat: dr.lat, lon: dr.lon }) > 400 + 40 * Math.min(gap, 300)) return null;
+  }
   if (!dr.dest && dr.destLat == null) return driving(L.d) ? { none: true } : null;
   return { name: String(dr.dest || 'Car destination').slice(0, 40), lat: dr.destLat, lon: dr.destLon, mins: dr.mins,
            delay: dr.delay, energy: dr.energy, miles: dr.miles };

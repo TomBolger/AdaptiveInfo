@@ -59,6 +59,31 @@ test('the car\'s route is the destination while you are in it; a car far away is
   assert.equal(calls.length, 1);
 });
 
+test('at speed, the phone\'s fix and the car\'s reading are a minute apart: still your car', async () => {
+  reset(); signedIn();
+  stubNet(() => [200, { response: car({ drive_state: { active_route_destination: 'Costco', active_route_latitude: 47.7, active_route_longitude: -117.4 } }) }]);
+  const now = Date.now();
+  await T.tick({ now, driving: true, pos: HOME });
+  const on = { lat: HOME.lat + 0.0135, lon: HOME.lon, t: now + 55000 };   // 1.5 km on, 55 s later (60 mph)
+  assert.equal(T.destination(on, now + 55000).name, 'Costco');
+  assert.equal(T.destination({ lat: HOME.lat + 0.0135, lon: HOME.lon, t: now }, now), null, 'the same distance at the same moment is another car');
+});
+
+test('a refusal of the car\'s location is asked again after a few hours', async () => {
+  reset(); signedIn();
+  let refuse = true;
+  const calls = stubNet(url => /location_data/.test(decodeURIComponent(url)) && refuse ? [403, { error: 'missing scopes' }] : [200, { response: car() }]);
+  const now = Date.now();
+  await T.tick({ now, driving: true, pos: HOME });
+  assert.ok(T.status().noLocation);
+  const cfg = JSON.parse(localStorage.getItem('ai.tesla.cfg'));
+  cfg.noLocationAt = Date.now() - 7 * 3600e3; localStorage.setItem('ai.tesla.cfg', JSON.stringify(cfg));
+  refuse = false; T._st.at = 0;
+  await T.tick({ now: now + 61000, driving: true, pos: HOME });
+  assert.ok(!T.status().noLocation);
+  assert.match(decodeURIComponent(calls[calls.length - 1].url), /location_data/);
+});
+
 test('driving with no route says so (the face then stops following the old one)', async () => {
   reset(); signedIn();
   stubNet(() => [200, { response: car() }]);

@@ -428,8 +428,12 @@ function merge(prev, o, now, pass, by) {
     if (!t || noteBook.vague(t) || notes.some(function (m) { return m.text.toLowerCase() === t.toLowerCase(); })) return;
     notes.push({ id: 'g' + now.toString(36) + notes.length, text: t, by: by || 'Gemini', at: now });
   });
-  var list = newest(Object.keys(items).map(function (k) { return items[k]; }), function (it) { return it.title; }, 0.8)
-    .sort(function (a, b) { return b.importance - a.importance || a.until - b.until; }).slice(0, 40);
+  var list = newest(Object.keys(items).map(function (k) { return items[k]; }), function (it) { return it.title; }, 0.8);
+  // Told twice in other words ("Zoe alternate pickup tomorrow", "Cait Yahnee picking up Zoe"): over by
+  // the same hour, and the whole telling shares most of its words.
+  list = newest(list, function (it) { return it.title + ' ' + (it.detail || ''); }, 0.6, function (a, b) {
+    return a.until != null && b.until != null && Math.abs(a.until - b.until) <= 3 * 3600000;
+  }).sort(function (a, b) { return b.importance - a.importance || a.until - b.until; }).slice(0, 40);
   notes = newest(notes, function (m) { return m.text; }, 0.55);
   return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now, last: prev.last || {}, failed: prev.failed || {} },
            saved: saved, dropped: dropped };
@@ -440,7 +444,7 @@ function merge(prev, o, now, pass, by) {
 var STOP = /^(the|and|for|with|from|that|this|are|was|has|have|her|his|its|our|your|their|into|about|on|at|in|of|to|a|an)$/;
 function words(t) {
   return String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w.length > 1 && !STOP.test(w); })
-    .map(function (w) { return w.replace(/s$/, '').slice(0, 5); });
+    .map(function (w) { return (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, '') : w.replace(/s$/, '')).slice(0, 5); });
 }
 function alike(a, b, share) {
   var x = words(a), y = words(b);
@@ -452,11 +456,11 @@ function alike(a, b, share) {
   var small = Math.min(Object.keys(set).length, y.filter(function (w, i) { return y.indexOf(w) === i; }).length);
   return both >= 3 && both / small >= share;
 }
-function newest(list, textOf, share) {
+function newest(list, textOf, share, near) {
   var keep = [];
   list.slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); }).forEach(function (it) {
     if (!keep.some(function (k) {   // the same pickup on two days is two things
-      return !(k.time && it.time && Math.abs(k.time - it.time) > 12 * 3600000) && alike(textOf(k), textOf(it), share);
+      return !(k.time && it.time && Math.abs(k.time - it.time) > 12 * 3600000) && (!near || near(k, it)) && alike(textOf(k), textOf(it), share);
     })) keep.push(it);
   });
   return list.filter(function (it) { return keep.indexOf(it) >= 0; });
