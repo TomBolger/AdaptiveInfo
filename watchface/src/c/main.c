@@ -36,6 +36,7 @@ static void init(void) {
   s_window = window_create();
   window_stack_push(s_window, false);
   ui_init(s_window);
+  ui_load_screen();   // the screen you left, at once
   menu_init();
   comm_init();
   battery_state_service_subscribe(battery);

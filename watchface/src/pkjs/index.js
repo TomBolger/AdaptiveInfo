@@ -46,6 +46,7 @@ var knowledge = require('./knowledge');
 var tesla = require('./tesla');
 var read = require('./read');
 var viz = require('./viz');
+var life = require('./life');
 
 var CTX = P.CTX;
 
@@ -162,7 +163,11 @@ function retryLater(field, key) {
   return function () {
     if (S[field] !== key) return;
     S[field] = null;
-    setTimeout(function () { if (!S[field]) render(); }, 5000);
+    setTimeout(function () {
+      if (S[field]) return;
+      if (field === 'lastLayout') S.refreshAsk = S.refreshAsk || 'retry';   // pictures go again by themselves
+      render();
+    }, 5000);
   };
 }
 
@@ -1043,7 +1048,12 @@ function saveWarm() {
                         plan: p && p.plan ? { plan: p.plan, sig: p.sig, lastTry: p.lastTry } : null });
 }
 function restoreWarm() {
-  var w = store.getJson(WARM, null);
+  var w = store.getJson(WARM, null), sh = shown();
+  if (sh.layout && now() - (sh.at || 0) < SHOWN_FOR && !(w && w.at && now() - w.at <= WARM_FOR)) {
+    // Too long ago for its facts, but the cards you left are still what the watch shows until the
+    // first refresh, which comes once the facts are in.
+    w = { at: now(), layout: sh.layout, factless: true };
+  }
   if (!w || !w.at || now() - w.at > WARM_FOR) return false;
   if (w.pos) S.pos = w.pos;
   if (w.speed != null) S.speed = w.speed;
@@ -1055,20 +1065,25 @@ function restoreWarm() {
   if (Array.isArray(w.venues)) S.venues = w.venues;
   if (w.plan && w.plan.plan) S.plan2 = { plan: w.plan.plan, sig: w.plan.sig || '', busy: false, lastTry: w.plan.lastTry || 0, why: null };
   var layout = null;
-  try { layout = w.layout ? JSON.parse(w.layout) : null; } catch (e) { layout = null; }
+  try { layout = sh.layout || w.layout ? JSON.parse(sh.layout || w.layout) : null; } catch (e) { layout = null; }
   // Not a driving view: the drive itself starts over, so its old screen would be out of date.
   if (layout && layout.cards && layout.cards.some(function (c) { return c.kind === P.KIND.NAV; })) layout = null;
   if (layout && layout.cards && layout.cards.length) {
     S.prevPos = packer.positions(layout.cards);
     sendLayout(layout, true);
     S.warm = true;
+    if (!sh.sig) {   // saved before refreshes were kept apart: the screen was put up when it was saved
+      S.shown = { at: w.at, tickAt: w.at, ctx: layout.ctx, sig: layoutSig(layout), keys: layout.cards.map(read.keyOf), layout: S.lastLayout };
+      saveShown();
+    }
   }
-  log('back on the face: ' + Math.round((now() - w.at) / 1000) + ' s later');
+  log('back on the face: ' + (w.factless ? 'the screen you left' : Math.round((now() - w.at) / 1000) + ' s later'));
   return true;
 }
 
 function render(force) {
   if (settings().demo) return;
+  expireCards();
   var s = settings(), ctx = S.decision.ctx;
   var m = mapFor(ctx);
   var venue = S.venues[0] ? Object.assign({}, S.venues[0]) : null;
@@ -1099,17 +1114,132 @@ function render(force) {
   S.lastData = data;
   var cands = composer.build(data);
   var layout = dismissedFilter(composer.arrange(data, cands), ctx);
-  S.prevPos = packer.positions(layout.cards);
   maybePlan(data, cands);
   layout.driveOff = !!S.driveWanted;   // the shake menu offers "Driving mode?"
-  ratings.saw(layout.cards, now());
+  var why = refreshWhy(layout, data, force);
+  if (why === 'hold') return;
+  if (!why) { between(layout, data, m); return; }
+  deliver(layout, m, force, why);
+}
+
+// ---- refreshes: the phone prepares, the watch changes rarely and all at once -----------------------
+// Every render makes the screen the face would show now, but the watch gets a new set of cards
+// only at a refresh: you asked (shake menu, the agent, Billy, settings), the situation changed
+// (you arrived, set off, woke), something urgent came up, a card on it is over or read, or it's
+// time (the battery profile's "new cards every"). In between, only numbers on the cards already up
+// change (a countdown, the temperature), quietly and not every minute. When the agent is laying
+// out the screen just then, the refresh waits for it (a little), so the screen changes once.
+var SHOWN = 'ai.shown', SHOWN_FOR = 12 * 3600000, SEEN = 'ai.seen';
+function shown() { return S.shown || (S.shown = store.getJson(SHOWN, null) || {}); }
+function saveShown() { store.setJson(SHOWN, S.shown || {}); }
+function seen() { return S.seen || (S.seen = store.getJson(SEEN, {}) || {}); }
+function layoutSig(l) {
+  return (l.calm ? 'calm|' : '') + (l.cards || []).map(function (c) { return read.keyOf(c) + '@' + c.size + ':' + c.col + ',' + c.row; }).join('|');
+}
+function prioOf(c) { return c.origPrio != null ? c.origPrio : c.prio || 0; }
+function refreshMs() { return (power.resolve(settings()).refresh || 15) * 60000; }
+
+function refreshWhy(layout, data, force) {
+  var t = now(), sh = shown(), st = planState();
+  if (drive.active() || layout.ctx === CTX.DRIVE) return 'drive';   // the driving view keeps its own pace
+  if (S.warm) return null;   // back on the face: the screen you left stays until the facts are in
+  var why = force === true ? 'asked' : S.refreshAsk || null;
+  if (!why) {
+    if (!S.lastLayout) why = 'first';
+    else if (sh.ctx !== layout.ctx) why = 'situation';
+    else {
+      if (layoutSig(layout) === sh.sig) return null;
+      var have = {};
+      (data.pool || []).concat(layout.cards).forEach(function (c) { have[read.keyOf(c)] = true; });
+      var keys = sh.keys || [];
+      if (keys.some(function (k) { return !have[k]; })) why = 'over or read';
+      else if (layout.cards.some(function (c) { return prioOf(c) >= read.URGENT && keys.indexOf(read.keyOf(c)) < 0; })) why = 'urgent';
+      else if (t - (sh.at || 0) >= refreshMs()) why = 'time';
+      else return null;
+    }
+  }
+  // The agent is laying out the screen: wait for it, so it changes once.
+  if (st.busy) {
+    var limit = why === 'asked' ? 45000 : why === 'urgent' ? 8000 : 30000, since = st.busySince || t;
+    if (t - since < limit) {
+      S.refreshAsk = why;
+      clearTimeout(S.holdTimer);
+      S.holdTimer = setTimeout(function () { S.holdTimer = null; render(); }, limit - (t - since) + 200);
+      return 'hold';
+    }
+  }
+  return why;
+}
+
+function deliver(layout, m, force, why) {
+  var t = now();
+  S.refreshAsk = null;
+  clearTimeout(S.holdTimer); S.holdTimer = null;
+  S.prevPos = packer.positions(layout.cards);
+  ratings.saw(layout.cards, t);
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
   if (hasMap) sendMap(m.bytes, force);
   // the picture goes before the layout that shows it (while driving, drive.js sends its own)
   if (!drive.active()) sendImg(hasMap && m.pic ? m.pic : null, force);
+  var before = S.lastLayout;
   sendLayout(layout, force);
   sendPhoto(layout, force);
   sendAlts(cardNames(layout), force);
+  if (why === 'drive' && S.lastLayout === before && shown().ctx === layout.ctx) return;
+  S.shown = { at: t, tickAt: t, ctx: layout.ctx, sig: layoutSig(layout), keys: layout.cards.map(read.keyOf), layout: S.lastLayout };
+  saveShown();
+  S.seen = life.note(seen(), layout.cards, t, read.keyOf);
+  store.setJson(SEEN, S.seen);
+  if (S.lastLayout !== before) log('new cards (' + why + ')');
+}
+
+// Between refreshes: the cards on the watch stay; only their numbers move (a countdown, the
+// temperature), every 5 minutes, or every minute while one is close. And their pictures, which the
+// watch loses when the face restarts, go back to it.
+function digitless(c) { return [c.title, c.body, c.items].join('\u0001').replace(/\d+/g, '#'); }
+function sent(c) { return JSON.stringify([c.title, c.body, c.items, c.value, viz.bytes(c) || null]); }
+function between(layout, data, m) {
+  if (S.warm || !S.lastLayout) return;
+  var cur;
+  try { cur = JSON.parse(S.lastLayout); } catch (e) { return; }
+  var t = now(), sh = shown();
+  var map = (cur.cards || []).some(function (c) { return c.kind === P.KIND.MAP; });
+  if (map && m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; })) { sendMap(m.bytes); sendImg(m.pic || null); }
+  sendPhoto(cur);
+  var close = (cur.cards || []).some(function (c) { return prioOf(c) >= 8; });
+  if (t - (sh.tickAt || 0) < (close ? 60000 : 5 * 60000)) return;
+  sh.tickAt = t;
+  var byKey = {};
+  layout.cards.concat(data.pool || []).forEach(function (c) { var k = read.keyOf(c); if (!byKey[k]) byKey[k] = c; });
+  var changed = false;
+  var cards = (cur.cards || []).map(function (c) {
+    var p = byKey[read.keyOf(c)];
+    if (!p) return c;
+    var q = p.size === c.size && p.col === c.col && p.row === c.row ? p : packer.shortForm(Object.assign({}, p, { size: c.size, col: c.col, row: c.row }), platform());
+    if (q.kind !== c.kind || digitless(q) !== digitless(c)) return c;
+    var n = Object.assign({}, q, { id: c.id, size: c.size, col: c.col, row: c.row });
+    if (sent(n) !== sent(c)) changed = true;
+    return n;
+  });
+  if (changed) {
+    sendLayout(Object.assign({}, cur, { cards: cards }));
+    sh.layout = S.lastLayout;
+  }
+  saveShown();
+}
+
+// Cards whose time on the watch is up (life.js) are read: the next render leaves them out, and
+// the screen they leave is a refresh.
+function expireCards() {
+  if (!S.lastLayout || drive.active()) return;
+  var cur = [];
+  try { cur = JSON.parse(S.lastLayout).cards || []; } catch (e) { return; }
+  var due = life.due(seen(), cur, now(), read.keyOf);
+  if (!due.length) return;
+  markRead(due);
+  due.forEach(function (c) { delete S.seen[read.keyOf(c)]; });
+  store.setJson(SEEN, S.seen);
+  log('read by now: ' + due.map(function (c) { return c.name || c.title; }).join(', '));
 }
 
 // What your assistant knows (knowledge.js): with the connector on, tell the relay what the watch
@@ -1167,6 +1297,7 @@ function maybePlan(data, cands) {
   if (!why && (!stale || t - st.lastTry < PLAN_GAP)) return;
   if (!why && agent.budgetLeft() <= 5) return;   // leave some for the shake menu
   st.busy = true;
+  st.busySince = t;
   st.lastTry = t;
   st.why = null;
   var R = s.ratings || {}, likes = [], dislikes = [];
@@ -1194,10 +1325,14 @@ function maybePlan(data, cands) {
   // dismissed one, or there's no plan yet. A routine re-plan happens quietly.
   var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 2500 });
   (why || !st.plan ? busy.track(ask) : ask).then(function (json) {
+    st.busy = false;
     var plan = screenPlan.clean(json, cands, now(), platform(), input.about.concat([input.situation.weather || '']));
-    if (!plan) { log('composer: no usable plan'); return; }
+    if (!plan) { log('composer: no usable plan'); if (S.refreshAsk) render(); return; }
     st.plan = plan;
     st.sig = sig;
+    // You asked (new cards, a dismiss, a correction), or there was no plan yet: it goes up now.
+    // Otherwise it waits for the next refresh, ready.
+    if (why || !S.lastLayout) S.refreshAsk = S.refreshAsk || 'asked';
     log('composer: ' + (plan.situation || '') + ' · ' + plan.cards.map(function (p) {
       return (p.own ? 'own:' + p.own.title : p.ref) + (p.size != null ? ' ' + screenPlan.GRID_NAME[p.size] : p.full ? ' 2x4' : '');
     }).join(', '));
@@ -1246,11 +1381,12 @@ function beat(force) {
     decide();
     // Back on the face with what it knew a moment ago: the screen you left is already up, so
     // nothing is drawn from half the facts; the next render, with everything fetched, decides.
-    if (!S.warm) render(force === true);   // a quick look sends only what changed
+    // 'fresh': you asked for new cards, made once everything is in.
+    if (!S.warm && force !== 'fresh') render(force === true);
     return Promise.all([contextData(), refreshSignals()]);
   }).then(function () {
-    render();
-    S.warm = false;
+    S.warm = false;   // the facts are in: this render may refresh, if one is due
+    render(force === 'fresh' ? true : undefined);
     saveWarm();
     sendHb();
     syncRelay(false).catch(function (e) { log('knowledge: ' + e.message); });
@@ -1347,7 +1483,7 @@ function onEvent(evt, arg, payload) {
       sendBusy();
       sendHb(true);   // a freshly started watch beats every minute until told otherwise
       if (settings().demo) showDemo(true);
-      else if (S.warm && S.lastLayout) {   // back on the face: the screen you left, until the facts are in
+      else if (S.lastLayout) {   // back on the face: the screen you left, until a refresh is due
         try { sendLayout(JSON.parse(S.lastLayout), true); } catch (e) { render(true); }
         beat('quick');
       } else { render(true); beat('quick'); }   // everything once, then a fresh look that sends only changes
@@ -1362,7 +1498,7 @@ function onEvent(evt, arg, payload) {
       planState().why = { fresh: true, previous: screenNow() };
       if (S.trip) S.trip.at = 0;
       if (settings().demo) { S.demoIndex++; showDemo(true); }
-      else { beat(true); if (knowledge.source() === 'gemini') syncRelay(true).catch(function (e) { log('knowledge: ' + e.message); }); }
+      else { beat('fresh'); if (knowledge.source() === 'gemini') syncRelay(true).catch(function (e) { log('knowledge: ' + e.message); }); }
       break;
     case P.EVT.DISMISS: {
       var ids = {};
@@ -1466,7 +1602,7 @@ if (typeof Pebble !== 'undefined') {
     sendCfg();
     stats.start(now());
     if (settings().demo) startDemo();
-    else { restoreWarm(); beat(true); }
+    else { restoreWarm(); beat(S.warm ? true : 'fresh'); }
   });
 
   Pebble.addEventListener('appmessage', function (e) {
@@ -1672,4 +1808,4 @@ if (typeof Pebble !== 'undefined') {
   });
 }
 
-module.exports = { _S: S };
+module.exports = { _S: S, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState };

@@ -271,6 +271,8 @@ bool ui_card_live(uint8_t id);
 void ui_restore(void);
 void ui_scroll_now(void);   // the screen just lit: scroll long text now
 bool ui_has_cards(void);
+void ui_save_screen(void);   // the cards on screen, kept for the next start
+bool ui_load_screen(void);   // ... and put back at once, before the phone answers
 void ui_card_shape(GContext *ctx, GRect rc, GColor fill, GColor stroke);
 void ui_card_frame(GContext *ctx, GRect rc);
 

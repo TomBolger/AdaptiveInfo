@@ -1735,6 +1735,87 @@ bool ui_has_cards(void) {
   return false;
 }
 
+// ---- The screen you left ----------------------------------------------------------------------
+// Leaving the face (another app, a menu) ends it; coming back starts it afresh. The cards on screen
+// are kept on the watch, so they are back the moment it starts, without waiting for the phone or
+// animating in: the phone sends the same screen a moment later (a quiet no-op) and changes it only
+// at its next refresh. Each card's numbers, title, body and list go under their own keys (a key
+// holds 256 bytes at most), only as long as they are; pictures aren't kept (the phone resends them).
+#define SCREEN_KEY 99
+#define CARD_KEY(k) (100 + (k))
+#define BODY_KEY(k) (120 + (k))
+#define ITEMS_KEY(k) (140 + (k))
+#define SCREEN_FOR (12 * 3600)
+
+typedef struct { uint8_t version, count, ctx, rail_color, calm; int32_t at; } SavedScreen;
+typedef struct { uint8_t id, kind, size, col, row, icon, color, photo; int16_t value; uint8_t viz[VIZ_LEN]; char title[TITLE_LEN]; } SavedCard;
+
+void ui_save_screen(void) {
+  SavedScreen h = { .version = 1, .count = 0, .ctx = g.ctx, .rail_color = g.rail_color, .calm = g.calm, .at = (int32_t)time(NULL) };
+  const Card *list[MAX_CARDS];
+  int n = 0;
+  for (int i = 0; i < MAX_SLOTS && n < MAX_CARDS; i++) {
+    const Card *c = &g.cards[i];
+    if (!c->used || c->phase == PH_EXIT) continue;
+    if (c->kind == KIND_NAV) { n = 0; break; }   // the driving view starts over with the drive
+    list[n++] = c;
+  }
+  // Reading order: top to bottom, left to right (the rail's icons follow it).
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && (list[j]->row < list[j - 1]->row || (list[j]->row == list[j - 1]->row && list[j]->col < list[j - 1]->col)); j--) {
+      const Card *t = list[j]; list[j] = list[j - 1]; list[j - 1] = t;
+    }
+  if (g.dismissed) n = 0;
+  for (int k = 0; k < n; k++) {
+    const Card *c = list[k];
+    SavedCard s = { .id = c->id, .kind = c->kind, .size = c->size, .col = c->col, .row = c->row, .icon = c->icon,
+                    .color = c->color, .photo = c->photo, .value = c->value };
+    memcpy(s.viz, c->viz, VIZ_LEN);
+    memcpy(s.title, c->title, TITLE_LEN);
+    int bl = strlen(c->body) + 1, il = strlen(c->items) + 1;
+    if (bl > 256) bl = 256;
+    if (persist_write_data(CARD_KEY(k), &s, sizeof s) < 0 || persist_write_data(BODY_KEY(k), c->body, bl) < 0) break;
+    if (il > 1 && persist_write_data(ITEMS_KEY(k), c->items, il) < 0) break;
+    if (il <= 1) persist_delete(ITEMS_KEY(k));
+    h.count = k + 1;
+  }
+  persist_write_data(SCREEN_KEY, &h, sizeof h);
+}
+
+bool ui_load_screen(void) {
+  SavedScreen h;
+  if (!persist_exists(SCREEN_KEY) || persist_get_size(SCREEN_KEY) != (int)sizeof h) return false;
+  persist_read_data(SCREEN_KEY, &h, sizeof h);
+  int32_t age = (int32_t)time(NULL) - h.at;
+  if (h.version != 1 || !h.count || h.count > MAX_CARDS || age < 0 || age > SCREEN_FOR) return false;
+  g.pending_count = 0;
+  for (int k = 0; k < h.count; k++) {
+    SavedCard s;
+    if (persist_get_size(CARD_KEY(k)) != (int)sizeof s) break;
+    persist_read_data(CARD_KEY(k), &s, sizeof s);
+    Card *c = &g.pending[g.pending_count++];
+    memset(c, 0, sizeof *c);
+    c->id = s.id; c->kind = s.kind; c->size = s.size; c->col = s.col; c->row = s.row; c->icon = s.icon;
+    c->color = s.color; c->photo = s.photo; c->value = s.value;
+    memcpy(c->viz, s.viz, VIZ_LEN);
+    memcpy(c->title, s.title, TITLE_LEN);
+    c->title[TITLE_LEN - 1] = 0;
+    if (persist_exists(BODY_KEY(k))) persist_read_data(BODY_KEY(k), c->body, BODY_LEN);
+    c->body[BODY_LEN - 1] = 0;
+    if (persist_exists(ITEMS_KEY(k))) persist_read_data(ITEMS_KEY(k), c->items, ITEMS_LEN);
+    c->items[ITEMS_LEN - 1] = 0;
+  }
+  if (!g.pending_count) return false;
+  g.pending_ctx = h.ctx;
+  g.pending_rail_color = h.rail_color;
+  g.pending_calm = h.calm;
+  bool anim = g.cfg.anim;
+  g.cfg.anim = false;   // already there, not arriving
+  ui_apply_layout();
+  g.cfg.anim = anim;
+  return true;
+}
+
 // ---- Lifecycle ----------------------------------------------------------------------------
 static void tick(struct tm *t, TimeUnits changed) {
   clock_update(t);
@@ -1760,6 +1841,7 @@ void ui_init(Window *w) {
 }
 
 void ui_deinit(void) {
+  ui_save_screen();
   tick_timer_service_unsubscribe();
   if (s_scroll_timer) { app_timer_cancel(s_scroll_timer); s_scroll_timer = NULL; }
   if (s_busy_timer) { app_timer_cancel(s_busy_timer); s_busy_timer = NULL; }

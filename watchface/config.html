@@ -472,6 +472,9 @@ select.pw { max-width: 48%; }
         <option value="every">every change</option><option value="normal">when it visibly moves</option><option value="saver">less often</option></select></div>
       <div class="row"><label for="pw_fixStill">GPS fix while you sit still</label><select id="pw_fixStill" class="pw">
         <option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option></select></div>
+      <div class="row"><label for="pw_refresh">New cards on the watch</label><select id="pw_refresh" class="pw">
+        <option value="5">every 5 minutes</option><option value="10">every 10 minutes</option><option value="15">every 15 minutes</option>
+        <option value="30">every 30 minutes</option><option value="60">every hour</option></select></div>
     </details>
   </div>
 </details>
@@ -629,9 +632,9 @@ FIELDS.forEach(function (f) {
 
 // ---- battery profiles (src/pkjs/power.js) ----------------------------------------------------
 var POWER_HINT = {
-  saver: 'Fewest wake-ups: the watch checks in every 10 minutes while you sit still, long text scrolls every 15, driving maps change least often.',
-  normal: 'Up to date when it matters (on the move, something coming up), easy on the battery the rest of the time.',
-  aggressive: 'Freshest everything: check-ins every minute, countdowns to the minute, the driving map follows every move. Uses the most battery.',
+  saver: 'Fewest wake-ups: the watch checks in every 10 minutes while you sit still, long text scrolls every 15, new cards every 30 minutes, driving maps change least often.',
+  normal: 'Up to date when it matters (on the move, something coming up), easy on the battery the rest of the time. New cards every 15 minutes.',
+  aggressive: 'Freshest everything: check-ins every minute, countdowns to the minute, the driving map follows every move, new cards every 10 minutes. Uses the most battery.',
   custom: 'Custom: your own mix, below.'
 };
 // What used the battery: counted on the watch and phone (stats.js), last hour and since the last charge.

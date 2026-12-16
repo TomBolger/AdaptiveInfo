@@ -1,6 +1,7 @@
 // Cards for a context, then packed into the watch's 2×4 grid. Pure: runs in Node tests.
 // The AI agent may add cards, but never positions: the packer owns geometry.
 var text = require('./text');
+var life = require('./life');
 var P = require('./protocol');
 var packer = require('./pack');
 var composer = require('./composer');
@@ -607,7 +608,9 @@ function build(d) {
     case CTX.VENUE: {
       var v = d.venue || {};
       var hrs = v.hoursText || (v.cuisine ? v.cuisine : v.amenity || '');
-      add(card({ rate: 'venue', id: ID.VENUE, size: SIZE.S, icon: ICON.FORK, color: COLOR.orange, title: v.name || 'Here', body: hrs, prio: 10 }));
+      var here = card({ rate: 'venue', id: ID.VENUE, size: SIZE.S, icon: ICON.FORK, color: COLOR.orange, title: v.name || 'Here', body: hrs, prio: 10 });
+      here.key = 'venue:' + String(v.name || 'here').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);   // each place its own (life.js times it)
+      add(here);
       if (d.agent && d.agent.length) {
         var a = d.agent[0];
         add(card({ rate: 'order', id: ID.ORDER, size: SIZE.L, icon: ICON.SPARK, color: COLOR.orange, title: a.title || 'What to order', body: a.body, prio: 8, fallback: SIZE.M }));
@@ -836,19 +839,20 @@ function arrange(d, built) {
     cards = mergeRelated(cards);
     // Its own cards you've dismissed or read go too.
     cards = packer.distinct(cards.filter(function (c) { return (!c.key || hidden.indexOf(c.key) < 0) && !(d.read && read.has(d.read, c, d.now)); }));
-    // A plan that has lost cards since it was made (one read, an event over) leaves room: the
-    // next most useful cards fill it until the composer is asked again, never a gap.
-    if (cards.length < plan.cards.length) {
-      var low = cards.reduce(function (m, c) { return Math.min(m, c.prio); }, 10);
-      var have = {};
-      cards.forEach(function (c) { have[composer.ref(c)] = true; });
-      built.filter(function (c) { return !have[composer.ref(c)]; }).sort(function (a, b) { return b.prio - a.prio; })
-        .slice(0, plan.cards.length - cards.length).forEach(function (c) {
-          cards.push(Object.assign({}, c, { prio: Math.min(c.prio, Math.max(0, low - 1)) }));
-        });
-      cards = packer.distinct(cards);
-    }
+    // Room the plan doesn't use (it lost a card since, one read or an event over, or its cards
+    // don't fill the screen) goes to what it left out, the most useful first, never a gap. They
+    // rank below everything it chose, so they only take room nothing it chose can use.
+    var low = cards.reduce(function (m, c) { return Math.min(m, c.prio); }, 10);
+    var have = {};
+    cards.forEach(function (c) { have[composer.ref(c)] = true; });
+    built.filter(function (c) { return !have[composer.ref(c)] && c.size !== SIZE.FULL && c.kind !== KIND.NAV && (!c.key || hidden.indexOf(c.key) < 0); })
+      .sort(function (a, b) { return b.prio - a.prio; }).slice(0, 4).forEach(function (c, i) {
+        cards.push(Object.assign({}, c, { prio: Math.max(0.2, Math.min(c.prio, low - 1) - i * 0.1), filler: true, small: true }));
+      });
+    cards = packer.distinct(cards);
   }
+  cards.forEach(function (c) { c.temp = life.temporary(c); });
+  d.pool = cards;   // what the screen was made from: index.js updates values on the watch from it
   var rail = (plan && composer.railColor(plan)) || P.CTX_COLOR[d.ctx] || COLOR.cerulean;
   if (!cards.length) return { ctx: d.ctx, railColor: rail, calm: false, cards: [] };
   var quiet;
@@ -865,6 +869,8 @@ function arrange(d, built) {
     quiet = MAIN.indexOf(d.ctx) >= 0 && top < CALM_BELOW && pins <= 1;
   }
   var placed = quiet ? calm(cards, d.platform) : pack(cards, d.prev, d.platform).map(function (c) { return packer.shortForm(c, d.platform); });
+  // Room at the top that nothing could use is the clock's: it grows into it, as on the calm screen.
+  if (!quiet && placed.length && placed.every(function (c) { return c.size !== SIZE.FULL && c.row > 0; })) quiet = true;
   return { ctx: d.ctx, railColor: rail, calm: !!quiet, cards: placed, situation: plan ? plan.situation : '' };
 }
 

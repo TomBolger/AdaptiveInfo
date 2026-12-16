@@ -10,11 +10,13 @@
 //                'normal', 'rarely' (bigger, fewest sent)
 //   puck         your position on the driving map: 'every' change, 'normal', 'saver'
 //   fixStill     minutes between GPS fixes while you sit still
+//   refresh      minutes between new sets of cards on the watch (the phone prepares them meanwhile;
+//                arriving somewhere, something urgent, or your asking brings them sooner)
 
 var PROFILES = {
-  saver: { hbStill: 10, scrollEvery: 15, countdown: 'coarse', mapRefresh: 'rarely', puck: 'saver', fixStill: 10 },
-  normal: { hbStill: 3, scrollEvery: 5, countdown: 'steps', mapRefresh: 'normal', puck: 'normal', fixStill: 5 },
-  aggressive: { hbStill: 1, scrollEvery: 1, countdown: 'exact', mapRefresh: 'often', puck: 'every', fixStill: 2 }
+  saver: { hbStill: 10, scrollEvery: 15, countdown: 'coarse', mapRefresh: 'rarely', puck: 'saver', fixStill: 10, refresh: 30 },
+  normal: { hbStill: 3, scrollEvery: 5, countdown: 'steps', mapRefresh: 'normal', puck: 'normal', fixStill: 5, refresh: 15 },
+  aggressive: { hbStill: 1, scrollEvery: 1, countdown: 'exact', mapRefresh: 'often', puck: 'every', fixStill: 2, refresh: 10 }
 };
 
 var CHOICES = {
@@ -23,7 +25,8 @@ var CHOICES = {
   countdown: ['exact', 'steps', 'coarse'],
   mapRefresh: ['often', 'normal', 'rarely'],
   puck: ['every', 'normal', 'saver'],
-  fixStill: [2, 5, 10, 15]
+  fixStill: [2, 5, 10, 15],
+  refresh: [5, 10, 15, 30, 60]
 };
 
 // What each driving choice means to drive.js.

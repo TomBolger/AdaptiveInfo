@@ -128,3 +128,40 @@ test('a card that is only a value and its label says them under its title', () =
   const s = K.shortForm(Object.assign({}, c, { size: S.S, col: 0, row: 1 }));
   assert.strictEqual(s.body, '39° Partly cloudy');
 });
+
+const emptyCells = g => g.reduce((n, r) => n + (r[0] ? 0 : 1) + (r[1] ? 0 : 1), 0);
+const value = (id, prio, v, label, extra) => Object.assign({ id, prio, kind: P.KIND.TEXT, size: S.Q, title: label, body: '', glance: { value: v, label } }, extra);
+
+test('a half-width card the composer wanted never leaves the other half blank: a lower card fills it', () => {
+  const placed = K.pack([value(1, 9, '45m', 'Dentist', { want: S.Q }), Object.assign(text(2, 8, 'Rain from 3pm, take a coat'), { want: S.M }),
+                         Object.assign(text(3, 1, 'Library open till 8pm'), { filler: true, small: true }),
+                         Object.assign(value(4, 0.9, '39°', 'Cloudy'), { filler: true, small: true })]);
+  assert.strictEqual(emptyCells(cellsOf(placed)), 0, JSON.stringify(placed.map(c => [c.id, c.size, c.col, c.row])));
+});
+
+test('no lower card to fill with: the card takes the room rather than leave it blank', () => {
+  const placed = K.pack([value(1, 9, '45m', 'Dentist', { want: S.Q }), Object.assign(text(2, 8, 'Rain from 3pm, take a coat'), { want: S.M })]);
+  assert.strictEqual(emptyCells(cellsOf(placed)), 0);
+});
+
+test('room nothing can use is left at the top, for the clock', () => {
+  const placed = K.pack([Object.assign(text(1, 8, 'Rain from 3pm, take a coat'), { size: S.M, fixed: true }),
+                         Object.assign(text(2, 6, 'Lunch with Sam'), { size: S.S, fixed: true })]);
+  assert.ok(placed.every(c => c.row >= 1), 'the top row is the one left: ' + JSON.stringify(placed.map(c => [c.id, c.row])));
+});
+
+test('a temporary card always gets room: the long-lived ones make it', () => {
+  const placed = K.pack([Object.assign(text(1, 8, 'Rain from 3pm then clearing by evening with wind gusts up to 30mph'), { want: S.L }),
+                         Object.assign(text(2, 8, 'Standup 10am · Design review 1pm · Dinner with Sam 7pm'), { want: S.M }),
+                         Object.assign(text(3, 2, 'Try the cider at Brick West'), { temp: true })]);
+  assert.ok(placed.some(c => c.id === 3), 'the idea is on');
+});
+
+test('arranged with room left at the top: the clock grows into it', () => {
+  const C = require('../src/pkjs/compose');
+  const d = { ctx: P.CTX.DESK, now: Date.now(), platform: 'gabbro' };
+  const layout = C.arrange(d, [Object.assign(text(1, 8, 'Rain from 3pm, take a coat'), { size: S.M, fixed: true }),
+                               Object.assign(text(2, 7, 'Lunch with Sam'), { size: S.S, fixed: true })]);
+  assert.ok(layout.cards.every(c => c.row >= 1));
+  assert.strictEqual(layout.calm, true);
+});

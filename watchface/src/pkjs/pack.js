@@ -8,7 +8,10 @@
 //     words cut off or gliding by count for little, a card left off for nothing;
 //   - a size or spot where a card can't be read is never tried: a cell left empty, or a
 //     neighbour grown into it, beats "Zoe d…";
-//   - an empty cell costs, an empty row costs more;
+//   - an empty cell costs more than any card: a low card fills it, or a neighbour grows into it;
+//     only room nothing can use is left, and then at the top, where the clock grows into it;
+//   - when there are temporary cards (life.js: an email, an idea, where you just arrived), at
+//     least one of them is on: the long-lived ones (weather, calendar) make room;
 //   - a card bigger than it needs costs a little, so cards only grow into room nobody else wants,
 //     unless it's the one that matters most now (hero), which is worth the room;
 //   - a size the composer chose (want) is the size, unless the words don't read there: then the
@@ -138,7 +141,10 @@ function fit(c, z, platform) {
 
 // ---- packing ----------------------------------------------------------------------------------
 var READABLE = 0.62;   // below this a card mostly can't be read where it is: a one-row body gliding by
-var EMPTY_CELL = 1.2, EMPTY_ROW = 2.5, OMIT = 0.8, OVERSIZE = 0.15, HERO = 0.12, INVERT = 0.35, STAY = 0.4, MAX_CARDS = 6;
+// An empty cell costs more than a card of least use is worth anywhere (fillers are worth ~1-3);
+// whole empty rows at the top cost little: the clock grows into them (arrange: calm).
+var EMPTY_CELL = 6, EMPTY_TOP = 3, NO_TEMP = 16, FILLER_OVER = 6;
+var EMPTY_ROW = 2.5, OMIT = 0.8, OVERSIZE = 0.15, HERO = 0.12, INVERT = 0.35, STAY = 0.4, MAX_CARDS = 6;
 // A whole screen of one thing (not the driving view, a mode) is worth this many cards of its
 // usefulness: it reads at once, nothing else to look past. It must beat what the screen would hold
 // instead, so one card a point more useful than four others doesn't take the room of all four.
@@ -192,6 +198,7 @@ function pack(cards, opts) {
       return o;
     }).sort(function (a, b) { return b.v - a.v; });
   });
+  var hasTemp = list.some(function (c, i) { return c.temp && opt[i].length; });
   // Upper bounds for pruning: the most each card could still add.
   var most = opt.map(function (os) { return os.length ? Math.max(0, os[0].v) : 0; });
 
@@ -208,19 +215,29 @@ function pack(cards, opts) {
   function left() { var s = 0; for (var k = 0; k < list.length; k++) if (!used[k]) s += most[k]; return s; }
 
   function finish(score) {
-    var s = score, emptyRows = 0;
+    var s = score, emptyRows = 0, top = 0;
     for (var r = 0; r < ROWS; r++) {
       var e = 0;
       for (var c = 0; c < COLS; c++) if (grid[r * COLS + c] === -2) e++;
+      if (e === COLS && top === r) { top++; s -= EMPTY_TOP; continue; }   // the clock's
       s -= e * EMPTY_CELL;
       if (e === COLS) emptyRows++;
     }
+    if (top === ROWS) s -= ROWS * COLS * EMPTY_CELL;   // nothing at all
     s -= emptyRows * EMPTY_ROW;
+    // Fillers (cards the composer didn't choose) only take room its cards can't use.
+    var fill = 0, out = 0;
+    for (var q = 0; q < used.length; q++) {
+      if (list[q].filler) { if (used[q]) fill++; } else if (!used[q] && opt[q].length) out++;
+    }
+    if (fill && out) s -= FILLER_OVER * Math.min(fill, out);
+    // Room for something temporary, when there is something: one at least is on.
+    if (hasTemp && !used.some(function (x, i) { return x && list[i].temp; })) s -= NO_TEMP;
     // A column left blank beside the cards reads as half a screen missing, like an empty row.
     for (var cc = 0; cc < COLS; cc++) {
       var blank = true;
-      for (var rr = 0; rr < ROWS; rr++) if (grid[rr * COLS + cc] !== -2) { blank = false; break; }
-      if (blank) s -= EMPTY_ROW;
+      for (var rr = top; rr < ROWS; rr++) if (grid[rr * COLS + cc] !== -2) { blank = false; break; }
+      if (blank && top < ROWS) s -= EMPTY_ROW;
     }
     // The more useful card reads first: each less useful card above a more useful one costs.
     for (var i = 0; i < used.length; i++) for (var j = 0; j < used.length; j++) {
