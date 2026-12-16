@@ -55,10 +55,10 @@ test('marking one card read leaves no gap: the rest of the plan fills its room a
   assert.ok(after.cards.length >= 2, 'its room goes to another card: ' + after.cards.map(c => c.title).join(', '));
 });
 
-test('the composer hears which cards are read, and that a dismiss is not a request for new cards', () => {
+test('the composer hears which cards are read, and scores a dismissed one 0', () => {
   const text = A.prompt({ now: NOW, situation: { ctx: 'desk' }, cands: [], read: ['Geminids peak tonight'], dismissed: 'Geminids peak tonight' });
   assert.ok(/Already read/.test(text) && /Geminids peak tonight/.test(text));
-  assert.ok(/did not ask for new cards/.test(text));
+  assert.ok(/score it 0/.test(text));
 });
 
 test('tiers: read once is tier 2, read again tier 3; the best tier-2 card only just beats the weakest new one', () => {

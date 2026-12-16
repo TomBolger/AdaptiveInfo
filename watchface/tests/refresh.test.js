@@ -63,6 +63,15 @@ test('the agent laying out the screen: the refresh waits for it, once', () => {
   clearTimeout(S.holdTimer);
 });
 
+test('you asked (a dismiss, new cards): the next cards go up at once, the agent busy or not', () => {
+  onWatch([dentist, weather], 1);
+  const st = idx._planState();
+  st.busy = true; st.busySince = Date.now() - 2000;
+  S.refreshAsk = null;
+  assert.equal(idx._refreshWhy(...now([weather]), true), 'asked');
+  st.busy = false;
+});
+
 test('back on the face, before the facts are in: nothing replaces the screen you left', () => {
   onWatch([dentist, weather], 40);
   S.warm = true;

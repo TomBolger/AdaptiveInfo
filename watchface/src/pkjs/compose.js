@@ -870,49 +870,29 @@ var MAIN = [CTX.IDLE, CTX.HOME];
 
 function compose(d) { return arrange(d, build(d)); }
 
-// The candidates on the screen: as the composer planned (composer.js), else ranked by the rules.
+// The candidates on the screen: every one competes, by its score (the composer's, composer.js, or
+// else the rules'), and the packer's rules lay out as many as fit, the best first.
 function arrange(d, built) {
   var plan = d.plan && d.ctx !== CTX.DRIVE && d.ctx !== CTX.SLEEP ? d.plan : null;
   var cards = plan ? composer.apply(plan, built, card) : built;
   var hidden = d.hidden || [];
+  cards = cards.filter(function (c) {
+    // Hidden for now; and the composer's own card about news you've read.
+    return (!c.key || hidden.indexOf(c.key) < 0) && !(c.rate === 'composer' && d.read && read.has(d.read, c, d.now, d.here));
+  });
   if (plan) {
     // One card per story there too: the composer's own "Foggy morning" joins the weather card.
     cards = mergeRelated(cards);
-    // Its own cards you've dismissed or read go too.
-    // A read card it chose anyway keeps its tier; one it wrote itself about read news goes.
-    cards = byCategory(packer.distinct(cards.filter(function (c) {
-      return (!c.key || hidden.indexOf(c.key) < 0) && !(c.rate === 'composer' && d.read && read.has(d.read, c, d.now, d.here));
-    }).map(function (c) { return c.planned && c.tier > 1 ? Object.assign({}, c, { prio: read.tierPrio(Math.min(10, c.prio), c.tier) }) : c; })), 2);
-    // Room the plan doesn't use (it lost a card since, one read or an event over, or its cards
-    // don't fill the screen) goes to what it left out, the most useful first, never a gap. They
-    // rank below everything it chose, so they only take room nothing it chose can use.
-    // (Below what it chose that's news: a read card it chose anyway doesn't push new ones under it.)
-    var low = cards.reduce(function (m, c) { return c.tier > 1 ? m : Math.min(m, c.prio); }, 10);
-    var have = {};
-    cards.forEach(function (c) { have[composer.ref(c)] = true; });
-    byCategory(built.filter(function (c) { return !have[composer.ref(c)] && c.size !== SIZE.FULL && c.kind !== KIND.NAV && (!c.key || hidden.indexOf(c.key) < 0); }), 1)
-      .sort(function (a, b) { return b.prio - a.prio; }).slice(0, 4).forEach(function (c, i) {
-        cards.push(Object.assign({}, c, { prio: Math.max(0.2, Math.min(c.prio, low - 1) - i * 0.1), filler: true, small: true }));
-      });
-    cards = byCategory(packer.distinct(cards), 2);
-  } else cards = byCategory(cards, 2);
+    // A read card it scored keeps its tier (the rules' scores have it already: build).
+    cards = cards.map(function (c) { return c.scored && c.tier > 1 ? Object.assign({}, c, { prio: read.tierPrio(Math.min(10, c.prio), c.tier) }) : c; });
+  }
+  cards = byCategory(packer.distinct(cards), 2);
   cards.forEach(function (c) { c.temp = life.temporary(c); });
   d.pool = cards;   // what the screen was made from: index.js updates values on the watch from it
   var rail = (plan && composer.railColor(plan)) || P.CTX_COLOR[d.ctx] || COLOR.cerulean;
   if (!cards.length) return { ctx: d.ctx, railColor: rail, calm: false, cards: [] };
-  var quiet;
   // One card alone never stretches over the screen: it shows at its own size under a big clock.
-  var lone = cards.length === 1 && cards[0].size !== SIZE.FULL && cards[0].kind !== KIND.NAV;
-  // A card pinned in a shape that isn't a full-width row (calm's only kind) is shown in that shape.
-  var narrowPin = cards.some(function (c) { return c.pinSize != null && [SIZE.S, SIZE.M, SIZE.L].indexOf(c.pinSize) < 0; });
-  if (narrowPin) quiet = false;
-  else if (plan) quiet = lone;
-  else if (lone) quiet = true;
-  else {
-    var top = cards.reduce(function (m, c) { return c.pin ? m : Math.max(m, c.prio); }, 0);
-    var pins = cards.filter(function (c) { return c.pin; }).length;
-    quiet = MAIN.indexOf(d.ctx) >= 0 && top < CALM_BELOW && pins <= 1;
-  }
+  var quiet = cards.length === 1 && cards[0].size !== SIZE.FULL && cards[0].kind !== KIND.NAV && cards[0].pinSize == null;
   var placed = quiet ? calm(cards, d.platform) : pack(cards, d.prev, d.platform).map(function (c) { return packer.shortForm(c, d.platform); });
   // Room at the top that nothing could use is the clock's: it grows into it, as on the calm screen.
   if (!quiet && placed.length && placed.every(function (c) { return c.size !== SIZE.FULL && c.row > 0; })) quiet = true;

@@ -42,8 +42,10 @@ test('a shape at -10 is never used; a liked shape wins over the size the card wo
   assert.ok(first != null);
   const never = pack.pack(R.apply(cards(), { ['next@' + R.SHAPES.find(x => x[1] === first)[0]]: -10 }), { platform: 'gabbro' });
   assert.notEqual(sizeOf(never, 'next'), first);
-  const liked = pack.pack(R.apply(cards(), { 'next@2x2': 9 }), { platform: 'gabbro' });
-  assert.equal(sizeOf(liked, 'next'), S.M);
+  // Among screens holding the same cards (a liked shape never pushes a card off: pin it for that).
+  const two = () => cards().slice(0, 2);
+  assert.equal(sizeOf(pack.pack(R.apply(two(), {}), { platform: 'gabbro' }), 'next'), S.M);
+  assert.equal(sizeOf(pack.pack(R.apply(two(), { 'next@2x1': 9 }), { platform: 'gabbro' }), 'next'), S.S);
 });
 
 test('the composer cannot leave out or resize a pinned card', () => {

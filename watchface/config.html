@@ -236,7 +236,7 @@ select.pw { max-width: 48%; }
 </details>
 
 <details class="sec" id="sec_ai">
-  <summary><span class="ico" style="background:#5856d6">🧠</span><span class="t">AI and models<small>Who lays out the screen and chats with you</small></span><span class="badge" id="b_ai"></span></summary>
+  <summary><span class="ico" style="background:#5856d6">🧠</span><span class="t">AI and models<small>Who scores the cards and chats with you</small></span><span class="badge" id="b_ai"></span></summary>
   <div class="body">
     <div class="stack" id="whoBox">
       <div class="row"><label for="agentProvider">Who</label><select id="agentProvider"></select></div>
@@ -246,7 +246,7 @@ select.pw { max-width: 48%; }
     </div>
     <p class="hint" id="noAgent" style="display:none">Add an AI key under <i>Your keys</i>, or sign in to your Gemini account. Until then the
       face's rules run the screen alone.</p>
-    <div class="row"><label for="composer">Your AI lays out the screen<br><span class="hint">Which cards, their order, words and size. About one call when what's on offer changes, after a dismiss, or each hour. Off: the face's rules do it.</span></label><input type="checkbox" id="composer"></div>
+    <div class="row"><label for="composer">Your AI scores and words the cards<br><span class="hint">How much each card matters now, and its words at every length. The face's rules lay them out, so a dismissed card's replacement is there at once. About one call when what's on offer changes, after new cards, or each hour. Off: the rules' own scores.</span></label><input type="checkbox" id="composer"></div>
     <div class="row"><label for="agentDailyLimit">Max AI calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
     <div class="btns"><button class="ghost" id="testAgent">Test the AI</button> <span id="agentStatus" class="hint"></span></div>
   </div>
@@ -517,7 +517,7 @@ select.pw { max-width: 48%; }
         it runs down). Waiting never changes anything; after the last reply the chat closes.</p>
       <p class="hint">The agent starts as the chat opens: it looks at your screen and may ask a yes/no question ("Going to Liberty
         Park?"), and acts on your answer: a route, a card taken away for a while, a note about you. The face's own replies are
-        always there too: <i>Speak to the agent</i>, <i>Fetch new cards</i>, <i>Dismiss a card</i> (then which one, then whether it
+        always there too: <i>Dictate</i> (talk to the agent), <i>Fetch new cards</i>, <i>Dismiss a card</i> (then which one, then whether it
         wasn't relevant or you just read it), <i>Clear the screen</i>; while driving, <i>Exit driving mode</i> and <i>Stop
         directions</i>. Everything you pick is in <i>Recent conversations</i>.</p>
       <p class="hint">A card you dismiss stays away until something about it changes (an event coming up, a different forecast,
@@ -525,7 +525,7 @@ select.pw { max-width: 48%; }
         again, it sinks further.</p>
     </details>
     <div class="row"><label for="vibe">Buzz when you choose</label><input type="checkbox" id="vibe"></div>
-    <div class="row"><label for="voiceOn">Offer <i>Speak to the agent</i><br><span class="hint">Speak, then pause: it sends by itself (the Select button can lose what you said)</span></label><input type="checkbox" id="voiceOn"></div>
+    <div class="row"><label for="voiceOn">Offer <i>Dictate 🎙️</i><br><span class="hint">Speak, then pause: it sends by itself (the Select button can lose what you said)</span></label><input type="checkbox" id="voiceOn"></div>
     <div class="row"><label for="btVibe">Buzz when the phone disconnects</label><input type="checkbox" id="btVibe"></div>
     <div class="row"><label for="hourlyVibe">Chime</label><select id="hourlyVibe"><option value="off">Off</option><option value="hour">Every hour</option><option value="half">Every half hour</option></select></div>
   </div>

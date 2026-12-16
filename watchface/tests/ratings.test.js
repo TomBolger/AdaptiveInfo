@@ -58,10 +58,9 @@ test('more than 3 pinned: the 3 most useful stay pinned', () => {
   assert.equal(built.find(c => c.rate === 'sig.moon').prio, 10);
 });
 
-test('calm screen: one pin keeps it calm and is the card shown; two pins do not', () => {
+test('a pinned card is on the screen with the rest; two pins, both', () => {
   const one = C.compose(base({ feed: [idea('recipe', 4)], signals: [sig('moon', 3)], ratings: { 'sig.moon': 10 } }));
-  assert.equal(one.calm, true);
-  assert.deepEqual(rates(one.cards), ['sig.moon']);
+  assert.ok(rates(one.cards).includes('sig.moon'));
   const two = C.compose(base({ feed: [idea('recipe', 4)], signals: [sig('moon', 3)], ratings: { 'sig.moon': 10, 'idea.recipe': 10 } }));
   assert.equal(two.calm, false);
   // One card per category: the pinned moon takes Weather and sky's place from the weather card.

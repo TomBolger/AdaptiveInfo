@@ -84,7 +84,9 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       break;
     }
     case CMD_COMMIT:
-      ui_apply_layout();
+      // While the shake chat covers the face, the new cards wait, so they're seen arriving.
+      if (menu_active()) g.layout_held = true;
+      else ui_apply_layout();
       break;
     case CMD_MAP: {
       int seq = i32(it, MESSAGE_KEY_mapSeq, 0), total = i32(it, MESSAGE_KEY_mapTotal, 1);

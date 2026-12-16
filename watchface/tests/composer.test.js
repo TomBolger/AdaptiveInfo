@@ -21,24 +21,25 @@ test('the plan names cards by what they are about, and the prompt offers them', 
   assert.ok(/words: yours/.test(text) && /live/.test(text));
 });
 
-test('a plan picks, orders and words; live cards keep their words; the hero gets the room', () => {
+test('a plan scores every card and words its own; live cards keep their words; all compete for the screen', () => {
   const cands = C.build(desk());
   const cal = cands.find(c => c.rate === 'next'), pkg = cands.find(c => c.about === 'package:rei');
   const plan = A.clean({ situation: 'Morning at the desk', color: 'purple', cards: [
-    { ref: A.ref(pkg), title: 'REI box today', line: 'By 8pm: someone home?', body: 'By 8pm: someone home?' },
-    { ref: A.ref(cal), hero: true, title: 'Hacked' },
-    { ref: 'nonsense' }] }, cands, NOW);
+    { ref: A.ref(pkg), score: 9, title: 'REI box today', line: 'By 8pm: someone home?', body: 'By 8pm: someone home?' },
+    { ref: A.ref(cal), score: 4, title: 'Hacked' },
+    { ref: 'nonsense', score: 10 }] }, cands, NOW);
   assert.strictEqual(plan.cards.length, 2);
+  const out = A.apply(plan, cands, C.card);
+  assert.strictEqual(out.length, cands.length, 'every candidate stays in the running');
+  assert.strictEqual(out.find(c => c.about === 'package:rei').prio, 9);
   const layout = C.arrange(Object.assign(desk(), { plan }), cands);
-  assert.deepStrictEqual(layout.cards.map(c => c.rate).sort(), ['know.package', 'next']);
   const k = layout.cards.find(c => c.rate === 'know.package'), n = layout.cards.find(c => c.rate === 'next');
+  assert.ok(k && n, 'both on: ' + layout.cards.map(c => c.rate));
   assert.strictEqual(k.title, 'REI box today');
   assert.notStrictEqual(n.title, 'Hacked');
-  assert.ok(P.SIZE.L === n.size || P.SIZE.M === n.size, 'hero at ' + n.size);
-  assert.strictEqual(k.size, S.S);
+  assert.ok(k.row <= n.row, 'the higher score reads first');
   assert.strictEqual(layout.railColor, P.COLOR.purple);
 });
-
 test('the plan holds while values change, and an urgent new card joins it', () => {
   const cands = C.build(desk());
   const cal = cands.find(c => c.rate === 'next');
@@ -52,20 +53,12 @@ test('the plan holds while values change, and an urgent new card joins it', () =
   assert.ok(out.some(c => c.title === 'Tornado warning'));
 });
 
-test('one full-screen card is alone', () => {
-  const cands = C.build(desk());
-  const plan = A.clean({ cards: [{ ref: A.ref(cands[0]), full: true }, { ref: A.ref(cands[1]) }] }, cands, NOW);
-  const layout = C.arrange(Object.assign(desk(), { plan }), cands);
-  assert.strictEqual(layout.cards.length, 1);
-  assert.strictEqual(layout.cards[0].size, S.FULL);
-});
-
 test('its own cards carry what they are about, so dismissing one works', () => {
   const cands = C.build(desk());
   const plan = A.clean({ cards: [{ own: { title: 'Leave by 10:40', body: 'Review is across town', icon: 'car', about: 'event:design-review' }, size: 'S' }] }, cands, NOW, 'gabbro', ['Leave by 10:40 for the review']);
-  const out = A.apply(plan, cands, C.card);
-  assert.strictEqual(out[0].key, 'own:event:design-review');
-  assert.strictEqual(out[0].id, A.ID_OWN);
+  const own = A.apply(plan, cands, C.card).find(c => c.rate === 'composer');
+  assert.strictEqual(own.key, 'own:event:design-review');
+  assert.strictEqual(own.id, A.ID_OWN);
 });
 
 test('the signature ignores live values but not what is on offer', () => {
@@ -106,22 +99,7 @@ test('likes are offered as preferences, not as facts', () => {
   assert.match(text, /12-hour/);
 });
 
-test('the composer chooses each card\'s size; the packer keeps it when the words fit', () => {
-  const cands = C.build(desk());
-  const cal = cands.find(c => c.rate === 'next'), pkg = cands.find(c => c.about === 'package:rei');
-  const plan = A.clean({ cards: [
-    { ref: A.ref(cal), size: '2x2' },
-    { ref: A.ref(pkg), size: '2x2', line: 'By 8pm', body: 'Arrives by 8pm: someone needs to be home to sign.' }] }, cands, NOW);
-  assert.deepStrictEqual(plan.cards.map(p => p.size), [S.M, S.M]);
-  const layout = C.arrange(Object.assign(desk(), { plan }), cands);
-  assert.deepStrictEqual(layout.cards.slice(0, 2).map(c => c.size), [S.M, S.S], 'one card gets the room; the next takes a row');
-  assert.match(A.system('gabbro'), /"size" is "<columns>x<rows>"/);
-  assert.strictEqual(A.sizeOf('1x2'), S.Q);
-  assert.strictEqual(A.sizeOf('L'), S.L, 'the old names still read');
-  assert.strictEqual(A.sizeOf('3x9'), null);
-});
-
-test('a size the words cannot fill is not forced: too small a size falls back to one that reads', () => {
+test('a sentence never lands in one cell, whatever the plan asked', () => {
   const cands = C.build(desk());
   const pkg = cands.find(c => c.about === 'package:rei');
   const plan = A.clean({ cards: [{ ref: A.ref(pkg), size: '1x1',

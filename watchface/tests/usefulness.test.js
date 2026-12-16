@@ -37,32 +37,25 @@ test('pick: the most useful first, never two of a type', () => {
   assert.equal(three.filter(c => c.type === 'news').length, 1, 'one news card at most');
 });
 
-test('at home with only filler: the calm screen, one card near the bottom', () => {
+test('at home with only filler: still a full screen, the sky first', () => {
   const now = at(15);
   const l = C.compose({ ctx: P.CTX.HOME, now, events: [], idleCards: 'none', weather: wx(now, DRY), twelveHour: true,
                         feed: [{ title: 'Shelf', body: 'Sand the walnut shelf before staining.', type: 'project', useful: 5 },
                                { title: 'Markets', body: 'Stocks flat.', type: 'news', useful: 2 }] });
-  assert.equal(l.calm, true);
-  assert.equal(l.cards.length, 1);
-  const c = l.cards[0];
-  assert.equal(c.id, C.ID.WEATHER, 'the sky beats a middling pick');
-  // As little room as it needs to show whole (the round face's bottom row is short: a sentence
-  // that would glide by there gets two rows), at the bottom, under the clock.
-  assert.ok(c.size === P.SIZE.S || c.size === P.SIZE.M, 'size ' + c.size);
-  assert.equal(c.row + (c.size === P.SIZE.S ? 1 : 2), 4, 'at the bottom, under the clock');
-  const shown = require('../src/pkjs/measure').card(c, c.size, c.col, c.row, 'gabbro');
-  assert.deepEqual(shown.lost, []);
+  assert.equal(l.calm, false);
+  assert.ok(l.cards.length >= 2, 'more than one card: ' + l.cards.map(c => c.title));
+  assert.equal(l.cards[0].id, C.ID.WEATHER, 'the sky beats a middling pick');
+  l.cards.forEach(c => assert.deepEqual(require('../src/pkjs/measure').card(c, c.size, c.col, c.row, 'gabbro').lost, [], c.title + ' reads whole'));
 });
 
-test('the calm screen shows the hourly weather when it is the most useful thing', () => {
+test('one card alone: the calm screen, at the bottom under a big clock', () => {
   const now = at(15);
-  const l = C.compose({ ctx: P.CTX.IDLE, now, events: [], idleCards: 'none', weather: wx(now, DRY), twelveHour: true,
-                        feed: [{ title: 'Markets', body: 'Stocks flat.', type: 'news', useful: 2 }] });
+  const l = C.compose({ ctx: P.CTX.IDLE, now, events: [], idleCards: 'none', weather: wx(now, DRY), twelveHour: true, feed: [] });
+  assert.equal(l.cards.length, 1);
   assert.equal(l.calm, true);
   assert.equal(l.cards[0].id, C.ID.WEATHER);
-  assert.equal(l.cards[0].kind, P.KIND.HOURLY);
-  assert.equal(l.cards[0].size, P.SIZE.M);
-  assert.equal(l.cards[0].row, 2);
+  const u = require('../src/pkjs/pack').UNITS[l.cards[0].size];
+  assert.equal(l.cards[0].row + u[1], 4);
 });
 
 test('something useful: the usual grid, weather next to it, never two of a type', () => {

@@ -11,7 +11,7 @@
 //     waits. Waiting never changes anything: past the last reply, the chat closes.
 //   - The agent starts as the chat opens (the phone has its questions ready by then, talk.js):
 //     its question comes in as a message and "Yes" and "No" become the next replies. The face's own
-//     replies are always there too: Speak to the agent (dictation), Fetch new cards, Dismiss a
+//     replies are always there too: Dictate (to the agent), Fetch new cards, Dismiss a
 //     card (then which one, then why), Clear the screen; while driving, Exit driving mode and Stop
 //     directions; Show cards when the screen is clear.
 //   - What you do in the chat is said in it ("Dismiss Weather"), and the agent answers.
@@ -124,7 +124,7 @@ static void main_opts(void) {
   if (s_qid >= 0) { add(A_YES, "Yes"); add(A_NO, "No"); }
   if (g.ctx == CTX_DRIVE) add(A_DRIVE_OFF, "Exit driving mode");
   else if (g.drive_wanted) add(A_DRIVE_ON, "Driving mode");
-  if (voice_ok()) add(A_SPEAK, "Speak to the agent");
+  if (voice_ok()) add(A_SPEAK, "Dictate");
   if (full_view() && g.ctx == CTX_DRIVE) {
     if (routed()) add(A_NODEST, "Stop directions");
   } else if (ui_has_cards()) {
@@ -165,6 +165,8 @@ static void tick(void) { if (!s_timer) s_timer = app_timer_register(FRAME_MS, fr
 static void close_menu(void) {
   s_state = M_IDLE;
   if (s_timer) { app_timer_cancel(s_timer); s_timer = NULL; }
+  // The cards that came while you were chatting: in now, so you see them arrive.
+  if (g.layout_held) { g.layout_held = false; ui_apply_layout(); }
   ui_dirty();
 }
 
@@ -431,6 +433,18 @@ static int draw_msg(GContext *ctx, const Msg *m, int y) {
 }
 
 // The reply on offer, its bottom at y, with the ring; returns its top.
+// A microphone, centred on c: the capsule, its cradle and stand.
+static void mic(GContext *ctx, GPoint c) {
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, GRect(c.x - 3, c.y - 9, 7, 12), 3, GCornersAll);
+  graphics_context_set_stroke_color(ctx, GColorBlack);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_arc(ctx, GRect(c.x - 6, c.y - 6, 13, 12), GOvalScaleModeFitCircle, DEG_TO_TRIGANGLE(90), DEG_TO_TRIGANGLE(270));
+  graphics_draw_line(ctx, GPoint(c.x, c.y + 6), GPoint(c.x, c.y + 9));
+  graphics_draw_line(ctx, GPoint(c.x - 3, c.y + 10), GPoint(c.x + 3, c.y + 10));
+  graphics_context_set_stroke_width(ctx, 1);
+}
+
 static int draw_reply(GContext *ctx, int y, uint32_t el) {
   const char *t = s_opts[s_oi].text;
   int w = chat_w() - 2 * (RING_W + 2), tw = w - 2 * PADX;
@@ -446,7 +460,12 @@ static int draw_reply(GContext *ctx, int y, uint32_t el) {
   int32_t gone = armed ? (int32_t)((el - ARM_MS) * 1000 / PROMPT_MS) : 0;
   ring(ctx, r, gone > 1000 ? 1000 : gone, armed);
   graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, t, f, GRect(r.origin.x + PADX, r.origin.y + PADY - 4, tw, s.h + 8), GTextOverflowModeTrailingEllipsis,
+  int dx = 0;
+  if (s_opts[s_oi].action == A_SPEAK) {   // a microphone before the word
+    dx = 10;
+    mic(ctx, GPoint(geo.center.x - s.w / 2 - 4, r.origin.y + PADY + s.h / 2 + 1));
+  }
+  graphics_draw_text(ctx, t, f, GRect(r.origin.x + PADX + dx, r.origin.y + PADY - 4, tw, s.h + 8), GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, NULL);
   char hint[32];
   snprintf(hint, sizeof hint, "shake: send  \xC2\xB7  %d/%d", s_oi + 1, s_nopt);
@@ -496,6 +515,7 @@ static void lit(bool on) { if (on && s_state == M_IDLE) ui_scroll_now(); }
 #ifdef LAB_MENU
 // The lab's look at a chat under way: a question from the agent, then a dismissal.
 static void lab_menu(void *ctx) {
+  g.cfg.voice = true;
   open_menu();
   agent_says("Going to Liberty Park?");
   s_qid = 0;
@@ -503,7 +523,9 @@ static void lab_menu(void *ctx) {
   s_qid = -1;
   push(false, "Gone. Was it not relevant, or did you just read it?", false);
   main_opts();
-  show_opt(1);
+  int k = 1;
+  for (int i = 0; i < s_nopt; i++) if (s_opts[i].action == A_SPEAK) k = i;
+  show_opt(k);
   s_opt_at = now_ms() - ARM_MS - PROMPT_MS / 3;
   s_opened_at = now_ms() - 5000;
   s_pushed_at = s_typing_at = now_ms() - 5000;   // settled: no slide

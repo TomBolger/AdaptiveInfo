@@ -1192,8 +1192,9 @@ function refreshWhy(layout, data, force) {
       else return null;
     }
   }
-  // The agent is laying out the screen: wait for it, so it changes once.
-  if (st.busy) {
+  // The agent is scoring the cards: wait for it a little, so the screen changes once. Never when you
+  // asked (a dismiss, new cards): the rules have the next cards ready, the agent's scores come later.
+  if (st.busy && force !== true) {
     var limit = why === 'asked' ? 45000 : why === 'urgent' ? 8000 : 30000, since = st.busySince || t;
     if (t - since < limit) {
       S.refreshAsk = why;
@@ -1359,18 +1360,19 @@ function maybePlan(data, cands) {
   stats.ai(t, 'screen');
   // The watch's thinking dots only when you're waiting for this screen: you asked for new cards or
   // dismissed one, or there's no plan yet. A routine re-plan happens quietly.
-  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 2500 });
-  (why || !st.plan ? busy.track(ask) : ask).then(function (json) {
+  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 4000 });
+  var first = !st.plan;
+  (first ? busy.track(ask) : ask).then(function (json) {
     st.busy = false;
     var plan = screenPlan.clean(json, cands, now(), platform(), input.about.concat([input.situation.weather || '']));
     if (!plan) { log('composer: no usable plan'); if (S.refreshAsk) render(); return; }
     st.plan = plan;
     st.sig = sig;
-    // You asked (new cards, a dismiss, a correction), or there was no plan yet: it goes up now.
-    // Otherwise it waits for the next refresh, ready.
-    if (why || !S.lastLayout) S.refreshAsk = S.refreshAsk || 'asked';
+    // The first scores (none before, or after a reset) go up now. Otherwise they wait for the next
+    // refresh, ready: the screen you're looking at doesn't reshuffle under you.
+    if (first || !S.lastLayout) S.refreshAsk = S.refreshAsk || 'asked';
     log('composer: ' + (plan.situation || '') + ' · ' + plan.cards.map(function (p) {
-      return (p.own ? 'own:' + p.own.title : p.ref) + (p.size != null ? ' ' + screenPlan.GRID_NAME[p.size] : p.full ? ' 2x4' : '');
+      return (p.own ? 'own:' + p.own.title : p.ref) + ' ' + Math.round(p.score * 10) / 10;
     }).join(', '));
     render();
   }).catch(function (e) { log('composer: ' + e.message); }).then(function () { st.busy = false; });
@@ -1419,12 +1421,12 @@ function beat(force) {
     decide();
     // Back on the face with what it knew a moment ago: the screen you left is already up, so
     // nothing is drawn from half the facts; the next render, with everything fetched, decides.
-    // 'fresh': you asked for new cards, made once everything is in.
+    // 'fresh': you asked for new cards; they're up already, made from what the phone had.
     if (!S.warm && force !== 'fresh') render(force === true);
     return Promise.all([contextData(), refreshSignals()]);
   }).then(function () {
     S.warm = false;   // the facts are in: this render may refresh, if one is due
-    render(force === 'fresh' ? true : undefined);
+    render();   // after "Fetch new cards" (already up, from what the phone had): only what changed since
     saveWarm();
     sendHb();
     syncRelay(false).catch(function (e) { log('knowledge: ' + e.message); });
@@ -1451,7 +1453,6 @@ function dismissOne(id) {
   talk.said('Dismiss ' + (c.name || c.title));
   markRead([c]);
   S.lastDismissed = { id: id, rate: c.rate || '', key: read.keyOf(c), title: c.name || c.title, at: now() };
-  planState().why = { dismissed: c.name || c.title, previous: screenNow() };   // the composer lays out the rest
   chats.note('chat', 'You marked "' + (c.name || c.title) + '" as read from the shake menu.');
   render(true);
 }
@@ -1557,10 +1558,10 @@ function onEvent(evt, arg, payload) {
       if (S.weather) S.weather.at = 0;
       if (S.ski) S.ski.at = 0;
       S.venueCheckPos = null;
-      planState().why = { fresh: true, previous: screenNow() };
+      planState().why = { fresh: true, previous: screenNow() };   // the agent scores again, for the next refresh
       if (S.trip) S.trip.at = 0;
       if (settings().demo) { S.demoIndex++; showDemo(true); }
-      else { beat('fresh'); if (knowledge.source() === 'gemini') syncRelay(true).catch(function (e) { log('knowledge: ' + e.message); }); }
+      else { render(true); beat('fresh'); if (knowledge.source() === 'gemini') syncRelay(true).catch(function (e) { log('knowledge: ' + e.message); }); }
       break;
     case P.EVT.DISMISS: {
       var ids = {};

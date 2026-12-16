@@ -150,11 +150,13 @@ test('room nothing can use is left at the top, for the clock', () => {
   assert.ok(placed.every(c => c.row >= 1), 'the top row is the one left: ' + JSON.stringify(placed.map(c => [c.id, c.row])));
 });
 
-test('a temporary card always gets room: the long-lived ones make it', () => {
-  const placed = K.pack([Object.assign(text(1, 8, 'Rain from 3pm then clearing by evening with wind gusts up to 30mph'), { want: S.L }),
-                         Object.assign(text(2, 8, 'Standup 10am · Design review 1pm · Dinner with Sam 7pm'), { want: S.M }),
+test('a temporary card is third in line: the long-lived ones below the first two make room', () => {
+  const placed = K.pack([text(1, 8, 'Rain from 3pm then clearing by evening'),
+                         text(2, 8, 'Standup 10am · Design review 1pm'),
+                         text(4, 7, 'Gym closes at 9pm tonight'), text(5, 6, 'Library open till 8pm'),
                          Object.assign(text(3, 2, 'Try the cider at Brick West'), { temp: true })]);
   assert.ok(placed.some(c => c.id === 3), 'the idea is on');
+  assert.ok(placed.some(c => c.id === 1) && placed.some(c => c.id === 2), 'the two that matter most stay');
 });
 
 test('arranged with room left at the top: the clock grows into it', () => {
@@ -164,4 +166,17 @@ test('arranged with room left at the top: the clock grows into it', () => {
                                Object.assign(text(2, 7, 'Lunch with Sam'), { size: S.S, fixed: true })]);
   assert.ok(layout.cards.every(c => c.row >= 1));
   assert.strictEqual(layout.calm, true);
+});
+
+// From a watch: a map card that matters most, beside facts the agent gathered with long words.
+test('the most useful card is never left off for a less useful one, and the rest fill in as headlines', () => {
+  const know = (id, prio, title, body) => ({ id, prio, kind: P.KIND.TEXT, size: S.L, title, body, group: 'g' + id });
+  const placed = K.pack([{ id: 5, prio: 10, kind: P.KIND.MAP, size: S.M, minSize: S.M, title: 'Zoe Pickup · leave 4:59', body: '10 min · clear', group: 'travel' },
+                         know(60, 7.9, 'Rubber Chicken Game Tonight', 'Doors 4:30 PM, arrive 5 PM. LC seating sec 102-123. Halftime dance signup at the booth.'),
+                         know(61, 7.2, 'Rubber Chicken Event', 'Operation: Take Chuck home at Numerica Veterans Arena. Doors open 4:30'),
+                         know(63, 5.8, 'PebbleRemote Granted Access', 'PebbleRemote was granted access to Tesla Account on Tue, Dec 15, 2026.'),
+                         know(65, 4.4, 'GitHub Build Failures', 'Build workflows failed on two repositories (APK job) this morning.')], { platform: 'gabbro' });
+  assert.equal(placed[0].id, 5, 'the trip first');
+  assert.ok(placed.length >= 3, 'more than two cards: ' + placed.map(c => c.title));
+  assert.equal(emptyRows(cellsOf(placed)), 0);
 });

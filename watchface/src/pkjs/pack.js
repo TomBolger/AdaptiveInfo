@@ -3,21 +3,8 @@
 // Nothing here guesses at what a size shows. Each card is tried at every size and spot it could
 // take, in the form it would show there (dress), and measured the way the watch will draw it
 // (measure.js: the watch's own fonts, round rows and line breaking). Then every arrangement is
-// scored (the grid is small) and the best is kept:
-//   - a card is worth its usefulness times how much of what it says reads at a glance there;
-//     words cut off or gliding by count for little, a card left off for nothing;
-//   - a size or spot where a card can't be read is never tried: a cell left empty, or a
-//     neighbour grown into it, beats "Zoe d…";
-//   - an empty cell costs more than any card: a low card fills it, or a neighbour grows into it;
-//     only room nothing can use is left, and then at the top, where the clock grows into it;
-//   - when there are temporary cards (life.js: an email, an idea, where you just arrived), at
-//     least one of them is on: the long-lived ones (weather, calendar) make room;
-//   - a card bigger than it needs costs a little, so cards only grow into room nobody else wants,
-//     unless it's the one that matters most now (hero), which is worth the room;
-//   - a size the composer chose (want) is the size, unless the words don't read there: then the
-//     card takes the size where its shorter forms do;
-//   - the more useful cards read first, and a card stays where it was when nothing better comes
-//     up, so the screen doesn't reshuffle every minute.
+// tried (the grid is small) and the best by the rules below (packing) is kept. A size or spot
+// where a card can't be read is never tried: "Zoe d…" is worse than a card left off.
 // A screen-filling card (driving, a full map) takes the whole screen.
 var P = require('./protocol');
 var measure = require('./measure');
@@ -80,6 +67,9 @@ function forms(c, z) {
     var kept = parts.slice(0, n).join('');
     out.push({ d: Object.assign({}, c, base, { body: kept.replace(/\s*[·,;]\s*$/, '').trim() }), info: 0.6 + 0.4 * kept.length / body.length });
   }
+  // In one row, its headline alone says what it is (open it on the phone for the rest): enough to
+  // be on the screen, never as good as its line.
+  if (z === SIZE.S && body && c.title && c.kind !== KIND.HOURLY) out.push({ d: Object.assign({}, c, base, { body: '' }), info: 0.66 });
   // An hour-by-hour forecast in one row is only its first line: the hours are left off.
   if (c.kind === KIND.HOURLY) out.forEach(function (f) { f.info *= 0.7; });
   return tall.concat(out);
@@ -140,20 +130,29 @@ function fit(c, z, platform) {
 }
 
 // ---- packing ----------------------------------------------------------------------------------
+// Rules, in order; each one only decides between screens the ones above it call equal:
+//   1. the more useful card is on the screen: a card is never left off for a less useful one
+//      that took its room (every card outranks all the cards below it put together); the two
+//      most useful say what they have to say (SAYS), the rest may be their headline alone;
+//   2. no empty cell while any card could use it (a card grows into it, or a smaller one fits);
+//      only room nothing can use is left, at the top, where the clock grows into it. A gap is
+//      worse than leaving off any card but the three that matter most;
+//   3. each card says as much as it can where it is, in the shape you rate highest (settings);
+//      a shape you pinned is its shape; the most useful card gets the spare room, others don't;
+//   4. the more useful cards read first, and a card stays where it was when nothing else changes.
+// One of each group (its category) at most; one card that's only around for a while (life.js:
+// an email, an idea) is treated as third in line, so there's room for something new.
 var READABLE = 0.62;   // below this a card mostly can't be read where it is: a one-row body gliding by
-// An empty cell costs more than a card of least use is worth anywhere (fillers are worth ~1-3);
-// whole empty rows at the top cost little: the clock grows into them (arrange: calm).
-var EMPTY_CELL = 6, EMPTY_TOP = 3, NO_TEMP = 16, FILLER_OVER = 6;
-var EMPTY_ROW = 2.5, OMIT = 0.8, OVERSIZE = 0.15, HERO = 0.12, INVERT = 0.35, STAY = 0.4, MAX_CARDS = 6;
+var SAYS = 0.68;       // its words, not only its headline (0.66)
+var MAX_CARDS = 8;
+var UNIT = 2000, EMPTY_CELL = 200, EMPTY_TOP = 150;   // rule 1 > rule 2 > the rest
+var QUALITY = 10, SHAPE = 1.5, PINNED = 150, GROW_TOP = 1, OVERSIZE = 2, INVERT = 6, STAY = 3;
 // A whole screen of one thing (not the driving view, a mode) is worth this many cards of its
-// usefulness: it reads at once, nothing else to look past. It must beat what the screen would hold
-// instead, so one card a point more useful than four others doesn't take the room of all four.
+// usefulness: it must beat what the screen would hold instead.
 var FULL_WORTH = 2;
-var SHAPE = 0.08, PINNED = 6;   // per point of your shape score (+9: more than the composer's wish); a pinned shape
-var WANT = 0.6;   // the composer's size, by the card's worth: more than growing or shrinking a step
 function worth(c, platform) { return Math.max(0.5, c.prio + 1) * (0.3 + 0.7 * shownAt(c, c.size, c.col || 0, c.row || 0, platform)); }
 
-// cards: { id, prio, kind, title, body, items, glance?, line?, size?, minSize?, fixed?, hero?, small? };
+// cards: { id, prio, kind, title, body, items, glance?, line?, size?, minSize?, fixed?, pinSize?, shapes?, temp?, group? };
 // opts: { prev: {id: {col,row,size}}, platform: 'gabbro'|'emery' }.
 // Returns the placed cards (size, col, row set) in reading order; cards that don't fit are left off.
 function pack(cards, opts) {
@@ -170,35 +169,50 @@ function pack(cards, opts) {
     // Not worth the whole screen: it takes its turn with the others.
     list = rest.concat([Object.assign(full, { size: full.fallback || SIZE.L })]).sort(function (a, b) { return b.prio - a.prio; });
   }
-  list = list.slice(0, MAX_CARDS);
   var prev = opts.prev || {};
 
-  // Every size and spot worth trying for each card, with its worth there.
-  var opt = list.map(function (c) {
-    var w = Math.max(0.5, c.prio + 1), all = [];
+  // Every size and spot where each card reads, with what it adds there beyond being on (rules 3, 4).
+  function options(c, lead) {
+    var all = [];
     sizesFor(c).forEach(function (z) {
       spots(z).forEach(function (s) { all.push({ z: z, u: UNITS[z], col: s[0], row: s[1], s: shownAt(c, z, s[0], s[1], platform) }); });
     });
     var top = all.reduce(function (m, o) { return Math.max(m, o.s); }, 0);
+    if (top <= 0) return [];
     // The smallest size at which it says as much as it ever will.
     var need = all.filter(function (o) { return o.s >= top - 0.03; }).reduce(function (m, o) { return Math.min(m, cells(o.z)); }, 8);
-    var floor = c.fixed || c.pinSize != null ? -1 : Math.min(READABLE, top - 0.03);   // a card that never reads well: its best spots only
+    // A card that never reads well: its best spots only. One of the two that matter most: where it says what it has to say.
+    var floor = c.fixed || c.pinSize != null ? -1 : Math.min(lead ? SAYS : READABLE, top - 0.03);
     var sh = c.shapes || {};
-    return all.filter(function (o) { return o.s >= floor && !(sh[o.z] <= -10); }).map(function (o) {
-      var v = w * (0.3 + 0.7 * o.s), extra = cells(o.z) - need;
-      if (sh[o.z]) v += SHAPE * w * sh[o.z];   // your score for this shape (settings)
-      // Pinned: on screen over anything it could push off, in its shape unless the screen can't hold it.
-      if (c.pinSize != null) v += (o.z === c.pinSize ? PINNED : PINNED / 2) * w;
-      if (c.want != null && o.z === c.want) v += WANT * w;   // the room the composer gave it
-      else if (extra > 0) v -= (c.hero ? -HERO : OVERSIZE * (c.small ? 2 : 1)) * w * extra / 2;
-      if (o.z === c.size) v += 0.05 * w;   // the size its maker thought best, all else equal
+    var ok = all.filter(function (o) { return o.s >= floor && !(sh[o.z] <= -10); });
+    // A shape you pinned is its shape, wherever it fits.
+    if (c.pinSize != null && ok.some(function (o) { return o.z === c.pinSize; })) ok = ok.filter(function (o) { return o.z === c.pinSize; });
+    return ok.map(function (o) {
+      o.extra = cells(o.z) - need;
+      o.v0 = QUALITY * o.s + SHAPE * (sh[o.z] || 0) + (c.pinSize != null && o.z === c.pinSize ? PINNED : 0);
       var p = prev[c.id];
-      if (p && p.col === o.col && p.row === o.row && p.size === o.z) v += STAY * Math.max(1, c.prio / 3);
-      o.v = v;
+      if (p && p.col === o.col && p.row === o.row && p.size === o.z) o.v0 += STAY;
+      return o;
+    });
+  }
+  var opt0 = list.map(options);
+  list = list.filter(function (c, i) { return opt0[i].length; });
+  // Something new on the screen: the best card that's only around for a while is third in line.
+  var t = -1;
+  for (var q = 0; q < list.length; q++) if (list[q].temp) { t = q; break; }
+  if (t > 2) list.splice(2, 0, list.splice(t, 1)[0]);
+  // A card you pinned (a shape at +10, settings) is on the screen before anything else.
+  list = list.filter(function (c) { return c.pinSize != null; }).concat(list.filter(function (c) { return c.pinSize == null; }));
+  list = list.slice(0, MAX_CARDS);
+  var n = list.length;
+  var opt = list.map(function (c, i) {
+    var on = UNIT * Math.pow(2, n - 1 - i);   // rule 1
+    return options(c, i < 2).map(function (o) {
+      o.v = on + o.v0 + (o.extra > 0 ? (i === 0 || c.hero ? GROW_TOP : -OVERSIZE) * o.extra : 0);
       return o;
     }).sort(function (a, b) { return b.v - a.v; });
   });
-  var hasTemp = list.some(function (c, i) { return c.temp && opt[i].length; });
+  var gap = n > 3 ? UNIT * Math.pow(2, n - 3) + EMPTY_CELL : EMPTY_CELL;
   // Upper bounds for pruning: the most each card could still add.
   var most = opt.map(function (os) { return os.length ? Math.max(0, os[0].v) : 0; });
 
@@ -218,40 +232,17 @@ function pack(cards, opts) {
   function left() { var s = 0; for (var k = 0; k < list.length; k++) if (!used[k]) s += most[k]; return s; }
 
   function finish(score) {
-    var s = score, emptyRows = 0, top = 0;
+    var s = score, top = 0;
     for (var r = 0; r < ROWS; r++) {
       var e = 0;
       for (var c = 0; c < COLS; c++) if (grid[r * COLS + c] === -2) e++;
-      if (e === COLS && top === r) { top++; s -= EMPTY_TOP; continue; }   // the clock's
-      s -= e * EMPTY_CELL;
-      if (e === COLS) emptyRows++;
+      if (e === COLS && top === r) { top++; s -= EMPTY_TOP * COLS; continue; }   // the clock's
+      s -= e * gap;   // rule 2
     }
-    if (top === ROWS) s -= ROWS * COLS * EMPTY_CELL;   // nothing at all
-    s -= emptyRows * EMPTY_ROW;
-    // Fillers (cards the composer didn't choose) only take room its cards can't use.
-    var fill = 0, out = 0;
-    for (var q = 0; q < used.length; q++) {
-      if (list[q].filler) { if (used[q]) fill++; } else if (!used[q] && opt[q].length && !shut(q)) out++;
-    }
-    if (fill && out) s -= FILLER_OVER * Math.min(fill, out);
-    // Room for something temporary, when there is something: one at least is on.
-    if (hasTemp && !used.some(function (x, i) { return x && list[i].temp; })) s -= NO_TEMP;
-    // A column left blank beside the cards reads as half a screen missing, like an empty row.
-    for (var cc = 0; cc < COLS; cc++) {
-      var blank = true;
-      for (var rr = top; rr < ROWS; rr++) if (grid[rr * COLS + cc] !== -2) { blank = false; break; }
-      if (blank && top < ROWS) s -= EMPTY_ROW;
-    }
-    // The more useful card reads first: each less useful card above a more useful one costs.
+    // Rule 4: the more useful card reads first.
     for (var i = 0; i < used.length; i++) for (var j = 0; j < used.length; j++) {
       var a = used[i], b = used[j];
-      if (!a || !b || list[i].prio >= list[j].prio) continue;
-      if (a.row < b.row || a.row === b.row && a.col < b.col) s -= INVERT * (list[j].prio - list[i].prio + 0.5);
-    }
-    // A card left off while a less useful one is on costs too: the room goes to what matters.
-    for (var k = 0; k < used.length; k++) {
-      if (used[k] || !opt[k].length || shut(k)) continue;   // its category is on already: not left off by choice
-      for (var m = 0; m < used.length; m++) if (used[m] && list[m].prio < list[k].prio) s -= OMIT * (list[k].prio - list[m].prio + 0.5);
+      if (a && b && list[i].prio > list[j].prio && (b.row < a.row || b.row === a.row && b.col < a.col)) s -= INVERT;
     }
     if (s > best.s) best = { s: s, at: used.map(function (x) { return x && { col: x.col, row: x.row, z: x.z }; }) };
   }

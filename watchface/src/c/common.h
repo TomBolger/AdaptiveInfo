@@ -129,7 +129,7 @@ typedef struct {
   // health
   bool restful;         // sleep widget counts restful sleep only
   bool metric;
-  bool voice;           // offer "Speak to the agent" (dictation) in the shake menu
+  bool voice;           // offer "Dictate" (to the agent) in the shake menu
   uint8_t scroll_every; // minutes between passes of long text (battery profile); 0 never
 } Settings;
 
@@ -145,6 +145,7 @@ typedef struct {
   bool calm, pending_calm;
   bool drive_wanted;              // you turned driving mode off, and the phone thinks you're driving        // the calm main screen: one card under a bigger clock
   int16_t calm_top;               // ... the top of that card
+  bool layout_held;     // a layout came while the shake chat was open: it goes up, animated, when it closes
   bool dismissed;
   uint32_t dismissed_at;          // ms; layouts already on their way then are ignored
   // map
