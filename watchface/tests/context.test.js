@@ -78,3 +78,20 @@ test('context: "Exit driving mode?" leaves at once; force goes straight back', (
   context.force(st, P.CTX.DRIVE, Date.now());
   assert.equal(context.step(st, sig).ctx, P.CTX.DRIVE);
 });
+
+test('driving starts from the way you\'ve come when the fix lands at a red light, and at once when the car says so', () => {
+  const s = context.newState();
+  s.ctx = P.CTX.WALK;
+  assert.strictEqual(context.step(s, base({ speed: 0, avgSpeed: 7 })).ctx, P.CTX.WALK);
+  assert.strictEqual(context.step(s, base({ speed: 0, avgSpeed: 7 })).ctx, P.CTX.DRIVE, '25 km/h on average, stopped now');
+  const brisk = context.newState();
+  brisk.ctx = P.CTX.WALK;
+  context.step(brisk, base({ speed: 1.5, avgSpeed: 2, cadence: 110 }));
+  assert.strictEqual(context.step(brisk, base({ speed: 1.5, avgSpeed: 2, cadence: 110 })).ctx, P.CTX.WALK, 'walking pace is walking');
+  const car = context.newState();
+  car.ctx = P.CTX.HOME;
+  context.step(car, base({ speed: null }));
+  assert.strictEqual(context.step(car, base({ speed: 0, carDriving: true })).ctx, P.CTX.DRIVE, 'the car is in drive: one beat');
+  const off = context.newState();
+  assert.strictEqual(context.step(off, base({ carDriving: true, enabled: { drive: false } })).ctx, P.CTX.IDLE, 'driving off in settings');
+});

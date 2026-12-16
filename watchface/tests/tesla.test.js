@@ -152,3 +152,28 @@ test('status never shows a token', () => {
   assert.doesNotMatch(s, /"A"|"R"|sec/);
   assert.equal(T.status().vin, '…4321');
 });
+
+test('in drive near you is driving; a route set in the parked car means a look every couple of minutes, for a while', async () => {
+  reset(); signedIn();
+  let reading = car({ drive_state: { shift_state: 'P', speed: 0, active_route_destination: 'The Hive', active_route_latitude: 47.66, active_route_longitude: -117.41 } });
+  const calls = stubNet(url => /vehicle_data/.test(url) ? [200, { response: reading }] : [200, { response: { state: 'online' } }]);
+  const t0 = Date.now();
+  await T.tick({ now: t0, pos: HOME });
+  assert.ok(!T.inDrive(HOME, t0), 'parked');
+  assert.ok(T.routeSet(HOME, t0), 'a route in the parked car next to you');
+  assert.ok(!T.routeSet({ lat: 47.0, lon: -117.42 }, t0), 'not when you are far from it');
+  T._st.at = t0;
+  const n = calls.length;
+  await T.tick({ now: t0 + 2 * 60000 + 1000, pos: HOME });
+  assert.ok(calls.length > n, 'looked again after two minutes, not thirty');
+  reading = car({ drive_state: { shift_state: 'D', speed: 12 } });
+  T._st.at = 0;
+  await T.tick({ now: Date.now(), pos: HOME });
+  assert.ok(T.inDrive(HOME, Date.now()), 'in drive, next to you');
+  assert.ok(!T.inDrive({ lat: 47.0, lon: -117.42 }, Date.now()), 'someone else is driving it');
+  assert.ok(!T.inDrive(HOME, Date.now() + 5 * 60000), 'an old reading says nothing');
+  const L = JSON.parse(localStorage.getItem('ai.tesla.last'));
+  L.d.drive.shift = 'P'; L.d.drive.speed = 0; L.d.drive.dest = 'Home'; L.routeSince = Date.now() - 25 * 60000;
+  localStorage.setItem('ai.tesla.last', JSON.stringify(L));
+  assert.ok(!T.routeSet(HOME, Date.now()), 'a route left in a parked car stops counting after 20 minutes');
+});

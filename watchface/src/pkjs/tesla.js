@@ -172,7 +172,10 @@ function data() {
   var parts = 'charge_state;drive_state;vehicle_state' + (c.noLocation ? '' : ';location_data');
   return api('GET', '/api/1/vehicles/' + c.vin + '/vehicle_data?endpoints=' + encodeURIComponent(parts)).then(function (j) {
     var d = j.response || {};
-    store.setJson(LAST, { at: Date.now(), d: slim(d) });
+    var sd = slim(d), prev = last(), dr = sd.drive || {};
+    // When a route first showed up in the parked car (routeSet looks quickly for 20 minutes only).
+    var routeSince = !driving(sd) && (dr.dest || dr.destLat != null) ? (prev && prev.routeSince) || Date.now() : 0;
+    store.setJson(LAST, { at: Date.now(), d: sd, routeSince: routeSince });
     return d;
   }, function (e) {
     if (e.code === 'perm' && !c.noLocation) { var c2 = cfg(); c2.noLocation = true; c2.noLocationAt = Date.now(); saveCfg(c2); return data(); }
@@ -200,12 +203,14 @@ function last() { return store.getJson(LAST, null); }
 
 function driving(d) { return !!d && (d.drive.shift === 'D' || d.drive.shift === 'R' || d.drive.speed > 0); }
 
-// Called on each beat. o: { now, driving (the phone thinks you're driving), pos }.
+// Called on each beat. o: { now, driving (the phone thinks you're driving), soon (you're on the move), pos }.
 // Resolves the latest reading when it read the car, else null.
 function tick(o) {
   if (!signedIn() || !cfg().vin || st.busy) return Promise.resolve(null);
   var now = o.now || Date.now(), L = last(), was = L && driving(L.d);
-  var every = o.driving || was ? DRIVING_EVERY : st.parkedAt && now - st.parkedAt < 10 * 60000 ? AFTER_PARK : IDLE_EVERY;
+  // About to set off (you're on the move, or the car has a route in it while parked near you): a
+  // look every couple of minutes, so the driving view starts as the car pulls away.
+  var every = o.driving || was ? DRIVING_EVERY : st.parkedAt && now - st.parkedAt < 10 * 60000 || o.soon || routeSet(o.pos, now) ? AFTER_PARK : IDLE_EVERY;
   if (now - st.at < every) return Promise.resolve(null);
   st.at = now; st.busy = true;
   // Not driving: ask whether it's awake first (reading an asleep car would wake it, and costs more).
@@ -227,18 +232,36 @@ function tick(o) {
   });
 }
 
+// Is the car near you? Both of you move while driving, and the phone's fix and the car's reading
+// are taken at different moments, so the allowance grows with the gap.
+function near(L, pos, now) {
+  var dr = L.d.drive;
+  if (!pos || dr.lat == null) return true;
+  var gap = Math.abs((pos.t || now) - L.at) / 1000;
+  return distanceM(pos, { lat: dr.lat, lon: dr.lon }) <= 400 + 40 * Math.min(gap, 300);
+}
+// The car is in gear, read in the last 3 minutes, and you're in it (or near it).
+function inDrive(pos, now) {
+  var L = last();
+  now = now || Date.now();
+  return !!L && now - L.at <= 3 * 60000 && driving(L.d) && !!pos && L.d.drive.lat != null && near(L, pos, now);
+}
+// Parked near you with a route set in the last 20 minutes: you're about to drive.
+function routeSet(pos, now) {
+  var L = last();
+  now = now || Date.now();
+  if (!L || now - L.at > 20 * 60000 || !L.routeSince || now - L.routeSince > 20 * 60000 || driving(L.d)) return false;
+  var dr = L.d.drive;
+  return !!(dr.dest || dr.destLat != null) && !!pos && dr.lat != null && distanceM(pos, { lat: dr.lat, lon: dr.lon }) < 300;
+}
+
 // The car's navigation, when you are in it: { name, lat, lon, mins, delay, energy } or { none: true }
 // (it's driving with no route), or null (no word from the car).
 function destination(pos, now) {
   var L = last();
   if (!L || (now || Date.now()) - L.at > 3 * 60000) return null;
   var dr = L.d.drive;
-  // Not your car right now: you're far from it. Both of you move while driving, and the phone's fix
-  // and the car's reading are taken at different moments, so the allowance grows with the gap.
-  if (pos && dr.lat != null) {
-    var gap = Math.abs((pos.t || now || Date.now()) - L.at) / 1000;
-    if (distanceM(pos, { lat: dr.lat, lon: dr.lon }) > 400 + 40 * Math.min(gap, 300)) return null;
-  }
+  if (!near(L, pos, now || Date.now())) return null;   // not your car right now: you're far from it
   if (!dr.dest && dr.destLat == null) return driving(L.d) ? { none: true } : null;
   return { name: String(dr.dest || 'Car destination').slice(0, 40), lat: dr.destLat, lon: dr.destLon, mins: dr.mins,
            delay: dr.delay, energy: dr.energy, miles: dr.miles };
@@ -284,6 +307,6 @@ function status() {
            vehicles: (c.vehicles || []).map(function (v) { return { vin: v.vin, name: v.name }; }), vinFull: c.vin || '' };
 }
 
-module.exports = { link: link, unlink: unlink, signInUrl: signInUrl, signIn: signIn, linked: linked, signedIn: signedIn, tick: tick,
+module.exports = { inDrive: inDrive, routeSet: routeSet, link: link, unlink: unlink, signInUrl: signInUrl, signIn: signIn, linked: linked, signedIn: signedIn, tick: tick,
                    destination: destination, attention: attention, status: status, last: last, listVehicles: listVehicles,
                    _slim: slim, _st: st };

@@ -10,7 +10,7 @@ function newState() {
   return { ctx: CTX.IDLE, candidate: null, streak: 0, since: 0, reason: 'starting', override: null };
 }
 
-// sig: { now, act, cadence, speed, pos, home, work, workStart, workEnd, ski, venue, dwellMin, enabled, arrived }
+// sig: { now, act, cadence, speed, avgSpeed (over the last few fixes), carDriving, pos, home, work, workStart, workEnd, ski, venue, dwellMin, enabled, arrived }
 function candidates(sig) {
   var out = [];   // [ctx, score, reason]
   var en = sig.enabled || {};
@@ -23,7 +23,13 @@ function candidates(sig) {
 
   if (en.sleep !== false && (sig.act & (ACT_SLEEP | ACT_RESTFUL))) out.push([CTX.SLEEP, 0.95, 'watch says you are asleep']);
   if (en.run !== false && ((sig.act & ACT_RUN) || cadence >= 140)) out.push([CTX.RUN, 0.9, (sig.act & ACT_RUN) ? 'Pebble Health detected a run' : 'running cadence']);
-  if (en.drive !== false && speed != null && speed > 8 && cadence < 40) out.push([CTX.DRIVE, 0.85, 'moving at ' + Math.round(speed * 3.6) + ' km/h']);
+  // Driving: your car says it's in gear with you in it (tesla.js), or you're moving faster than
+  // feet do. In town a fix often lands at a red light, so the average over the last few fixes
+  // counts as well as the speed at the last one; no step cadence keeps a fast runner out.
+  var avg = sig.avgSpeed == null ? null : sig.avgSpeed;
+  if (en.drive !== false && sig.carDriving) out.push([CTX.DRIVE, 0.95, 'your car is in drive']);
+  else if (en.drive !== false && cadence < 40 && (speed != null && speed > 8 || avg != null && avg > 6))
+    out.push([CTX.DRIVE, 0.85, 'moving at ' + Math.round(Math.max(speed || 0, avg || 0) * 3.6) + ' km/h']);
   if (en.ski !== false && sig.ski && sig.ski.ski) out.push([CTX.SKI, 0.85, 'in ski area' + (sig.ski.name ? ' ' + sig.ski.name : '')]);
   if (en.venue !== false && sig.venue && sig.venue.length && sig.dwellMin >= 3 && !atHome && !atWork && (speed == null || speed < 1.5))
     out.push([CTX.VENUE, 0.7, 'stopped at ' + sig.venue[0].name]);
@@ -38,7 +44,7 @@ function candidates(sig) {
 // How many consecutive beats a new context must win before we switch.
 function needed(from, to, sig) {
   if (to === CTX.SLEEP || from === CTX.IDLE) return 1;
-  if (to === CTX.DRIVE && sig && sig.speed > 13) return 1;   // nearly 50 km/h: you're not walking
+  if (to === CTX.DRIVE && sig && (sig.speed > 13 || sig.avgSpeed > 10 || sig.carDriving)) return 1;   // nearly 50 km/h, or the car says so
   if (from === CTX.DRIVE && sig && (sig.arrived || sig.noDrive)) return 1;   // you're there, or said so: straight back to cards
   if (from === CTX.DRIVE) return 3;          // red lights, traffic
   if (to === CTX.RUN || to === CTX.DRIVE) return 2;

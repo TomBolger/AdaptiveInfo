@@ -1225,7 +1225,7 @@ static int stars(GContext *ctx, int x, int y, int tenths, GColor fg) {
 
 static void draw_rich(GContext *ctx, GRect rc, const Card *c, int top, int bottom, GColor accent, GColor fg, GColor tc) {
   char left[40], right[40];
-  int sz = c->size, y = top;
+  int sz = c->size, y = top, hy = top, k0 = 0;
   bool narrow = sz == SZ_Q || sz == SZ_V3 || sz == SZ_V4;
   if (c->photo && g.photo && g.photo_id == c->id) {
     int bh = ui_banner_h(sz);
@@ -1234,13 +1234,26 @@ static void draw_rich(GContext *ctx, GRect rc, const Card *c, int top, int botto
     if (x1 > geo.screen.size.w) x1 = geo.screen.size.w;
     draw_cropped(ctx, g.photo, GRect(x0, rc.origin.y, x1 - x0, STROKE + bh));
     outline_rows(ctx, rc, rc.origin.y, rc.origin.y + STROKE + bh);
-    y = header(ctx, rc, c, accent, tc, rc.origin.y + STROKE + bh);
+    hy = rc.origin.y + STROKE + bh;
+    y = header(ctx, rc, c, accent, tc, hy);
   } else {
     y = header(ctx, rc, c, accent, tc, top) + 4;
     dotted_rule(ctx, rc, y);
     y += 7;
   }
-  for (int k = 0; k < 6; k++) {
+  // A row that is only a value ("1.84 mi") goes on the title's line when both fit there, which
+  // leaves its row to the words.
+  if (!narrow && c->value < 0 && c->title[0] && item_at(c->items, 0, left, sizeof left, right, sizeof right) && !left[0] && right[0]) {
+    GRect tb = tbox(rc, hy + 3, font_h(FONT_KEY_GOTHIC_18_BOLD));
+    GRect big = GRect(0, 0, 3000, 40);
+    int tw = graphics_text_layout_get_content_size(c->title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), big, GTextOverflowModeFill, GTextAlignmentLeft).w;
+    int rw = graphics_text_layout_get_content_size(right, fonts_get_system_font(FONT_KEY_GOTHIC_18), big, GTextOverflowModeFill, GTextAlignmentLeft).w;
+    if (tw + 8 + rw <= tb.size.w) {
+      line(ctx, rc, hy + 3, right, FONT_KEY_GOTHIC_18, GTextAlignmentRight, tc, 0);
+      k0 = 1;
+    }
+  }
+  for (int k = k0; k < 6; k++) {
     if (!item_at(c->items, k, left, sizeof left, right, sizeof right)) break;
     if (k == 0 && c->value >= 0) {   // rating, stars, then what's left (reviews, distance)
       if (y + 15 > bottom + 2) break;

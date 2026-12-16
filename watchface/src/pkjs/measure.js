@@ -254,6 +254,9 @@ function card0(c, size, col, row, platform) {
   var y = top + HEADER_H + 4 + 7;
   inset = margin;   // the picture runs down the margin beside the body, under the header
   if (kind === KIND.LIST || kind === KIND.RICH) {
+    // ui.c: a rich card's lone value row ("1.84 mi") sits on the title's line when both fit there.
+    if (kind === KIND.RICH && !narrow && !(c.value >= 0) && title && items.length === 1 && !items[0][0] && items[0][1] &&
+        width(title, F18B) + 8 + width(items[0][1], F18) <= content(g, rc, top + 3, fontH(F18B), PAD).w) items = [];
     var rowH = narrow ? 34 : 21, fitRows = 0;
     items.slice(0, 8).forEach(function () { if (y + (narrow ? 30 : 13) <= bottom) { fitRows++; y += rowH; } });
     // A rich card's rows (stars, distance) are what it is known by; its words are what it says.

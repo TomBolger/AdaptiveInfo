@@ -87,6 +87,8 @@ function system(platform) {
   'Each candidate names its category (' + cats.CATS.map(function (c) { return c.id; }).join(', ') + '): at most one card per',
   'category on the screen, the best of it (a card of your own counts in the category of what it is about), so the screen',
   'shows different parts of their life and never says one thing twice. The watch drops any second card of a category.',
+  'Only the one card that matters most takes two rows or more across the screen ("2x2" or "2x3"); every other card is "2x1",',
+  'a half-width column or a cell (the watch makes any other big card one row). Most screens are three or four cards.',
   'A good screen is two to four cards with nothing repeated: never two cards about the same thing or showing the same',
   'value (an event and a note about it are one card: keep the better one). Leave out what does not matter now.',
   'Cards marked "live" keep their own words (they update every minute); you choose only whether and in what order.',
@@ -256,7 +258,7 @@ function apply(plan, cands, card) {
   if (!plan) return cands;
   var byRef = {};
   cands.forEach(function (c) { byRef[ref(c)] = c; });
-  var out = [], ownIx = 0;
+  var out = [], ownIx = 0, big = false;
   plan.cards.forEach(function (p, i) {
     var c;
     var rank = 10 - i * 0.6;
@@ -282,7 +284,14 @@ function apply(plan, cands, card) {
       if (p.value) c.glance = { value: p.value, label: p.label || (c.glance && c.glance.label) || c.name || c.title };
     }
     if (p.full) { c.size = SIZE.FULL; c.want = SIZE.FULL; }
-    else if (p.size != null) { c.want = p.size; c.size = p.size; }
+    else if (p.size != null) {
+      // One card gets the room; the rest take a row (the packer fills what that frees with more
+      // cards). A map needs its two rows.
+      var across = p.size === SIZE.M || p.size === SIZE.L;
+      var z = across && big && c.kind !== KIND.MAP ? SIZE.S : p.size;
+      if (across) big = true;
+      c.want = z; c.size = z;
+    }
     if (c.pinSize != null) { c.want = c.pinSize; c.size = c.pinSize; }   // you pinned its shape (settings)
     if (p.hero) c.hero = true;
     c.planned = true;

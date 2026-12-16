@@ -114,7 +114,7 @@ test('the composer chooses each card\'s size; the packer keeps it when the words
     { ref: A.ref(pkg), size: '2x2', line: 'By 8pm', body: 'Arrives by 8pm: someone needs to be home to sign.' }] }, cands, NOW);
   assert.deepStrictEqual(plan.cards.map(p => p.size), [S.M, S.M]);
   const layout = C.arrange(Object.assign(desk(), { plan }), cands);
-  assert.deepStrictEqual(layout.cards.map(c => c.size), [S.M, S.M], 'two half screens, as asked');
+  assert.deepStrictEqual(layout.cards.slice(0, 2).map(c => c.size), [S.M, S.S], 'one card gets the room; the next takes a row');
   assert.match(A.system('gabbro'), /"size" is "<columns>x<rows>"/);
   assert.strictEqual(A.sizeOf('1x2'), S.Q);
   assert.strictEqual(A.sizeOf('L'), S.L, 'the old names still read');

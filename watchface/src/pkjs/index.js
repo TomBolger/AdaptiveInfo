@@ -56,7 +56,7 @@ var S = {
   ctxState: context.newState(),
   decision: { ctx: CTX.IDLE, reason: 'starting', alts: [] },
   beat: 0, steps: 0, cadence: 0, act: 0, watchBatt: null,
-  pos: null, prevFix: null, speed: null, heading: null,
+  pos: null, fixes: [], speed: null, heading: null,
   dwell: null,
   weather: null,
   ski: null, skiMap: null, roads: null,
@@ -210,7 +210,7 @@ function sendHb(force) {
 
 // ---- signals -----------------------------------------------------------------------------
 function moving() {
-  return (S.speed != null && S.speed > 1.5) || S.cadence > 60 ||
+  return (S.speed != null && S.speed > 1.5) || avgSpeed() > 1.5 || S.cadence > 60 ||
     [CTX.RUN, CTX.DRIVE, CTX.SKI, CTX.WALK].indexOf(S.decision.ctx) >= 0;
 }
 
@@ -228,14 +228,25 @@ function updatePosition(fix) {
     S.run.trail.push({ lat: fix.lat, lon: fix.lon });
     if (S.run.trail.length > 300) S.run.trail.shift();
   }
-  S.prevFix = prev;
   S.pos = fix;
+  S.fixes = (S.fixes || []).filter(function (f) { return fix.t - f.t <= 3 * 60000 && f.t < fix.t; }).concat([fix]).slice(-8);
   // Where you were before you set off: a drive never guesses its way back here.
   if (S.decision.ctx !== CTX.DRIVE && (S.speed == null || S.speed < 3)) S.lastStill = { lat: fix.lat, lon: fix.lon, t: fix.t };
 }
 
 // A planned trip is due: keep the position fresh so the driving view comes up as you set off.
-function leavingSoon() { return !!(S.trip && S.trip.leave && S.trip.leave - now() < 20 * 60000 && now() - S.trip.leave < 30 * 60000); }
+function leavingSoon() {
+  return !!(S.trip && S.trip.leave && S.trip.leave - now() < 20 * 60000 && now() - S.trip.leave < 30 * 60000) ||
+    tesla.routeSet(S.pos, now());   // a route set in your parked car
+}
+
+// How fast you've been going over the last few fixes (m/s), or null. In town the fix often lands
+// at a red light; the way you've come since the oldest of them says you're driving all the same.
+function avgSpeed() {
+  var f = S.fixes || [], a = f[0], b = f[f.length - 1];
+  if (!a || !b || now() - b.t > 2 * 60000 || b.t - a.t < 45000) return null;
+  return geo.distance(a, b) / ((b.t - a.t) / 1000);
+}
 
 function dwellMin() { return S.dwell ? (now() - S.dwell.since) / 60000 : 0; }
 
@@ -298,7 +309,8 @@ function decide() {
     distHome: s.home && S.pos ? geo.distance(s.home, S.pos) : null,
     distWork: s.work && S.pos ? geo.distance(s.work, S.pos) : null,
     workStart: s.workStart, workEnd: s.workEnd,
-    ski: S.ski, venue: S.venues, dwellMin: dwellMin(), enabled: s.contexts
+    ski: S.ski, venue: S.venues, dwellMin: dwellMin(), enabled: s.contexts,
+    avgSpeed: avgSpeed(), carDriving: tesla.inDrive(S.pos, now())
   };
   // Just arrived where the driving view was taking you: no driving view while you park and get
   // out, until you've moved off (300 m) or a quarter of an hour has gone.
@@ -761,9 +773,11 @@ function followTold() {
 function teslaStatus() { return Object.assign(tesla.status(), { url: tesla.signInUrl(), job: S.teslaJob || null }); }
 function readCar() {
   // Moving at driving speed counts too: the car's route is read before the driving view starts.
-  tesla.tick({ now: now(), driving: drive.active() || S.decision.ctx === CTX.DRIVE || S.speed > 6, pos: S.pos }).then(function (r) {
+  tesla.tick({ now: now(), driving: drive.active() || S.decision.ctx === CTX.DRIVE || S.speed > 6, soon: moving(), pos: S.pos }).then(function (r) {
     if (!r) return;
     if (drive.active()) followTold();
+    // In gear with you in it: the driving view now, not at the next beat.
+    if (!drive.active() && tesla.inDrive(S.pos, now())) decide();
     render();
   });
 }
@@ -809,6 +823,8 @@ function pickDriveDest() {
 // Cards you've read (read.js): dismissed, or up when you fetched new ones.
 var READ = 'ai.read';
 function readNow() {
+  // Builds before Dec 2026 marked the weather and your calendar read at "Fetch new cards?": start over once.
+  if (!store.getJson('ai.read.v2', false)) { store.setJson(READ, []); store.setJson('ai.read.v2', true); }
   var list = store.getJson(READ, []), live = read.live(list, now());
   if (live.length !== list.length) store.setJson(READ, live);
   return live;
@@ -1390,9 +1406,11 @@ function beat(force) {
   var wantFix = force || !S.pos || moving() || leavingSoon() || stale(S.pos.t, power.resolve(settings()).fixStill - 0.5) || dwellMin() >= 2 && dwellMin() < 6;
   var fixP = wantFix ? geo.getPosition(moving()).catch(function (e) { log(e.message); return null; }) : Promise.resolve(null);
   fixP.then(function (fix) {
+    var moved0 = fix && S.pos ? geo.distance(S.pos, fix) : 0;
     updatePosition(fix);
-    // Picking up speed: look again in 20 seconds rather than a minute, so driving starts sooner.
-    if (fix && S.speed > 5 && S.decision.ctx !== CTX.DRIVE && !S.quickBeat)
+    // Picking up speed, or far from the last fix: look again in 20 seconds, closely (GPS, with its
+    // speed), rather than in a few minutes, so driving starts sooner.
+    if (fix && (S.speed > 5 || moved0 > 250) && S.decision.ctx !== CTX.DRIVE && !S.quickBeat)
       S.quickBeat = setTimeout(function () { S.quickBeat = null; beat('quick'); }, 20000);
     var ds = drive._st();
     if (fix && ds && (!ds.fix || fix.t - ds.fix.t > 30000)) drive.feed(fix);
@@ -1508,9 +1526,11 @@ function onEvent(evt, arg, payload) {
         beat('quick');
       } else { render(true); beat('quick'); }   // everything once, then a fresh look that sends only changes
       break;
-    case P.EVT.REFRESH:   // "Fetch new cards?": every card up is read; fresh data, and the agent picks other things
+    case P.EVT.REFRESH:   // "Fetch new cards?": the news up is read; fresh data, and the agent picks other things
       S.dismissed = null;
-      if (!settings().demo) markRead(onScreen());
+      // Only cards that tell you something once (an email, an idea, life.js) are read: the weather
+      // and your calendar keep themselves current, and a screen without them is just empty.
+      if (!settings().demo) markRead(onScreen().filter(life.temporary));
       attempts = {};
       if (S.weather) S.weather.at = 0;
       if (S.ski) S.ski.at = 0;

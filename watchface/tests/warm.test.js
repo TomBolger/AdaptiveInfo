@@ -38,3 +38,15 @@ test('back within half an hour: the saved screen goes up first, and the plan and
   assert.strictEqual(idx._S.plan2.sig, 'x', 'the plan came back too');
   assert.strictEqual(idx._S.decision.ctx, 1);
 });
+
+test('"Fetch new cards?" reads the news on the screen, never the weather or your calendar', async () => {
+  const idx = require('../src/pkjs/index');
+  idx._S.lastLayout = JSON.stringify({ ctx: 0, cards: [
+    { id: 1, kind: 0, size: 2, title: 'Rain at 3pm', body: '', rate: 'weather' },
+    { id: 2, kind: 0, size: 2, title: 'Dentist', body: 'in 40 min', rate: 'next', key: 'event:dentist' },
+    { id: 3, kind: 0, size: 2, title: 'Package today', body: 'REI order', rate: 'know.package', key: 'know:package:rei' }] });
+  on.appmessage({ payload: { evt: require('../src/pkjs/protocol').EVT.REFRESH } });
+  const keys = JSON.parse(localStorage.getItem('ai.read')).map((x) => x.key);
+  assert.deepStrictEqual(keys, ['know:package:rei']);
+  await new Promise((r) => setTimeout(r, 50));
+});
