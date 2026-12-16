@@ -461,6 +461,7 @@ var SIGNAL_COLOR = { alert: COLOR.red, rain: COLOR.cerulean, air: COLOR.orange, 
                      social: COLOR.folly, sleep: COLOR.indigo, nearby: COLOR.jaeger };
 var KEYS = require('./signals').KEYS;
 var ratings = require('./ratings');
+var history = require('./history');
 var knowledge = require('./knowledge');
 var read = require('./read');
 
@@ -659,6 +660,11 @@ function build(d) {
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });
   // Cards you've read (dismissed, or up when you fetched new ones): away while they're the same news.
   if (d.read && d.read.length) cards = cards.filter(function (c) { return !read.has(d.read, c, now); });
+  // Your thumbs on single cards in settings (history.js): down never again, up first when it's around.
+  if (d.votes && d.votes.length) {
+    cards = cards.filter(function (c) { return !history.matches(d.votes, c, -1); });
+    cards.forEach(function (c) { if (history.matches(d.votes, c, 1)) c.prio = Math.min(10, c.prio + 2); });
+  }
   return foldTimed(dedupe(oneOfEach(mergeRelated(ratings.apply(cards, R))), d.events || [], now), now, twelve);
 }
 

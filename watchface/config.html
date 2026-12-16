@@ -128,6 +128,27 @@ select.pw { max-width: 48%; }
 .shape .tog.no.on { background: var(--bad); }
 .diag { width: 64px; height: 118px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(4, 1fr); gap: 3px; padding: 4px; border-radius: 10px; background: #000; }
 .diag i { background: var(--accent); border-radius: 3px; }
+.ckind .cico { width: 26px; height: 26px; border-radius: 8px; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; flex: none; }
+.ckind .cbody { display: none; padding: 0 0 12px; }
+.ckind.open .cbody { display: block; }
+.ckind .cbody .shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+.lhead { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sub); margin: 10px 0 6px; }
+.shape .tri { display: flex; gap: 4px; }
+.shape .tri .tog { position: static; width: auto; height: auto; min-width: 34px; padding: 3px 5px; border-radius: 8px; line-height: 1.1; font-size: 14px; }
+.shape .tri .tog small { display: block; font-size: 9px; }
+.shape .tri .tog.on { background: var(--accent); color: #fff; }
+.shape .tri .tog.no.on { background: var(--bad); }
+.sug { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-top: 1px solid var(--sep); }
+.sug .st { flex: 1; min-width: 0; line-height: 1.25; }
+.sug .st b { display: block; font-size: 14px; }
+.sug .st span { display: block; font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sug .st small { font-size: 11px; color: var(--sub); }
+.sug.down .st { opacity: .5; }
+.sug .thumb { width: 38px; height: 34px; padding: 0; font-size: 16px; background: var(--field); filter: grayscale(1); opacity: .7; }
+.sug .thumb.on { background: var(--accent); filter: none; opacity: 1; }
+.sug .thumb.on.bad { background: var(--bad); }
+.old { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.old .chip { font-size: 12px; padding: 4px 8px; }
 .rate.never .name { opacity: .45; text-decoration: line-through; }
 .rate button { width: 38px; height: 34px; padding: 0; font-size: 15px; background: var(--field); color: var(--accent); }
 
@@ -373,11 +394,10 @@ select.pw { max-width: 48%; }
     <div class="row"><label for="stepGoal">Daily step goal (for the evening nudge)</label><input type="number" id="stepGoal" min="1000" max="50000" step="500"></div>
     <div class="row"><label for="units">Units</label><select id="units"><option value="auto">Automatic</option><option value="imperial">Imperial</option><option value="metric">Metric</option></select></div>
     <div class="stack">
-      <b>Each kind of card</b> <span id="ratingsCount" class="hint"></span>
-      <p class="hint">Most recently shown first. Up shows a kind more, down less; <b>+10 pins it</b> (on screen whenever there's one
-        to show), <b>−10 never shows it</b>. Open a kind to see it in each shape it can take and score those too: <b>📌 pins it in that
-        shape</b>, ⊘ never uses that shape. Up to 3 pins stay pinned; a pinned shape gives way only when the screen can't hold it.
-        The AI names its own kinds of idea as it makes them.</p>
+      <b>Kinds of card</b> <span id="ratingsCount" class="hint"></span>
+      <p class="hint">The − and + beside a category show its cards less or more: <b>📌</b> keeps one on screen whenever there is one,
+        <b>⊘</b> never shows them. Open a category to choose its layouts (⊘ never, 👍 more often, 📌 always in that layout) and to give
+        a thumbs up or down to the cards your watch showed lately: 👍 more like it, 👎 never that one again. The AI hears both.</p>
       <div id="ratings" class="kinds"></div>
     </div>
     <details class="sub">
@@ -861,27 +881,29 @@ function renderBadges(st) {
   });
 })();
 
-// ---- card type scores ------------------------------------------------------------------
+// ---- cards, by category ---------------------------------------------------------------
+// A few categories (categories.js on the phone). Each opens to the layouts that make sense for it,
+// with pictures drawn by the real watch code (lab/cardshots.js), and the specific cards the watch
+// showed lately, each with a thumbs up or down (history.js).
 var rates = null, ratesPending = 0;
 function ago(ms) {
-  if (!ms) return 'not shown yet';
+  if (!ms) return '';
   var m = Math.round((Date.now() - ms) / 60000);
-  return m < 1 ? 'shown just now' : m < 60 ? 'shown ' + m + ' min ago' : m < 1440 ? 'shown ' + Math.round(m / 60) + ' h ago' : 'shown ' + Math.round(m / 1440) + ' d ago';
+  return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago';
 }
 function scoreText(v) { return v >= 10 ? '📌' : v <= -10 ? '⊘' : v > 0 ? '+' + v : v < 0 ? '−' + (-v) : '0'; }
-// Each kind of card, and each shape it can take: pictures drawn by the real watch code (lab/cardshots.js).
 var CARD_PICS = 'https://raw.githubusercontent.com/TomBolger/AdaptiveInfo/main/docs/cards/';
-var SHAPE_NAMES = { '1x1': ['Small', 'one cell'], '1x2': ['Tall half', 'one column, two rows'], '2x1': ['Row', 'one row'],
-                    '1x3': ['Column', 'one column, three rows'], '2x2': ['Square', 'two rows'], '1x4': ['Full column', 'one column, top to bottom'],
-                    '2x3': ['Large', 'three rows'], '2x4': ['Whole screen', 'just this card'] };
+var ACROSS = ['2x1', '2x2', '2x3', '2x4'], HALF = ['1x1', '1x2', '1x3', '1x4'];
+var LAYOUT_NAMES = { '2x1': 'One row', '2x2': 'Two rows', '2x3': 'Three rows', '2x4': 'Whole screen',
+                     '1x1': 'One cell', '1x2': 'Two rows', '1x3': 'Three rows', '1x4': 'Full height' };
 var openKinds = {};
-function stepper(key, v, minV) {
+function stepper(key, v) {
   var w = document.createElement('span');
   w.className = 'step';
   w.innerHTML = '<button aria-label="Less">−</button><b class="' + (v >= 10 ? 'pin' : v <= -10 ? 'never' : '') + '">' + scoreText(v) +
                 '</b><button aria-label="More">+</button>';
   var b = w.querySelectorAll('button');
-  b[0].disabled = v <= (minV == null ? -10 : minV); b[1].disabled = v >= 10;
+  b[0].disabled = v <= -10; b[1].disabled = v >= 10;
   b[0].onclick = function (e) { e.stopPropagation(); bump(key, -1); };
   b[1].onclick = function (e) { e.stopPropagation(); bump(key, 1); };
   return w;
@@ -892,67 +914,137 @@ function diagram(code) {
   d.innerHTML = '<i style="grid-column: 1 / span ' + c + '; grid-row: 1 / span ' + r + '"></i>';
   return d;
 }
-function shapeTile(t, code, platform) {
-  var key = t.key + '@' + code, v = Number(rates[key]) || 0, nm = SHAPE_NAMES[code] || [code, ''];
+// One layout of a category: its picture, and Never / More / Always.
+function layoutTile(cat, code, platform) {
+  var key = cat.key + '@' + code, v = Number(rates[key]) || 0;
   var tile = document.createElement('div');
   tile.className = 'shape' + (platform === 'emery' ? ' rect' : '') + (v >= 10 ? ' pinned' : '') + (v <= -10 ? ' never' : '');
-  if (t.pic) {
-    var img = new Image();
-    img.alt = t.label + ', ' + nm[0];
-    img.loading = 'lazy';
-    img.onerror = function () { img.replaceWith(diagram(code)); };
-    img.src = CARD_PICS + platform + '/' + t.pic + '/' + code + '.png';
-    tile.appendChild(img);
-  } else tile.appendChild(diagram(code));
+  var img = new Image();
+  img.alt = cat.label + ', ' + LAYOUT_NAMES[code];
+  img.loading = 'lazy';
+  img.onerror = function () { img.replaceWith(diagram(code)); };
+  img.src = CARD_PICS + platform + '/cat.' + cat.id + '/' + code + '.png';
+  tile.appendChild(img);
   var name = document.createElement('div');
   name.className = 'sname';
-  name.innerHTML = esc(nm[0]) + ' · ' + code.replace('x', '×') + '<small>' + esc(nm[1]) + '</small>';
+  name.textContent = LAYOUT_NAMES[code];
   tile.appendChild(name);
-  var no = document.createElement('button'), pin = document.createElement('button');
-  no.className = 'tog no' + (v <= -10 ? ' on' : ''); no.textContent = '⊘'; no.setAttribute('aria-label', 'Never this shape');
-  pin.className = 'tog pinb' + (v >= 10 ? ' on' : ''); pin.textContent = '📌'; pin.setAttribute('aria-label', 'Pin in this shape');
-  no.onclick = function () { setRate(key, v <= -10 ? 0 : -10); };
-  pin.onclick = function () { setRate(key, v >= 10 ? 0 : 10); };
-  tile.appendChild(no);
-  tile.appendChild(pin);
-  tile.appendChild(stepper(key, v, -9));
+  var row = document.createElement('div');
+  row.className = 'tri';
+  [[-10, '⊘', 'Never', 'no'], [5, '👍', 'More', 'up'], [10, '📌', 'Always', 'pin']].forEach(function (o) {
+    var on = o[0] === 10 ? v >= 10 : o[0] === -10 ? v <= -10 : v > 0 && v < 10;
+    var b = document.createElement('button');
+    b.className = 'tog ' + o[3] + (on ? ' on' : '');
+    b.innerHTML = o[1] + '<small>' + o[2] + '</small>';
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.onclick = function () { setRate(key, on ? 0 : o[0]); };
+    row.appendChild(b);
+  });
+  tile.appendChild(row);
   return tile;
+}
+function layoutGroup(cat, codes, title, platform) {
+  var list = codes.filter(function (c) { return cat.layouts.indexOf(c) >= 0; });
+  if (!list.length) return null;
+  var g = document.createElement('div');
+  g.innerHTML = '<div class="lhead">' + esc(title) + '</div>';
+  var grid = document.createElement('div');
+  grid.className = 'shapes';
+  list.forEach(function (code) { grid.appendChild(layoutTile(cat, code, platform)); });
+  g.appendChild(grid);
+  return g;
+}
+// A card the watch showed, with your thumb on it.
+function suggestion(x) {
+  var row = document.createElement('div');
+  row.className = 'sug' + (x.v < 0 ? ' down' : '');
+  row.innerHTML = '<div class="st"><b>' + esc(x.title) + '</b>' + (x.body ? '<span>' + esc(x.body) + '</span>' : '') +
+                  '<small>' + esc(ago(x.last)) + '</small></div>';
+  [[1, '👍', 'More like this'], [-1, '👎', 'Not this']].forEach(function (o) {
+    var b = document.createElement('button');
+    b.className = 'thumb' + (x.v === o[0] ? ' on' + (o[0] < 0 ? ' bad' : '') : '');
+    b.textContent = o[1];
+    b.setAttribute('aria-label', o[2]);
+    b.setAttribute('aria-pressed', x.v === o[0] ? 'true' : 'false');
+    b.onclick = function () { vote(x, x.v === o[0] ? 0 : o[0]); };
+    row.appendChild(b);
+  });
+  return row;
+}
+function vote(x, v) {
+  x.v = v;
+  renderRatings(state);
+  Pebble.sendMessage('pkjs', { type: 'vote', key: x.key, v: v }).then(function (r) {
+    if (r && r.history && state) { state.history = r.history; renderRatings(state); }
+  });
 }
 function renderRatings(st) {
   if (!ratesPending) rates = Object.assign({}, st.settings.ratings || {});
-  var list = st.cardTypes || [], box = el('ratings'), pins = 0, set = 0, platform = st.platform || 'gabbro';
-  Object.keys(rates).forEach(function (k) { if (rates[k]) set++; if (rates[k] >= 10) pins++; });
+  var list = st.cardCats || [], box = el('ratings'), platform = st.platform || 'gabbro', hist = st.history || {};
   box.innerHTML = '';
-  list.forEach(function (t) {
-    var v = Number(rates[t.key]) || 0, shaped = (t.shapes || []).filter(function (c) { return rates[t.key + '@' + c]; });
+  list.forEach(function (cat) {
+    var v = Number(rates[cat.key]) || 0, past = hist[cat.id] || [];
+    var pinIn = cat.layouts.filter(function (c) { return rates[cat.key + '@' + c] >= 10; })[0];
+    var ups = past.filter(function (x) { return x.v > 0; }).length, downs = past.filter(function (x) { return x.v < 0; }).length;
+    var bits = [];
+    if (pinIn) bits.push('📌 ' + LAYOUT_NAMES[pinIn].toLowerCase() + (pinIn[0] === '1' ? ', half width' : ''));
+    if (past.length) bits.push(past.length + ' recent');
+    if (ups) bits.push(ups + ' 👍');
+    if (downs) bits.push(downs + ' 👎');
     var row = document.createElement('div');
-    row.className = 'ckind' + (openKinds[t.key] ? ' open' : '');
-    var by = t.agent ? ' · the AI\'s' + (t.stats ? ': shown ' + t.stats.shown + ', dismissed ' + t.stats.dismissed + ', hidden ' + t.stats.hidden : '') : '';
-    var pinIn = (t.shapes || []).filter(function (c) { return rates[t.key + '@' + c] >= 10; })[0];
+    row.className = 'ckind cat' + (openKinds[cat.id] ? ' open' : '');
     var krow = document.createElement('div');
     krow.className = 'krow';
-    krow.innerHTML = '<span class="kname"><span>' + esc(t.label) + '<small>' + ago(t.seen) + esc(by) +
-      (pinIn ? ' · 📌 ' + esc((SHAPE_NAMES[pinIn] || [pinIn])[0].toLowerCase()) : shaped.length ? ' · ' + shaped.length + ' shape' + (shaped.length > 1 ? 's' : '') + ' scored' : '') +
-      '</small></span></span>';
+    krow.innerHTML = '<span class="kname"><span class="cico" style="background:' + esc(cat.color) + '">' + esc(cat.icon) + '</span><span>' +
+      esc(cat.label) + '<small>' + esc(cat.blurb) + (bits.length ? ' · ' + esc(bits.join(' · ')) : '') + '</small></span></span>';
     krow.firstChild.onclick = function () {
-      openKinds[t.key] = !openKinds[t.key];
-      row.classList.toggle('open', !!openKinds[t.key]);
-      if (openKinds[t.key] && !shapes.childNodes.length) fill();
+      openKinds[cat.id] = !openKinds[cat.id];
+      row.classList.toggle('open', !!openKinds[cat.id]);
+      if (openKinds[cat.id] && !body.childNodes.length) fill();
     };
-    krow.appendChild(stepper(t.key, v));
+    krow.appendChild(stepper(cat.key, v));
     row.appendChild(krow);
-    var shapes = document.createElement('div');
-    shapes.className = 'shapes';
-    function fill() { (t.shapes || []).forEach(function (code) { shapes.appendChild(shapeTile(t, code, platform)); }); }
-    if (openKinds[t.key]) fill();
-    row.appendChild(shapes);
+    var body = document.createElement('div');
+    body.className = 'cbody';
+    function fill() {
+      [layoutGroup(cat, ACROSS, 'Layouts across the screen', platform), layoutGroup(cat, HALF, 'Half-width layouts', platform)]
+        .forEach(function (g) { if (g) body.appendChild(g); });
+      var h = document.createElement('div');
+      h.className = 'lhead';
+      h.textContent = 'Recent cards';
+      body.appendChild(h);
+      if (!past.length) {
+        var none = document.createElement('p');
+        none.className = 'hint';
+        none.textContent = 'None yet. Cards about one thing (a recipe, a package, a place) show here once your watch shows them.';
+        body.appendChild(none);
+      }
+      past.forEach(function (x) { body.appendChild(suggestion(x)); });
+      if (cat.old && cat.old.length) {
+        var o = document.createElement('div');
+        o.className = 'old';
+        o.innerHTML = '<span class="hint">Scores you gave single kinds before (they still count over the category):</span>';
+        cat.old.forEach(function (s) {
+          var chip = document.createElement('button');
+          chip.className = 'ghost chip';
+          chip.textContent = s.label + ' ' + scoreText(Number(s.v)) + ' ×';
+          chip.setAttribute('aria-label', 'Clear ' + s.label);
+          chip.onclick = function () { setRate(s.key, 0); };
+          o.appendChild(chip);
+        });
+        body.appendChild(o);
+      }
+    }
+    if (openKinds[cat.id]) fill();
+    row.appendChild(body);
     box.appendChild(row);
   });
-  el('ratingsCount').textContent = set ? '(' + set + ' set' + (pins ? ', ' + pins + ' pinned' + (pins > 3 ? ': only 3 stay pinned' : '') : '') + ')' : '';
+  var set = Object.keys(rates).filter(function (k) { return rates[k]; }).length;
+  el('ratingsCount').textContent = set ? '(' + set + ' score' + (set > 1 ? 's' : '') + ' set)' : '';
 }
 function setRate(key, v) {
   if (v) rates[key] = v; else delete rates[key];
-  // One pinned shape per kind: pinning a shape unpins the kind's others.
+  // One pinned layout per category: pinning a layout unpins its others.
   var at = key.indexOf('@');
   if (at > 0 && v >= 10) Object.keys(rates).forEach(function (k) { if (k !== key && k.indexOf(key.slice(0, at) + '@') === 0 && rates[k] >= 10) delete rates[k]; });
   ratesPending++;
@@ -960,10 +1052,7 @@ function setRate(key, v) {
   send({ type: 'set', patch: { ratings: Object.assign({}, rates) } }).then(function () { ratesPending--; if (!ratesPending && state) renderRatings(state); },
                                                                           function () { ratesPending--; });
 }
-function bump(key, d) {
-  var lo = key.indexOf('@') > 0 ? -9 : -10;   // a shape goes to −10 with ⊘
-  setRate(key, Math.max(lo, Math.min(10, (Number(rates[key]) || 0) + d)));
-}
+function bump(key, d) { setRate(key, Math.max(-10, Math.min(10, (Number(rates[key]) || 0) + d))); }
 
 // ---- talking to the agent -------------------------------------------------------------
 var chatId = null, chatList = [], chatBusy = false, viewing = null;

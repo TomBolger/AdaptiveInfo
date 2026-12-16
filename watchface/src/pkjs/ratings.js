@@ -13,6 +13,8 @@
 // The settings page lists the types most recently shown first. Pure apart from the stored
 // seen/topic records: runs in Node.
 var store = require('./store');
+var cats = require('./categories');
+var KIND = require('./protocol').KIND;
 
 var SEEN = 'ai.seen';
 var TOPICS = 'ai.topics';   // { 'idea.<topic>': { label, shown, dismissed, hidden, at } }
@@ -61,6 +63,7 @@ function topic(name, label) {
 
 function labelOf(key) {
   if (!key) return null;
+  if (/^cat\./.test(key)) return key.indexOf('@') > 0 ? null : cats.label(key.slice(4));
   var t = topics()[key];
   if (t && t.label) return t.label;
   if (LABEL[key]) return LABEL[key];
@@ -102,25 +105,49 @@ function shapeScores(ratings, type) {
   return out;
 }
 // The shape this type is pinned in, if any (the larger, if two).
-function pinnedShape(ratings, type) {
-  var sh = shapeScores(ratings, type), best = null;
+function pinnedShape(ratings, type) { return pinOf(shapeScores(ratings, type)); }
+function pinOf(sh) {
+  var best = null;
   if (sh) SHAPES.forEach(function (x) { if (sh[x[1]] >= 10) best = x[1]; });
   return best;
 }
 
+// ---- categories (categories.js) -------------------------------------------------------------------
+// A kind's own score wins; with none, its category's counts. Its layouts the same way, shape by
+// shape, but only the layouts this card can take at all (a map is never one row).
+function catKey(key) { return key && !/^cat\./.test(key) ? cats.key(cats.of(key)) : null; }
+function eff(ratings, key) {
+  var own = score(ratings, key);
+  return own || !key ? own : score(ratings, catKey(key));
+}
+function suits(c, size) {
+  if (c.fixed || c.kind === KIND.NAV) return false;
+  if (c.kind === KIND.MAP) return size === SIZE.M || size === SIZE.L;
+  if (c.kind === KIND.METRICS) return size !== SIZE.V3 && size !== SIZE.V4;
+  return true;
+}
+function cardShapes(ratings, c) {
+  var own = shapeScores(ratings, c.rate), cat = c.rate ? shapeScores(ratings, catKey(c.rate)) : null, out = null;
+  if (cat) Object.keys(cat).forEach(function (z) { if (suits(c, Number(z))) (out = out || {})[z] = cat[z]; });
+  if (own) Object.keys(own).forEach(function (z) { (out = out || {})[z] = own[z]; });
+  return out;
+}
+
 function clampScore(v) { v = Math.round(Number(v) || 0); return v > MAX ? MAX : v < -MAX ? -MAX : v; }
 function score(ratings, key) { return key && ratings ? clampScore(ratings[key]) : 0; }
-function blocked(ratings, key) { return score(ratings, key) <= -MAX; }
-function pinnedKey(ratings, key) { return score(ratings, key) >= MAX || pinnedShape(ratings, key) != null; }
+function blocked(ratings, key) { return eff(ratings, key) <= -MAX; }
+function pinnedKey(ratings, key) {
+  return eff(ratings, key) >= MAX || pinnedShape(ratings, key) != null || !!key && pinnedShape(ratings, catKey(key)) != null;
+}
 
 // Scores the cards: drops the blocked ones, shifts the rest, pins up to 3 (the most useful first).
 // Returns new card objects; a pinned card has pin: true and sorts above everything else.
 function apply(cards, ratings) {
   var out = [], pins = [];
   (cards || []).forEach(function (c) {
-    var r = score(ratings, c.rate);
+    var r = eff(ratings, c.rate);
     if (r <= -MAX) return;
-    var x = Object.assign({}, c), sh = shapeScores(ratings, c.rate), pin = pinnedShape(ratings, c.rate);
+    var x = Object.assign({}, c), sh = cardShapes(ratings, c), pin = pinOf(sh);
     if (sh) x.shapes = sh;
     if (pin != null) {
       x.pinSize = pin; x.want = pin;
@@ -148,6 +175,11 @@ function ideaTaste(ratings) {
   Object.keys(keys).forEach(function (t) {
     var r = score(ratings, 'idea.' + t);
     if (r >= 3) likes.push(t); else if (r <= -MAX) never.push(t); else if (r <= -3) fewer.push(t);
+  });
+  // Whole categories of idea you scored.
+  ['food', 'ideas', 'places', 'active'].forEach(function (id) {
+    var r = score(ratings, cats.key(id)), l = cats.label(id).toLowerCase();
+    if (r >= 3) likes.push(l); else if (r <= -MAX) never.push(l); else if (r <= -3) fewer.push(l);
   });
   return { likes: likes, never: never, fewer: fewer };
 }
@@ -202,5 +234,5 @@ function agentTopics(R) {
   });
 }
 
-module.exports = { SHAPES: SHAPES, shapeKey: shapeKey, shapeScores: shapeScores, pinnedShape: pinnedShape, agentTopics: agentTopics, CATALOG: CATALOG, topic: topic, topics: topics, labelOf: labelOf, feedback: feedback, slug: slug, apply: apply, score: score, blocked: blocked, pinned: pinnedKey, ideaTaste: ideaTaste,
+module.exports = { SHAPES: SHAPES, shapeKey: shapeKey, shapeScores: shapeScores, pinnedShape: pinnedShape, agentTopics: agentTopics, CATALOG: CATALOG, topic: topic, topics: topics, labelOf: labelOf, feedback: feedback, slug: slug, apply: apply, score: score, eff: eff, catKey: catKey, blocked: blocked, pinned: pinnedKey, ideaTaste: ideaTaste,
                    saw: saw, seen: seen, list: list, MAX: MAX, PINS: PINS };

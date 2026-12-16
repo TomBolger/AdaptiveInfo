@@ -22,6 +22,8 @@ var places = require('./places');
 var mygemini = require('./mygemini');
 var google = require('./google');
 var ratings = require('./ratings');
+var history = require('./history');
+var cats = require('./categories');
 var staticmap = require('./staticmap');
 var nettest = require('./nettest');
 var net = require('./net');
@@ -639,6 +641,21 @@ function cardTypes() {
   });
 }
 
+// The categories for settings (categories.js), each with the kinds of card in it and the scores you
+// gave single kinds before there were categories (settings shows them, to clear).
+function cardCats() {
+  var R = settings().ratings || {}, kinds = cardTypes();
+  return cats.CATS.map(function (c) {
+    var mine = kinds.filter(function (t) { return cats.of(t.key) === c.id; });
+    var old = Object.keys(R).filter(function (k) { return R[k] && !/^cat\./.test(k) && cats.of(k.split('@')[0]) === c.id; }).map(function (k) {
+      var base = k.split('@')[0];
+      return { key: k, label: (ratings.labelOf(base) || base) + (k === base ? '' : ' as ' + k.slice(base.length + 1)), v: R[k] };
+    });
+    return { id: c.id, key: cats.key(c.id), label: c.label, icon: c.icon, color: c.color, blurb: c.blurb, layouts: c.layouts,
+             kinds: mine.filter(function (t) { return t.seen; }).map(function (t) { return t.label; }).slice(0, 8), old: old };
+  });
+}
+
 function platform() {
   var info = typeof Pebble !== 'undefined' && Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
   return info ? info.platform : 'gabbro';
@@ -1106,6 +1123,7 @@ function render(force) {
     signals: s.signals === false ? [] : signals.collect(signalState()),
     hidden: hiddenNow().map(function (h) { return h.key; }),
     read: readNow(),
+    votes: history.all(),
     knowledge: known.cards.filter(function (it) { return !S.trip || !S.trip.about || it.about !== S.trip.about; })   // the trip card says it
   };
   data.prev = S.prevPos;
@@ -1177,6 +1195,7 @@ function deliver(layout, m, force, why) {
   clearTimeout(S.holdTimer); S.holdTimer = null;
   S.prevPos = packer.positions(layout.cards);
   ratings.saw(layout.cards, t);
+  history.note(layout.cards, t);
   var hasMap = m && layout.cards.some(function (c) { return c.kind === P.KIND.MAP; });
   if (hasMap) sendMap(m.bytes, force);
   // the picture goes before the layout that shows it (while driving, drive.js sends its own)
@@ -1311,9 +1330,10 @@ function maybePlan(data, cands) {
     .concat(knowledge.backgroundLines(kb, t, calendar.all()));   // what's further off: to know, not to show
   if (s.profile) aboutMe.unshift(String(s.profile).slice(0, 400));
   aboutMe = rules.lines().concat(aboutMe);   // your rules first: the face enforces them, and the plan shouldn't fight them
-  var w = S.weather;
+  var w = S.weather, voted = history.taste();
   var input = {
     now: t, cands: cands, about: aboutMe.slice(0, 30), likes: likes.slice(0, 12), dislikes: dislikes.slice(0, 12),
+    likedCards: voted.liked, dislikedCards: voted.disliked,
     twelve: !!data.twelveHour, situation: { ctx: P.CTX_NAMES[data.ctx], place: placeNow() || (data.ctx === CTX.VENUE && S.venues[0] ? S.venues[0].name : ''),
                  moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still',
                  weather: w ? w.temp + '° ' + w.text : '' },
@@ -1560,7 +1580,7 @@ function status() {
   var shown = JSON.parse(JSON.stringify(s));
   shown.myGeminiCookies = '';   // the sign-in never goes back to the page
   return {
-    settings: shown, power: power.resolve(s), usage: { hour: stats.summary(now(), 1), day: stats.summary(now(), 24) }, profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardTypes: cardTypes(), platform: platform(), tesla: teslaStatus(),
+    settings: shown, power: power.resolve(s), usage: { hour: stats.summary(now(), 1), day: stats.summary(now(), 24) }, profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardCats: cardCats(), history: history.forSettings(15), platform: platform(), tesla: teslaStatus(),
     ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
     speed: S.speed, cadence: S.cadence, steps: S.steps,
@@ -1632,6 +1652,10 @@ if (typeof Pebble !== 'undefined') {
           e.respond(status());
           return;
         }
+        case 'vote':        // a thumb on one card in settings (history.js)
+          if (history.vote(String(m.key || ''), Number(m.v) || 0, now()) && !settings().demo) render();
+          e.respond({ history: history.forSettings(15) });
+          return;
         case 'saveHere': {
           var which = m.which === 'work' ? 'work' : 'home';
           if (S.pos && now() - S.pos.t < 5 * 60000) {

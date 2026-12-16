@@ -238,7 +238,8 @@ var PASSES = [
   { key: 'life', name: 'Interests and ideas', every: 90, ask: 'From what you know about me (my saved info, our past chats, my recent Google searches if you can see ' +
       'them, and @Google Maps: the places I go): what I have been into, buying, planning or asking about lately, and the places I go ' +
       'regularly and when. Then ideas for the next few hours that fit me and this moment, each an item with about ' +
-      '"idea:<topic>" (a short topic you name, e.g. idea:recipe, idea:board-games) and "from"/"until" when it fits today: at dinner ' +
+      '"idea:<topic>-<short-name>", where topic is one of recipe, drink, watch, read, listen, play, learn, project, outing, place, ' +
+      'errand, health, social, deal, sport, news, other (e.g. idea:recipe-miso-salmon, idea:watch-severance), and "from"/"until" when it fits today: at dinner ' +
       'time a recipe I would like tonight; in the evening something to watch, play or read in a genre I enjoy; a next step for a ' +
       'project I am working on; something to do near me; where I am, what it is known for. Only today. Name places, never street ' +
       'addresses; be specific (names, dishes, titles, times); never generic advice anyone could get (take a walk, drink water).' }
@@ -308,7 +309,7 @@ function schedule(k, now) {
 // The shape of the list. "from"/"until" is when it is worth a glance on my watch, not how long it
 // is true: a trip in February matters the day before, not today.
 var SHAPE = '{"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, bill:electric, trip:school-pickup, ' +
-  'idea:recipe>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
+  'idea:recipe-miso-salmon>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
   '"source":"<where it was found: gmail, calendar, tasks, keep, maps, chats, saved info, search>",' +
   '"from":"<ISO time it is first worth a glance on my watch: for something days away, the day before>",' +
   '"until":"<ISO time it stops mattering: when it is over>",' +

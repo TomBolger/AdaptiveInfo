@@ -20,6 +20,7 @@ var agent = require('./agent');
 var chats = require('./chats');
 var notes = require('./notes');
 var ratings = require('./ratings');
+var cats = require('./categories');
 var store = require('./store');
 var P = require('./protocol');
 
@@ -239,7 +240,7 @@ function cancel() {
 var TOOLS = [
   { name: 'set_card_score', description: 'Set my score for a type of card, -10 (never) to +10 (pinned); 0 is neutral. With a shape, ' +
       'the score is for that type in that shape only: +10 pins it in that shape ("always show the weather as a square"), -10 never uses that shape.',
-    parameters: { type: 'OBJECT', properties: { key: { type: 'STRING', description: 'A card type key from the list' }, score: { type: 'INTEGER' },
+    parameters: { type: 'OBJECT', properties: { key: { type: 'STRING', description: 'A category key (cat.food) or a card type key from the list' }, score: { type: 'INTEGER' },
       shape: { type: 'STRING', description: 'Optional, columns x rows: 1x1 small, 1x2 tall half, 2x1 row, 1x3 column, 2x2 square, 1x4 full column, 2x3 large, 2x4 whole screen' } },
       required: ['key', 'score'] } },
   { name: 'remember', description: 'Remember a short lasting fact about me for picking and writing cards.',
@@ -267,10 +268,19 @@ var TOOLS = [
 
 function chatSystem(sc) {
   var R = store.get().ratings || {};
-  var types = ratings.list().map(function (t) {
-    var v = ratings.score(R, t.key), sh = Object.keys(R).filter(function (k) { return k.indexOf(t.key + '@') === 0 && R[k]; })
-      .map(function (k) { return k.slice(t.key.length + 1) + ' ' + R[k]; });
-    return t.key + ' (' + t.label + (v ? ', score ' + v : '') + (sh.length ? ', shapes: ' + sh.join(', ') : '') + ')';
+  var shapesOf = function (key) {
+    return Object.keys(R).filter(function (k) { return k.indexOf(key + '@') === 0 && R[k]; }).map(function (k) { return k.slice(key.length + 1) + ' ' + R[k]; });
+  };
+  var kinds = ratings.list();
+  // The categories settings shows, each with its kinds (the ones you scored with their score).
+  var types = cats.CATS.map(function (c) {
+    var k = cats.key(c.id), v = ratings.score(R, k), sh = shapesOf(k);
+    var members = kinds.filter(function (t) { return cats.of(t.key) === c.id; }).map(function (t) {
+      var tv = ratings.score(R, t.key), ts = shapesOf(t.key);
+      return t.key + (tv ? ' ' + tv : '') + (ts.length ? ' [' + ts.join(', ') + ']' : '');
+    });
+    return k + ' (' + c.label + (v ? ', score ' + v : '') + (sh.length ? ', layouts scored: ' + sh.join(', ') : '') +
+      '; layouts: ' + c.layouts.join(' ') + '; kinds: ' + members.slice(0, 14).join(', ') + ')';
   });
   return [
     'You are the agent inside AdaptiveInfo, a smartwatch face, talking with its wearer in its settings or by voice.',
@@ -283,7 +293,7 @@ function chatSystem(sc) {
     'Answer questions about the face honestly from this description. Keep every reply to 1-3 short sentences, plain text, no markdown.',
     'Facts about me come only from what is written below and from your tools. You cannot read my email, my location history or my searches.',
     'Never make up an address, a name, a time, a number or a place: if it is not below, say you don\'t know, and say what the face does know (for a stop, the street it is near).',
-    'Card types: ' + types.join('; ') + '.',
+    'Card categories (score a whole category with its cat. key unless I clearly mean one kind of card): ' + types.join('; ') + '.',
     'What the face shows now and what you know about me:',
     describe(sc)
   ].join(' ').replace(/ What the face shows now and what you know about me: /, '\n\nWhat the face shows now and what you know about me:\n');

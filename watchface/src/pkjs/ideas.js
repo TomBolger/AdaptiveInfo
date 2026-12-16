@@ -7,6 +7,7 @@
 // shows two of a topic, and your scores and dismissals follow it (ratings.js, as "idea.<topic>").
 var text = require('./text');
 var ratings = require('./ratings');
+var history = require('./history');
 
 var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 'home', 'briefcase', 'walk', 'run', 'clock', 'mountain', 'moon',
              'flight', 'gift', 'money', 'tide'];
@@ -72,7 +73,7 @@ function fits(c, now, ctx) {
 function pick(list, now, n, R, ctx) {
   var live = (list || []).filter(function (c) { return fits(c, now, ctx) && !ratings.blocked(R, 'idea.' + (c.type || 'other')); });
   var score = function (c) {
-    var r = ratings.score(R, 'idea.' + (c.type || 'other'));
+    var r = ratings.eff(R, 'idea.' + (c.type || 'other'));
     return r >= ratings.MAX ? 11 : Math.max(0, Math.min(10, (c.useful || 4) + r));
   };
   var ranked = live.map(function (c, i) { return { c: c, i: i }; })
@@ -103,6 +104,10 @@ function tasteLines(R) {
   if (taste.likes.length) out.push('Kinds of idea I especially want: ' + taste.likes.join(', ') + '.');
   if (taste.fewer.length) out.push('Kinds I rarely want: ' + taste.fewer.join(', ') + '.');
   if (taste.never.length) out.push('Never suggest: ' + taste.never.join(', ') + '.');
+  // Your thumbs on single cards (history.js).
+  var v = history.taste();
+  if (v.liked.length) out.push('Past suggestions I liked (more like these): ' + v.liked.join('; ') + '.');
+  if (v.disliked.length) out.push('Past suggestions I did not want (fewer like these, never these again): ' + v.disliked.join('; ') + '.');
   return out;
 }
 

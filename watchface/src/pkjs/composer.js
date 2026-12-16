@@ -119,7 +119,7 @@ function signature(ctx, cands) {
 function hhmm(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
 
 // input: { now, situation: {ctx, place, moving, weather}, cands, about: [text], likes: [text], dislikes: [text],
-//          previous: [{ref,title,size}], read: [title], dismissed: title|null, fresh: bool }
+//          likedCards: [text], dislikedCards: [text], previous: [{ref,title,size}], read: [title], dismissed: title|null, fresh: bool }
 function prompt(input) {
   var L = [];
   var s = input.situation || {};
@@ -131,6 +131,8 @@ function prompt(input) {
   // Preferences, not facts: "Snow tomorrow" here means they like such cards when there is snow.
   if (input.likes && input.likes.length) L.push('Kinds of card they rate up (preferences only, NOT facts about now): ' + input.likes.join(', ') + '.');
   if (input.dislikes && input.dislikes.length) L.push('Kinds of card they rate down (preferences only): ' + input.dislikes.join(', ') + '.');
+  if (input.likedCards && input.likedCards.length) L.push('Past cards they gave a thumbs up (more like these; preferences only, NOT facts about now): ' + input.likedCards.join('; ') + '.');
+  if (input.dislikedCards && input.dislikedCards.length) L.push('Past cards they gave a thumbs down (fewer like these): ' + input.dislikedCards.join('; ') + '.');
   L.push('Candidate cards:');
   input.cands.forEach(function (c) {
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
