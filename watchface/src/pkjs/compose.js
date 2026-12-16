@@ -659,14 +659,25 @@ function build(d) {
   // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
   var hidden = d.hidden || [];
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });
-  // Cards you've read (dismissed, or up when you fetched new ones): away while they're the same news.
-  if (d.read && d.read.length) cards = cards.filter(function (c) { return !read.has(d.read, c, now); });
+  // Cards you've read (dismissed, or up when you fetched new ones): a tier down while they're the
+  // same news (read.js), so they only come back when little that's new is left.
+  if (d.read && d.read.length) cards.forEach(function (c) { var t = read.tier(d.read, c, now, d.here); if (t > 1) c.tier = t; });
   // Your thumbs on single cards in settings (history.js): down never again, up first when it's around.
   if (d.votes && d.votes.length) {
     cards = cards.filter(function (c) { return !history.matches(d.votes, c, -1); });
     cards.forEach(function (c) { if (history.matches(d.votes, c, 1)) c.prio = Math.min(10, c.prio + 2); });
   }
-  return foldTimed(dedupe(oneOfEach(mergeRelated(ratings.apply(cards, R))), d.events || [], now), now, twelve);
+  return foldTimed(dedupe(oneOfEach(mergeRelated(tiered(ratings.apply(cards, R)))), d.events || [], now), now, twelve);
+}
+
+// A read card's usefulness at its tier, after your scores: pinned or not, read is read.
+function tiered(cards) {
+  cards.forEach(function (c) {
+    if (!(c.tier > 1)) return;
+    c.pin = false;
+    c.prio = read.tierPrio(Math.min(10, c.prio), c.tier);
+  });
+  return cards;
 }
 
 function tripAbout(c, e) {
@@ -868,11 +879,15 @@ function arrange(d, built) {
     // One card per story there too: the composer's own "Foggy morning" joins the weather card.
     cards = mergeRelated(cards);
     // Its own cards you've dismissed or read go too.
-    cards = byCategory(packer.distinct(cards.filter(function (c) { return (!c.key || hidden.indexOf(c.key) < 0) && !(d.read && read.has(d.read, c, d.now)); })), 2);
+    // A read card it chose anyway keeps its tier; one it wrote itself about read news goes.
+    cards = byCategory(packer.distinct(cards.filter(function (c) {
+      return (!c.key || hidden.indexOf(c.key) < 0) && !(c.rate === 'composer' && d.read && read.has(d.read, c, d.now, d.here));
+    }).map(function (c) { return c.planned && c.tier > 1 ? Object.assign({}, c, { prio: read.tierPrio(Math.min(10, c.prio), c.tier) }) : c; })), 2);
     // Room the plan doesn't use (it lost a card since, one read or an event over, or its cards
     // don't fill the screen) goes to what it left out, the most useful first, never a gap. They
     // rank below everything it chose, so they only take room nothing it chose can use.
-    var low = cards.reduce(function (m, c) { return Math.min(m, c.prio); }, 10);
+    // (Below what it chose that's news: a read card it chose anyway doesn't push new ones under it.)
+    var low = cards.reduce(function (m, c) { return c.tier > 1 ? m : Math.min(m, c.prio); }, 10);
     var have = {};
     cards.forEach(function (c) { have[composer.ref(c)] = true; });
     byCategory(built.filter(function (c) { return !have[composer.ref(c)] && c.size !== SIZE.FULL && c.kind !== KIND.NAV && (!c.key || hidden.indexOf(c.key) < 0); }), 1)

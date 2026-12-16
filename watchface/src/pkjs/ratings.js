@@ -72,6 +72,13 @@ function labelOf(key) {
   return null;
 }
 
+// Back to neutral: the agent's topics keep their names, not their tally of shown and hidden.
+function resetTopics() {
+  var all = topics();
+  Object.keys(all).forEach(function (k) { all[k] = { label: all[k].label, shown: 0, dismissed: 0, hidden: 0 }; });
+  store.setJson(TOPICS, all);
+}
+
 // You dismissed or hid a card of this type: the agent hears about it at its next check-in.
 function feedback(key, kind) {
   if (!key) return;
@@ -234,5 +241,5 @@ function agentTopics(R) {
   });
 }
 
-module.exports = { SHAPES: SHAPES, shapeKey: shapeKey, shapeScores: shapeScores, pinnedShape: pinnedShape, agentTopics: agentTopics, CATALOG: CATALOG, topic: topic, topics: topics, labelOf: labelOf, feedback: feedback, slug: slug, apply: apply, score: score, eff: eff, catKey: catKey, blocked: blocked, pinned: pinnedKey, ideaTaste: ideaTaste,
+module.exports = { resetTopics: resetTopics, SHAPES: SHAPES, shapeKey: shapeKey, shapeScores: shapeScores, pinnedShape: pinnedShape, agentTopics: agentTopics, CATALOG: CATALOG, topic: topic, topics: topics, labelOf: labelOf, feedback: feedback, slug: slug, apply: apply, score: score, eff: eff, catKey: catKey, blocked: blocked, pinned: pinnedKey, ideaTaste: ideaTaste,
                    saw: saw, seen: seen, list: list, MAX: MAX, PINS: PINS };

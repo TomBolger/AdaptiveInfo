@@ -143,7 +143,7 @@ function prompt(input) {
   input.cands.forEach(function (c) {
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
     L.push('- ref ' + JSON.stringify(ref(c)) + ': ' + trim(words, 200) + ' (' + cats.ofCard(c) + ', usefulness ' + Math.round(c.prio * 10) / 10 + '/10, ' +
-           (own(c) ? 'words: yours' : 'live') + (c.kind === KIND.MAP ? ', a map' : '') + drawsOf(c) +
+           (own(c) ? 'words: yours' : 'live') + (c.tier > 1 ? ', read ' + (c.tier - 1) + 'x already: only if little else is left' : '') + (c.kind === KIND.MAP ? ', a map' : '') + drawsOf(c) +
            (c.glance ? ', value "' + c.glance.value + '" ' + c.glance.label : '') + (c.line ? ', line "' + c.line + '"' : '') + ')');
   });
   if (input.previous && input.previous.length)

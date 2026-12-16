@@ -50,3 +50,26 @@ test('"Fetch new cards?" reads the news on the screen, never the weather or your
   assert.deepStrictEqual(keys, ['know:package:rei']);
   await new Promise((r) => setTimeout(r, 50));
 });
+
+test('"Reset card preferences": every score, thumb, rule, hidden and read card back to neutral; notes stay', async () => {
+  const store = require('../src/pkjs/store');
+  store.set({ ratings: { 'cat.mail': -10, 'weather@2x2': 10, 'idea.recipe': -4 }, feed: false, signals: false, idleCards: 'none' });
+  localStorage.setItem('ai.rules', JSON.stringify([{ id: 1, words: 'zoe pickup', days: [2] }]));
+  localStorage.setItem('ai.hidden', JSON.stringify([{ key: 'weather', until: Date.now() + 3600e3 }]));
+  localStorage.setItem('ai.read', JSON.stringify([{ key: 'x', words: ['x'], until: Date.now() + 3600e3, tier: 3 }]));
+  localStorage.setItem('ai.history', JSON.stringify([{ key: 'k', rate: 'idea.recipe', words: ['miso'], title: 'Miso', v: -1, votedAt: 1, last: Date.now() }]));
+  localStorage.setItem('ai.notes', JSON.stringify([{ text: 'Skis on Saturdays' }]));
+  let answer = null;
+  on.configmessage({ data: { type: 'resetPrefs' }, respond: (r) => { answer = r; } });
+  const s = store.get();
+  assert.deepStrictEqual(s.ratings, {});
+  assert.strictEqual(s.feed, store.DEFAULTS.feed);
+  assert.strictEqual(s.signals, store.DEFAULTS.signals);
+  assert.deepStrictEqual(JSON.parse(localStorage.getItem('ai.rules')), []);
+  assert.deepStrictEqual(JSON.parse(localStorage.getItem('ai.hidden')), []);
+  assert.deepStrictEqual(JSON.parse(localStorage.getItem('ai.read')), []);
+  assert.strictEqual(JSON.parse(localStorage.getItem('ai.history'))[0].v, undefined, 'the thumb is gone, the card still listed');
+  assert.strictEqual(JSON.parse(localStorage.getItem('ai.notes'))[0].text, 'Skis on Saturdays');
+  assert.ok(answer && answer.settings, 'settings get the new state');
+  await new Promise((r) => setTimeout(r, 50));
+});

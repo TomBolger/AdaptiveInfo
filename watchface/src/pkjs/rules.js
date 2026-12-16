@@ -79,4 +79,6 @@ function events(list0) {
 // For prompts: the rules as plain sentences, so the AIs don't suggest these either.
 function lines() { return list().map(function (r) { return describe(r) + ' (I said so).'; }); }
 
-module.exports = { list: list, add: add, remove: remove, blocks: blocks, items: items, events: events, lines: lines, describe: describe, parseDays: parseDays };
+function clear() { store.setJson(KEY, []); }
+
+module.exports = { clear: clear, list: list, add: add, remove: remove, blocks: blocks, items: items, events: events, lines: lines, describe: describe, parseDays: parseDays };

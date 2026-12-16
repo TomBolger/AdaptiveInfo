@@ -401,6 +401,13 @@ select.pw { max-width: 48%; }
         a thumbs up or down to the cards your watch showed lately: 👍 more like it, 👎 never that one again. The AI hears both.</p>
       <div id="ratings" class="kinds"></div>
     </div>
+    <div class="stack">
+      <b>Start over</b>
+      <p class="hint">Every card preference back to neutral: category, layout and card scores, thumbs on past cards, the rules your
+        AI made ("no Zoe pickup cards on Tuesdays"), cards you hid or marked read, and the card switches above. Your notes, places,
+        keys and the look stay.</p>
+      <div class="btns"><button class="ghost" id="resetPrefs">Reset card preferences</button> <span id="resetDone" class="hint"></span></div>
+    </div>
     <details class="sub">
       <summary>Situations the face looks for</summary>
       <div id="contexts"></div>
@@ -505,16 +512,20 @@ select.pw { max-width: 48%; }
   <div class="body">
     <details class="sub">
       <summary>How the shake menu works</summary>
-      <p class="hint">A shake turns the backlight on and shows "Shake for menu". Shake again to open it: with cards up,
-        <i>Dismiss a card?</i> (which offers <i>Fetch new cards?</i>, then each card by name, then <i>Clear the screen?</i>;
-        after a card goes, <i>Was it irrelevant to you?</i> shows that kind less) then <i>Chat with the agent?</i>; with none, <i>Show cards?</i>;
-        while driving, <i>Exit driving mode?</i>, <i>Chat with the agent?</i> and <i>Stop directions?</i>. Shake for yes; waiting skips and
-        never changes anything.</p>
-      <p class="hint"><b>Chat with the agent</b>: it asks up to three yes/no questions about what's on screen ("Going out for lunch?")
-        and acts on your answers: a route, a card taken away for a while, a note about you.</p>
+      <p class="hint">A shake turns the backlight on and shows "Shake for menu". Shake again and a chat with the agent opens. At
+        the bottom, a yellow bubble offers one reply at a time: shake to send it, or wait and the next one comes (the ring round
+        it runs down). Waiting never changes anything; after the last reply the chat closes.</p>
+      <p class="hint">The agent starts as the chat opens: it looks at your screen and may ask a yes/no question ("Going to Liberty
+        Park?"), and acts on your answer: a route, a card taken away for a while, a note about you. The face's own replies are
+        always there too: <i>Speak to the agent</i>, <i>Fetch new cards</i>, <i>Dismiss a card</i> (then which one, then whether it
+        wasn't relevant or you just read it), <i>Clear the screen</i>; while driving, <i>Exit driving mode</i> and <i>Stop
+        directions</i>. Everything you pick is in <i>Recent conversations</i>.</p>
+      <p class="hint">A card you dismiss stays away until something about it changes (an event coming up, a different forecast,
+        somewhere new for a card about where you are). When little else is left it can come back below everything new; dismissed
+        again, it sinks further.</p>
     </details>
     <div class="row"><label for="vibe">Buzz when you choose</label><input type="checkbox" id="vibe"></div>
-    <div class="row"><label for="voiceOn">Also offer <i>Speak to the agent?</i> (experimental)</label><input type="checkbox" id="voiceOn"></div>
+    <div class="row"><label for="voiceOn">Offer <i>Speak to the agent</i><br><span class="hint">Speak, then pause: it sends by itself (the Select button can lose what you said)</span></label><input type="checkbox" id="voiceOn"></div>
     <div class="row"><label for="btVibe">Buzz when the phone disconnects</label><input type="checkbox" id="btVibe"></div>
     <div class="row"><label for="hourlyVibe">Chime</label><select id="hourlyVibe"><option value="off">Off</option><option value="hour">Every hour</option><option value="half">Every half hour</option></select></div>
   </div>
@@ -1731,6 +1742,12 @@ el('relayConnector').onclick = function () {
 };
 el('relayOn').addEventListener('change', function () { setTimeout(loadRelay, 600); });
 el('relaySync').onclick = function () { relayDo({ action: 'sync' }); };
+el('resetPrefs').onclick = function () {
+  if (!confirm('Reset every card preference to neutral? Scores, layouts, thumbs, your AI\'s rules, hidden and read cards.')) return;
+  el('resetDone').textContent = 'Resetting…';
+  send({ type: 'resetPrefs' }).then(function () { el('resetDone').textContent = 'Done: everything is neutral'; loadChats(); },
+    function (e) { el('resetDone').textContent = 'Couldn\'t reset: ' + (e && e.message || e); });
+};
 el('relayWipe').onclick = function () {
   var gem = lastRelay && lastRelay.source === 'gemini';
   if (confirm(gem ? 'Delete what your Gemini account has told the face? (Kept on this phone only.)' : 'Delete everything your assistants stored for this watch, and all its connector links?')) relayDo({ action: 'wipe' });

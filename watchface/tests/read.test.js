@@ -60,3 +60,33 @@ test('the composer hears which cards are read, and that a dismiss is not a reque
   assert.ok(/Already read/.test(text) && /Geminids peak tonight/.test(text));
   assert.ok(/did not ask for new cards/.test(text));
 });
+
+test('tiers: read once is tier 2, read again tier 3; the best tier-2 card only just beats the weakest new one', () => {
+  const idea = { rate: 'idea.recipe', title: 'Miso salmon bowl', prio: 6 };
+  let L = R.mark([], [idea], NOW);
+  assert.strictEqual(R.tier(L, idea, NOW + H), 2);
+  L = R.mark(L, [idea], NOW + H);
+  assert.strictEqual(R.tier(L, idea, NOW + 2 * H), 3);
+  assert.strictEqual(R.tier(L, { rate: 'idea.recipe', title: 'Lamb tagine', prio: 6 }, NOW + 2 * H), 1, 'a different idea is news');
+  assert.ok(R.tierPrio(10, 2) > 1 && R.tierPrio(10, 2) < 1.5, 'the most useful tier-2 card: just over a barely useful new one');
+  assert.ok(R.tierPrio(10, 3) < R.tierPrio(2, 2), 'tier 3 under all but the weakest of tier 2');
+});
+
+test('a card about where you are is read there, and news again once you have moved on', () => {
+  const here = { lat: 47.65, lon: -117.41 }, park = { rate: 'idea.location', title: 'Liberty Park', prio: 4 };
+  const L = R.mark([], [park], NOW, here);
+  assert.strictEqual(R.tier(L, park, NOW + 20 * H, here), 2, 'still there the next day: still read');
+  assert.strictEqual(R.tier(L, park, NOW + H, { lat: 47.67, lon: -117.41 }), 1, '2 km away: news again');
+  const wx = { rate: 'weather', title: 'Partly cloudy', prio: 4 };
+  assert.strictEqual(R.tier(R.mark([], [wx], NOW, here), wx, NOW + H, { lat: 47.67, lon: -117.41 }), 2, 'the weather does not care where you read it');
+});
+
+test('a read card comes back a tier down, and only when nothing new is left', () => {
+  const cands = C.build(desk());
+  const cal = cands.find(c => c.rate === 'next');
+  const read = R.mark([], [cal], NOW - 9 * H);
+  const built = C.build(desk({ read }));
+  const again = built.find(c => c.rate === 'next');
+  assert.strictEqual(again.tier, 2);
+  assert.ok(again.prio < 1.5 && again.prio < built.find(c => c.rate === 'insight').prio, 'under every new card');
+});

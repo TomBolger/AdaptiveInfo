@@ -1,11 +1,10 @@
 // Talking to the agent that runs the face.
 //
-// The shake menu: shake = yes, doing nothing = skip. Waiting is never an answer that changes
-// anything: you may not have looked, so a "no" can only lead to another question or end with
+// The shake menu is a chat (menu.c): replies are offered one at a time, a shake sends one, waiting
+// moves to the next and never changes anything. A "no" can only lead to another question or end with
 // nothing changed (clean() enforces it whatever the agent writes). When the menu opens, the agent is
 // shown what's on the screen and writes a small tree of yes/no questions in one quick call ("Going out
-// for lunch?" → "To Burger Barn?" → route there), so by the time you pick "Chat with the agent?" it's
-// usually ready. At most 3 questions on any path. With no AI key, or if it's slow, simple rules
+// for lunch?" → "To Burger Barn?" → route there), and the chat starts with its first question. At most 3 questions on any path. With no AI key, or if it's slow, simple rules
 // write the tree instead. Taking cards away has its own menu ("Dismiss a card?", on the watch).
 //
 // The settings chat (and dictation, where the watch can do it): plain English, answered by the same
@@ -202,13 +201,25 @@ function enter(node) {
     env.send({ qText: node.q, qId: id, qIcon: iconId(node.icon) });
     return;
   }
-  var say = node.say || (c.did.length ? c.did[c.did.length - 1] : 'OK, nothing changed');
+  // Opening the chat with nothing to ask: say nothing (the watch's own "What can I do?" stands).
+  var say = node.say || (c.did.length ? c.did[c.did.length - 1] : c.nodes.length ? 'OK, nothing changed' : '');
   if (node.say) chats.add(c.chatId, 'agent', say);
   env.send({ qSay: say.slice(0, 90) });
+  last = { chatId: c.chatId, at: Date.now() };
   conv = null;
 }
 
-// "Chat with the agent?": yes.
+// The last shake chat, so what you do after it ends ("Dismiss Weather") is written in it too.
+var last = null;
+// Something you did in the shake menu's chat (a reply that isn't an answer to the agent).
+function said(text) {
+  var id = conv && conv.chatId || last && Date.now() - last.at < 5 * 60000 && last.chatId;
+  if (!id) return false;
+  chats.add(id, 'you', String(text).slice(0, 120));
+  return true;
+}
+
+// The shake menu opened: the chat with the agent starts (its questions are usually ready by now).
 function begin() {
   var promise = prepared && !prepared.used ? prepared.promise : prepare();
   var p = prepared;
@@ -227,7 +238,7 @@ function begin() {
 function answer(qId, yes) {
   if (!conv || !conv.nodes[qId]) return;
   var node = conv.nodes[qId];
-  chats.add(conv.chatId, 'you', yes ? 'Yes (shake)' : 'No (waited)');
+  chats.add(conv.chatId, 'you', yes ? 'Yes' : 'No');
   enter(yes ? node.yes : node.no);
 }
 
@@ -372,5 +383,5 @@ function status() {
   return prepared ? { source: prepared.source, error: prepared.error || null, at: prepared.at } : null;
 }
 
-module.exports = { _toolAction: toolAction, init: init, prepare: prepare, begin: begin, answer: answer, cancel: cancel, chat: chat, voice: voice,
+module.exports = { said: said, _toolAction: toolAction, init: init, prepare: prepare, begin: begin, answer: answer, cancel: cancel, chat: chat, voice: voice,
                    status: status, describe: describe, ruleTree: ruleTree, withEvent: withEvent, clean: clean, TREE_SYSTEM: TREE_SYSTEM };

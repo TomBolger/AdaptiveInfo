@@ -58,6 +58,9 @@ function vote(key, v, now) {
   return hit;
 }
 
+// Every thumb taken back (the cards stay listed).
+function clearVotes() { save(all().map(function (x) { delete x.v; delete x.votedAt; return x; })); }
+
 function voted(list, v) { return (list || all()).filter(function (x) { return x.v === v; }); }
 
 // Is this card one you voted on (v: 1 or -1)? The same key, or the same thing in other words
@@ -89,4 +92,4 @@ function forSettings(n) {
   return out;
 }
 
-module.exports = { note: note, vote: vote, matches: matches, taste: taste, forSettings: forSettings, all: all, entryOf: entryOf };
+module.exports = { clearVotes: clearVotes, note: note, vote: vote, matches: matches, taste: taste, forSettings: forSettings, all: all, entryOf: entryOf };

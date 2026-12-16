@@ -49,7 +49,7 @@ var DEFAULTS = {
   openaiModel: 'gpt-6.2-sol',
   claudeQuickModel: 'claude-haiku-5-5',  // the shake menu's questions: fast; '' = the main model
   openaiQuickModel: '',    // e.g. a mini model; '' = the main model at low effort
-  voiceOn: false,          // "Speak to the agent?" in the shake menu (dictation, experimental)
+  voiceOn: true,           // "Speak to the agent" in the shake menu (dictation, where the watch has a microphone)
   agentDailyLimit: 120,
   composer: true,          // your AI lays out the screen (composer.js); off: the rules do
   relayOn: true,           // use the connector (relay) when one is set up; off: ask your Gemini account instead

@@ -62,7 +62,7 @@ var KNOW = [
 ];
 // The AI's own topics ("idea.<topic>"), by their words.
 var FOOD = /recipe|cook|bak(e|ing)|food|meal|dinner|lunch|breakfast|brunch|dish|bowl|soup|salad|pasta|curry|taco|pizza|snack|dessert|drink|coffee|tea\b|wine|beer|cocktail|smoothie|grill|salmon|chicken|teriyaki/;
-var PLACES = /maps|review|outing|nearby|place|restaurant|cafe|bar\b|museum|park|shop|store|venue|visit|explore|local/;
+var PLACES = /maps|review|outing|nearby|location|area\b|neighbo|landmark|place|restaurant|cafe|bar\b|museum|park|shop|store|venue|visit|explore|local/;
 var ACTIVE = /health|fitness|workout|run|walk|hike|ski|bike|cycl|swim|yoga|gym|sport|steps|outdoor/;
 var DAY = /errand|chore|social|friend|family|birthday|plan|schedule/;
 

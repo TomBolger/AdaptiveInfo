@@ -829,7 +829,7 @@ function readNow() {
   if (live.length !== list.length) store.setJson(READ, live);
   return live;
 }
-function markRead(cards) { store.setJson(READ, read.mark(readNow(), cards, now())); }
+function markRead(cards) { store.setJson(READ, read.mark(readNow(), cards, now(), S.pos)); }
 function onScreen() {
   try { return (JSON.parse(S.lastLayout || '{}').cards || []).filter(function (c) { return c.kind !== P.KIND.NAV; }); } catch (e) { return []; }
 }
@@ -1138,7 +1138,7 @@ function render(force) {
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
     signals: s.signals === false ? [] : signals.collect(signalState()),
     hidden: hiddenNow().map(function (h) { return h.key; }),
-    read: readNow(),
+    read: readNow(), here: S.pos,
     votes: history.all(),
     knowledge: known.cards.filter(function (it) { return !S.trip || !S.trip.about || it.about !== S.trip.about; })   // the trip card says it
   };
@@ -1163,7 +1163,7 @@ function render(force) {
 // time (the battery profile's "new cards every"). In between, only numbers on the cards already up
 // change (a countdown, the temperature), quietly and not every minute. When the agent is laying
 // out the screen just then, the refresh waits for it (a little), so the screen changes once.
-var SHOWN = 'ai.shown', SHOWN_FOR = 12 * 3600000, SEEN = 'ai.seen';
+var SHOWN = 'ai.shown', SHOWN_FOR = 12 * 3600000, SEEN = 'ai.life';   // (not ai.seen: ratings.js keeps that)
 function shown() { return S.shown || (S.shown = store.getJson(SHOWN, null) || {}); }
 function saveShown() { store.setJson(SHOWN, S.shown || {}); }
 function seen() { return S.seen || (S.seen = store.getJson(SEEN, {}) || {}); }
@@ -1448,11 +1448,31 @@ function dismissOne(id) {
   if (settings().demo) { S.demoIndex++; showDemo(true); return; }
   var c = layoutCard(id);
   if (!c) return;
+  talk.said('Dismiss ' + (c.name || c.title));
   markRead([c]);
   S.lastDismissed = { id: id, rate: c.rate || '', key: read.keyOf(c), title: c.name || c.title, at: now() };
   planState().why = { dismissed: c.name || c.title, previous: screenNow() };   // the composer lays out the rest
   chats.note('chat', 'You marked "' + (c.name || c.title) + '" as read from the shake menu.');
   render(true);
+}
+
+// Back to neutral: what you (and the agents, for you) said about cards. Your scores, category and
+// layout scores, thumbs on single cards, the agents' block rules, the card settings they can change,
+// hidden and read cards, and the agent's own tally of what you dismissed. Not your notes (what the
+// face knows about you: settings lists them), keys, places or the look.
+function resetPreferences() {
+  var D = store.DEFAULTS;
+  store.set({ ratings: {}, feed: D.feed, signals: D.signals, idleCards: D.idleCards });
+  rules.clear();
+  history.clearVotes();
+  ratings.resetTopics();
+  [HIDDEN, READ].forEach(function (k) { store.setJson(k, []); });
+  S.seen = {}; store.setJson(SEEN, {});
+  S.dismissed = null; S.lastDismissed = null; S.showAll = null;
+  var ps = planState(); ps.plan = null; ps.sig = ''; ps.why = { fresh: true, previous: screenNow() };
+  chats.note('chat', 'You reset your card preferences to neutral in settings.');
+  log('card preferences reset');
+  if (!settings().demo) render(true);
 }
 
 // "Why?": a shake for "it was not relevant". That kind of card scores lower from now on.
@@ -1481,10 +1501,11 @@ function onEvent(evt, arg, payload) {
       }
       break;
     }
-    case P.EVT.MENU:     // the shake menu opened: get the agent's questions ready meanwhile
+    case P.EVT.MENU:     // the shake menu opened: it's a chat, and the agent starts it
       talk.prepare();
+      talk.begin().catch(function (e) { log('ask: ' + e.message); sendAsk({ qSay: '' }); });
       break;
-    case P.EVT.ASK:      // "Chat with the agent?": yes
+    case P.EVT.ASK:      // older watch builds: "Chat with the agent?"
       talk.begin().catch(function (e) { log('ask: ' + e.message); sendAsk({ qSay: 'The agent is unavailable' }); });
       break;
     case P.EVT.ANSWER:
@@ -1526,7 +1547,8 @@ function onEvent(evt, arg, payload) {
         beat('quick');
       } else { render(true); beat('quick'); }   // everything once, then a fresh look that sends only changes
       break;
-    case P.EVT.REFRESH:   // "Fetch new cards?": the news up is read; fresh data, and the agent picks other things
+    case P.EVT.REFRESH:   // "Fetch new cards": the news up is read; fresh data, and the agent picks other things
+      talk.said('Fetch new cards');
       S.dismissed = null;
       // Only cards that tell you something once (an email, an idea, life.js) are read: the weather
       // and your calendar keep themselves current, and a screen without them is just empty.
@@ -1672,6 +1694,10 @@ if (typeof Pebble !== 'undefined') {
           e.respond(status());
           return;
         }
+        case 'resetPrefs':  // "Reset card preferences" in settings: every score, vote, rule and read card, gone
+          resetPreferences();
+          e.respond(status());
+          return;
         case 'vote':        // a thumb on one card in settings (history.js)
           if (history.vote(String(m.key || ''), Number(m.v) || 0, now()) && !settings().demo) render();
           e.respond({ history: history.forSettings(15) });
