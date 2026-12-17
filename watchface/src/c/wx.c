@@ -35,10 +35,37 @@ static GDrawCommandImage *image(int wx) {
   return s_img[wx];
 }
 
+// The same icons drawn small (a one-row forecast: an hour in about 33px): a copy of each, its
+// points scaled, made once.
+static GDrawCommandImage *s_small[WX_COUNT];
+static int scaled(int v) { return (v * WX_SMALL + (v >= 0 ? ICON_SIZE / 2 : -ICON_SIZE / 2)) / ICON_SIZE; }
+static bool scale_cmd(GDrawCommand *cmd, uint32_t index, void *context) {
+  uint16_t n = gdraw_command_get_num_points(cmd);
+  for (uint16_t i = 0; i < n; i++) {
+    GPoint p = gdraw_command_get_point(cmd, i);
+    gdraw_command_set_point(cmd, i, GPoint(scaled(p.x), scaled(p.y)));
+  }
+  uint8_t sw = gdraw_command_get_stroke_width(cmd);
+  if (sw > 1) { int w = scaled(sw); gdraw_command_set_stroke_width(cmd, w < 1 ? 1 : w); }
+  if (gdraw_command_get_type(cmd) == GDrawCommandTypeCircle) gdraw_command_set_radius(cmd, scaled(gdraw_command_get_radius(cmd)));
+  return true;
+}
+static GDrawCommandImage *small(int wx) {
+  if (wx < 0 || wx >= WX_COUNT) wx = WX_GENERIC;
+  if (!s_small[wx]) {
+    GDrawCommandImage *src = image(wx);
+    if (!src || !(s_small[wx] = gdraw_command_image_clone(src))) return NULL;
+    gdraw_command_list_iterate(gdraw_command_image_get_command_list(s_small[wx]), scale_cmd, NULL);
+    gdraw_command_image_set_bounds_size(s_small[wx], GSize(WX_SMALL, WX_SMALL));
+  }
+  return s_small[wx];
+}
+
 void wx_deinit(void) {
   for (int i = 0; i < WX_COUNT; i++) {
     if (s_img[i]) gdraw_command_image_destroy(s_img[i]);
-    s_img[i] = NULL;
+    if (s_small[i]) gdraw_command_image_destroy(s_small[i]);
+    s_img[i] = s_small[i] = NULL;
   }
 }
 
@@ -138,4 +165,20 @@ void wx_draw(GContext *ctx, int wx, int moon, GPoint c, int r) {
   }
   GDrawCommandImage *img = image(wx);
   if (img) gdraw_command_image_draw(ctx, img, GPoint(c.x - ICON_SIZE / 2, c.y - ICON_SIZE / 2));
+}
+
+// The same, small: the icon WX_SMALL px on a disc of radius r (about WX_SMALL / 2 + 1).
+void wx_draw_small(GContext *ctx, int wx, int moon, GPoint c, int r) {
+  bool night = moon >= 0 && (wx == WX_SUN || wx == WX_PARTLY);
+  graphics_context_set_fill_color(ctx, night ? NIGHT_SKY : disc_color(wx));
+  graphics_fill_circle(ctx, c, r);
+  if (night && wx == WX_SUN) { moon_draw(ctx, c, WX_SMALL / 2 - 1, moon, NIGHT_SKY); return; }
+  if (night) {
+    moon_draw(ctx, GPoint(c.x - WX_SMALL / 6, c.y - WX_SMALL / 6), WX_SMALL / 3, moon, NIGHT_SKY);
+    GDrawCommandImage *cloud = small(WX_CLOUDY);
+    if (cloud) gdraw_command_image_draw(ctx, cloud, GPoint(c.x - WX_SMALL / 2 + 1, c.y - WX_SMALL / 2 + 1));
+    return;
+  }
+  GDrawCommandImage *img = small(wx);
+  if (img) gdraw_command_image_draw(ctx, img, GPoint(c.x - WX_SMALL / 2, c.y - WX_SMALL / 2));
 }

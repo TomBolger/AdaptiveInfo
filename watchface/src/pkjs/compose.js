@@ -256,6 +256,7 @@ function about(c, e) {
   c.key = eventKey(e);
   c.keyUntil = e.end;
   c.name = e.title;
+  c.when = e.start;
   return c;
 }
 
@@ -511,6 +512,7 @@ function knowledgeCards(list, joined, now, twelve) {
     c.key = 'know:' + it.about;
     c.keyUntil = Math.max(it.until, e ? e.end : 0);
     c.name = e ? e.title : it.title;
+    c.when = e ? e.start : it.time || null;   // when it happens: of two cards about one thing, the sooner shows (pack.distinct)
     if (vz) c.vz = vz;
     if (!e && it.time && it.time > now) { c.at = it.time; c.row = it.title; }   // a set time: a row on the timeline
     return c;

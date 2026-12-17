@@ -57,6 +57,8 @@ function forms(c, z) {
     tall.push({ d: Object.assign({}, c, { kind: KIND.TEXT, title: lab, body: g.value, items: '', vizGlance: true }), info: me ? 1 : 0.95 });
   }
   if (c.kind === KIND.HOURLY && z !== SIZE.S) return tall.concat([{ d: c, info: 1 }]);
+  // In one row: the hours across it (time, sky, temperature), or else its line.
+  var strip = c.kind === KIND.HOURLY && z === SIZE.S && c.items ? [{ d: c, info: 1 }] : [];
   var base = z === SIZE.S ? { kind: KIND.TEXT, items: '' } : {};
   var out = [];
   if (z === SIZE.S && c.line && c.line !== c.body) out.push({ d: Object.assign({}, c, base, { body: c.line }), info: 0.9 });
@@ -70,7 +72,7 @@ function forms(c, z) {
   }
   // An hour-by-hour forecast in one row is only its first line: the hours are left off.
   if (c.kind === KIND.HOURLY) out.forEach(function (f) { f.info *= 0.7; });
-  return tall.concat(out);
+  return tall.concat(strip, out);
 }
 // "a · b · c", "a, b" or "One. Two." into its parts, each with its separator.
 function splitParts(s) {
@@ -380,16 +382,34 @@ function pack(cards, opts) {
 
 // One card per thing: of two cards showing the same value ("10:50pm" on a bedtime card and on
 // the composer's own card about it) or the same words, the more useful stays.
+// One card per thing: the same words twice, or two cards about one thing (the same name, or the
+// same subject under another heading: "event:zoe-pickup" tomorrow and "trip:zoe-pickup" now,
+// "alert:trust-transfer" and "message:trust-transfer"). Of two about one thing, the sooner one
+// shows when both have a time a while apart (today's pickup, not tomorrow's), else the more useful.
+function subjectKeys(c) {
+  var out = [], n = String(c.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (n.length >= 5 && !/^the (calendar|trip to )/.test(n)) out.push('n:' + n);
+  var a = String(c.about || '').split(':').slice(1).join(':').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (a.length >= 5) out.push('s:' + a);
+  return out;
+}
+function sooner(a, b) { return a.when && b.when && a.when + 3600000 < b.when; }
 function distinct(cards) {
-  var seen = {};
-  return cards.slice().sort(function (a, b) { return b.prio - a.prio; }).filter(function (c) {
+  var seen = {}, kept = [];
+  cards.slice().sort(function (a, b) { return b.prio - a.prio; }).forEach(function (c) {
     var g = c.glance && String(c.glance.value || '').toLowerCase();
     var b = String(c.body || '').toLowerCase();
     var keys = [g && g.length >= 3 ? 'v:' + g : null, b.length > 12 ? 'b:' + b : null].filter(Boolean);
-    if (keys.some(function (k) { return seen[k]; })) return false;
-    keys.forEach(function (k) { seen[k] = true; });
-    return true;
+    if (keys.some(function (k) { return seen[k]; })) return;
+    var subj = subjectKeys(c), other = null;
+    subj.forEach(function (k) { if (seen[k] && !other) other = seen[k]; });
+    if (other && other !== true) {
+      if (!sooner(c, other)) return;
+      kept[kept.indexOf(other)] = c;   // the sooner one takes its place
+    } else kept.push(c);
+    keys.concat(subj).forEach(function (k) { seen[k] = c; });
   });
+  return kept;
 }
 
 // Where each card was, for the next pack's "stay put".

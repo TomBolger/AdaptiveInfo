@@ -41,8 +41,18 @@ test('a different screen ready on the phone waits for the refresh', () => {
   assert.equal(idx._refreshWhy(...now([dentist, weather])), null, 'nothing to change, nothing sent');
 });
 
-test('sooner: you asked, the situation changed, a card is over or read, something urgent', () => {
+test('a screen stays up 5 minutes whatever the phone learns; only what you do changes it sooner', () => {
   onWatch([dentist, weather], 1);
+  assert.equal(idx._refreshWhy(...now([weather]), true), 'asked');
+  assert.equal(idx._refreshWhy({ ctx: 4, cards: [weather] }, { pool: [weather] }), 'locked');
+  assert.equal(idx._refreshWhy(...now([Object.assign({}, weather, { size: 3 })], [weather])), 'locked', 'the dentist is over');
+  const leave = card({ id: 3, size: 1, col: 0, row: 2, title: 'Leave now', key: 'trip:airport', prio: 9.5 });
+  assert.equal(idx._refreshWhy(...now([dentist, leave], [dentist, weather, leave])), 'locked', 'even urgent');
+  clearTimeout(S.lockTimer);
+});
+
+test('sooner: you asked, the situation changed, a card is over or read, something urgent', () => {
+  onWatch([dentist, weather], 6);
   assert.equal(idx._refreshWhy(...now([weather]), true), 'asked');
   assert.equal(idx._refreshWhy({ ctx: 4, cards: [weather] }, { pool: [weather] }), 'situation');
   assert.equal(idx._refreshWhy(...now([Object.assign({}, weather, { size: 3 })], [weather])), 'over or read', 'the dentist is over');

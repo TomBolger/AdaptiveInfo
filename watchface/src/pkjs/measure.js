@@ -193,7 +193,7 @@ function card(c, size, col, row, platform) {
   inset = rinset = 0;
   try { return card0(c, size, col, row, platform); } finally { inset = rinset = 0; }
 }
-var HOUR_ROW = 28;
+var HOUR_ROW = 28, HOUR_COL = 33;
 var TALL_NEED = DISC_R * 2 + 6 + 17 + 6 + 2 * 16;   // ui.c's draw_hourly, standing: an hour a row
 function card0(c, size, col, row, platform) {
   var g = geometry(platform);
@@ -209,7 +209,13 @@ function card0(c, size, col, row, platform) {
 
   if (kind === KIND.MAP || kind === KIND.NAV) return result(parts, size === SIZE.L || full ? 1 : size === SIZE.M ? 0.85 : 0.4);
   if (kind === KIND.HOURLY) {
-    if (size === SIZE.S || size === SIZE.T) return result([part('hours', 'hours', 3, 0, 'hidden')], 0.3);
+    // One row: the next hours across it, as many 33px columns as its narrowest line holds, at most
+    // five (ui.c's draw_hours_row). Four is the forecast; three is most of it.
+    if (size === SIZE.S) {
+      var band = content(g, rc, top, bottom - top, PAD), fit = Math.min(5, Math.floor(band.w / HOUR_COL));
+      return result([part('hours', 'hours', 4, Math.min(fit, items.length), 'hidden')]);
+    }
+    if (size === SIZE.T) return result([part('hours', 'hours', 3, 0, 'hidden')], 0.3);
     if (size === SIZE.V3 || size === SIZE.V4) return result([part('hours', 'hours', Math.min(items.length, 3), Math.min(4, Math.floor((bottom - top) / HOUR_ROW)), 'hidden')]);
     var cols = Math.floor(content(g, rc, top + HEADER_H, 30, PAD).w / (DISC_R * 2 + 6));
     // Three hours ahead is the forecast; a fourth is a bonus where it fits.

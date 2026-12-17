@@ -1156,7 +1156,7 @@ function render(force) {
   layout.driveOff = !!S.driveWanted;   // the shake menu offers "Driving mode?"
   var why = refreshWhy(layout, data, force);
   if (why === 'hold') return;
-  if (!why) { between(layout, data, m); return; }
+  if (!why || why === 'locked') { between(layout, data, m); return; }
   deliver(layout, m, force, why);
 }
 
@@ -1177,6 +1177,7 @@ function layoutSig(l) {
 function prioOf(c) { return c.origPrio != null ? c.origPrio : c.prio || 0; }
 function refreshMs() { return (power.resolve(settings()).refresh || 15) * 60000; }
 
+var LOCK_MS = 5 * 60000;
 function refreshWhy(layout, data, force) {
   var t = now(), sh = shown(), st = planState();
   if (drive.active() || layout.ctx === CTX.DRIVE) return 'drive';   // the driving view keeps its own pace
@@ -1195,6 +1196,16 @@ function refreshWhy(layout, data, force) {
       else if (t - (sh.at || 0) >= refreshMs()) why = 'time';
       else return null;
     }
+  }
+  // A screen stays up at least LOCK_MS, whatever the phone learns meanwhile (new scores, better
+  // words, a card over, a new place): the face doesn't shuffle under you, and the watch wakes its
+  // radio less. Only what you do (a dismiss, new cards, the shake menu, settings) changes it sooner,
+  // and the driving view coming or going. Its numbers still move (between()).
+  var since0 = t - (sh.at || 0);
+  if (force !== true && why !== 'first' && why !== 'retry' && S.lastLayout && sh.ctx !== CTX.DRIVE && since0 < LOCK_MS) {
+    clearTimeout(S.lockTimer);
+    S.lockTimer = setTimeout(function () { S.lockTimer = null; render(); }, LOCK_MS - since0 + 500);
+    return 'locked';
   }
   // The agent is scoring the cards: wait for it a little, so the screen changes once. Never when you
   // asked (a dismiss, new cards): the rules have the next cards ready, the agent's scores come later.

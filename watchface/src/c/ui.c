@@ -1060,11 +1060,48 @@ static const char *num(const char *p, int *v) {
 #define WX_R 15   // the condition discs' radius
 #define HOUR_ROW 28   // an hour's row, standing tall (src/pkjs/measure.js)
 
+// In one row: the next four or five hours across it, each its time over its sky (small) and its
+// temperature. Columns as wide as the narrowest row of the band allows (src/pkjs/measure.js).
+#define HOUR_COL 33
+#define HOUR_R 7
+static void draw_hours_row(GContext *ctx, GRect rc, const Card *c, int n, int top, int bottom, GColor fg, GColor tc) {
+  char label[12], spec[24], t[8];
+  int16_t l = 0, r = 999;
+  for (int yy = top; ; yy += 4) {
+    if (yy > bottom - 1) yy = bottom - 1;
+    GRect g_ = geom_content(rc, yy, 1, PAD);
+    if (g_.origin.x > l) l = g_.origin.x;
+    if (g_.origin.x + g_.size.w < r) r = g_.origin.x + g_.size.w;
+    if (yy >= bottom - 1) break;
+  }
+  int w = r - l, cols = w / HOUR_COL;
+  if (cols > 5) cols = 5;
+  if (cols > n) cols = n;
+  if (cols < 1) return;
+  int cw = w / cols, cy = bottom - HOUR_R;
+  GFont f = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  for (int k = 0; k < cols; k++) {
+    item_at(c->items, k, label, sizeof label, spec, sizeof spec);
+    int temp = 0, cond = WX_GENERIC, moon = -1;
+    const char *p = num(spec, &temp);
+    p = num(p, &cond);
+    num(p, &moon);
+    snprintf(t, sizeof t, "%d\u00b0", temp);
+    int x = l + k * cw;
+    text(ctx, label, FONT_KEY_GOTHIC_14_BOLD, GRect(x - 2, top - font_dy(FONT_KEY_GOTHIC_14_BOLD), cw + 4, 18), GTextAlignmentCenter, tc);
+    int tw = graphics_text_layout_get_content_size(t, f, GRect(0, 0, 40, 18), GTextOverflowModeFill, GTextAlignmentLeft).w;
+    int gw = HOUR_R * 2 + 1 + tw, gx = x + (cw - gw) / 2;
+    wx_draw_small(ctx, cond, moon, GPoint(gx + HOUR_R, cy), HOUR_R);
+    text(ctx, t, FONT_KEY_GOTHIC_14_BOLD, GRect(gx + HOUR_R * 2 + 1, cy - 5 - font_dy(FONT_KEY_GOTHIC_14_BOLD), tw + 4, 18), GTextAlignmentLeft, fg);
+  }
+}
+
 static void draw_hourly(GContext *ctx, GRect rc, const Card *c, int top, int bottom, GColor fg, GColor tc) {
   char label[12], spec[24];
   int n = 0;
   while (n < 8 && item_at(c->items, n, label, sizeof label, spec, sizeof spec)) n++;
   if (!n) return;
+  if (c->size == SZ_S) { draw_hours_row(ctx, rc, c, n, top, bottom, fg, tc); return; }
   // Standing tall: an hour a row, its time, its sky and its temperature.
   if (c->size == SZ_V3 || c->size == SZ_V4) {
     int rows = (bottom - top) / HOUR_ROW;

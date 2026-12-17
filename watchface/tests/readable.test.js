@@ -51,9 +51,15 @@ test('a sentence is never squeezed into one cell; with its line forms, all three
   assert.equal(placed.length, 3);
 });
 
-test('an hour-by-hour forecast in one row reads as a labelled line', () => {
-  const c = Pk.shortForm({ id: 1, kind: KIND.HOURLY, size: SIZE.S, title: '33° Cloudy', body: 'H 36° L 28°', items: 'Now\t33 3 -1\n10p\t32 3 -1' });
-  assert.equal(c.kind, KIND.TEXT);
-  assert.equal(c.title, '33° Cloudy');
-  assert.equal(c.items, '');
+test('an hour-by-hour forecast in one row: the next four hours across it; with fewer, a labelled line', () => {
+  const few = Pk.shortForm({ id: 1, kind: KIND.HOURLY, size: SIZE.S, title: '33° Cloudy', body: 'H 36° L 28°', items: 'Now\t33 3 -1\n10p\t32 3 -1' });
+  assert.equal(few.kind, KIND.TEXT);
+  assert.equal(few.title, '33° Cloudy');
+  assert.equal(few.items, '');
+  const items = 'Now\t33 2 88\n6p\t33 2 88\n7p\t33 5 89\n8p\t34 5 89\n9p\t34 5 90';
+  for (const platform of ['gabbro', 'emery']) for (const row of [0, 1, 2, 3]) {
+    const c = Pk.shortForm({ id: 1, kind: KIND.HOURLY, size: SIZE.S, col: 0, row, title: '33° Cloudy', body: 'Snow from 7pm', items }, platform);
+    assert.equal(c.kind, KIND.HOURLY, platform + ' row ' + row);
+    assert.equal(require('../src/pkjs/measure').card(c, SIZE.S, 0, row, platform).shown, 1, platform + ' row ' + row + ': four hours fit');
+  }
 });

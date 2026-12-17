@@ -213,3 +213,16 @@ test('on a round face the short card takes the narrow bottom row, and the long o
   assert.strictEqual(at(3).row, 2, JSON.stringify(placed.map(c => [c.id, c.size, c.row])));
   assert.strictEqual(at(2).row, 3);
 });
+
+test('one card per thing: of two about the same thing, the sooner one (today, not tomorrow)', () => {
+  const H = 3600000, T = Date.now();
+  const tomorrow = { id: 63, prio: 10, kind: P.KIND.TEXT, title: 'Zoe Pickup', body: 'Roosevelt Elementary · tomorrow', name: 'Zoe Pickup', about: 'event:zoe-pickup', when: T + 24 * H };
+  const now = { id: 62, prio: 9.98, kind: P.KIND.TEXT, title: 'Now · Zoe Pickup', body: '7 min drive', name: 'Zoe Pickup', about: 'trip:zoe-pickup', when: T - 0.2 * H };
+  assert.deepStrictEqual(K.distinct([tomorrow, now]).map(c => c.id), [62]);
+  // The same subject under two headings, no times: the more useful one.
+  const a = { id: 61, prio: 7, kind: P.KIND.TEXT, title: 'Contact Leslie Ann Fisher', body: 'Sheryl replied', about: 'alert:trust-transfer' };
+  const b = { id: 65, prio: 5.4, kind: P.KIND.TEXT, title: 'Reply on Trust Transfer', body: 'About the advisor', about: 'message:trust-transfer' };
+  assert.deepStrictEqual(K.distinct([b, a]).map(c => c.id), [61]);
+  // Different things stay.
+  assert.strictEqual(K.distinct([a, now]).length, 2);
+});

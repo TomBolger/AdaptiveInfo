@@ -253,6 +253,8 @@ void icons_deinit(void);
 
 // wx.c
 void wx_draw(GContext *ctx, int wx, int moon, GPoint c, int r);
+#define WX_SMALL 13   // the icons drawn small: a one-row forecast
+void wx_draw_small(GContext *ctx, int wx, int moon, GPoint c, int r);
 void moon_draw(GContext *ctx, GPoint c, int radius, int elong, GColor outline);
 void wx_deinit(void);
 
