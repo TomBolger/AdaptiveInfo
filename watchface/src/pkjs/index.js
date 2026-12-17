@@ -21,6 +21,7 @@ var route = require('./route');
 var directions = require('./directions');
 var places = require('./places');
 var mygemini = require('./mygemini');
+var companion = require('./companion');
 var google = require('./google');
 var ratings = require('./ratings');
 var history = require('./history');
@@ -1540,6 +1541,7 @@ function beat(force) {
   S.working = true;
   S.beat++;
   mygemini.keepAlive();   // keeps the Gemini sign-in fresh between questions
+  companion.refresh(now());   // is Billy Companion there to ask your Gemini? (through the watch)
   var wantFix = force || !S.pos || moving() || leavingSoon() || stale(S.pos.t, power.resolve(settings()).fixStill - 0.5) || dwellMin() >= 2 && dwellMin() < 6;
   var fixP = wantFix ? geo.getPosition(moving()).catch(function (e) { log(e.message); return null; }) : Promise.resolve(null);
   fixP.then(function (fix) {
@@ -1807,6 +1809,8 @@ function applySettings(prev) {
 if (typeof Pebble !== 'undefined') {
   Pebble.addEventListener('ready', function () {
     log('ready');
+    companion.init(function (m) { sender.send(m); });   // never grouped: every part must go
+    companion.hello();
     units.start();
     calendar.start();
     calendar.onChange(function () { if (!settings().demo) render(); });
@@ -1835,6 +1839,7 @@ if (typeof Pebble !== 'undefined') {
       onWear(wch, 'hb');
       if (!(wch && wch.full)) beat(false);
     }
+    if (p.cmd === companion.CMD.IN) { companion.onMessage(p); return; }
     if (p.evt != null) onEvent(p.evt, p.evtArg || 0, p);
   });
 

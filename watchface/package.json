@@ -240,7 +240,12 @@
       "use",
       "vmc",
       "turns",
-      "rest"
+      "rest",
+      "cxKind",
+      "cxId",
+      "cxPart",
+      "cxOf",
+      "cxText"
     ],
     "resources": {
       "media": [

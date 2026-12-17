@@ -52,6 +52,57 @@ static void parse_alts(const char *s) {
   }
 }
 
+// Billy Companion <-> this face's phone code, through the watch (see CMD_CX_* in common.h). A few
+// messages wait here while the outbox is busy; the senders on both sides go one message at a time.
+#define CX_TEXT 400
+#define CX_SLOTS 4
+typedef struct { uint8_t cmd, part, of, kind; int32_t id; uint16_t len; char text[CX_TEXT + 1]; } CxMsg;
+static CxMsg s_cx[CX_SLOTS];
+static int s_cx_head, s_cx_count;
+static AppTimer *s_cx_timer;
+
+static bool cx_send(const CxMsg *m) {
+  DictionaryIterator *out;
+  if (app_message_outbox_begin(&out) != APP_MSG_OK) return false;
+  dict_write_int32(out, MESSAGE_KEY_cmd, m->cmd);
+  dict_write_int32(out, MESSAGE_KEY_cxKind, m->kind);
+  dict_write_int32(out, MESSAGE_KEY_cxId, m->id);
+  dict_write_int32(out, MESSAGE_KEY_cxPart, m->part);
+  dict_write_int32(out, MESSAGE_KEY_cxOf, m->of);
+  if (m->len) dict_write_cstring(out, MESSAGE_KEY_cxText, m->text);
+  return app_message_outbox_send() == APP_MSG_OK;
+}
+
+static void cx_pump(void *ctx) {
+  s_cx_timer = NULL;
+  if (!s_cx_count) return;
+  if (!cx_send(&s_cx[s_cx_head])) { s_cx_timer = app_timer_register(150, cx_pump, NULL); return; }
+  s_cx_head = (s_cx_head + 1) % CX_SLOTS;
+  s_cx_count--;   // the next one goes when this one is through (outbox_sent)
+}
+
+static void cx_forward(DictionaryIterator *it, int cmd) {
+  if (s_cx_count >= CX_SLOTS) return;   // full: the sender times out and tries again
+  CxMsg *m = &s_cx[(s_cx_head + s_cx_count) % CX_SLOTS];
+  m->cmd = (uint8_t)cmd;
+  m->kind = (uint8_t)i32(it, MESSAGE_KEY_cxKind, 0);
+  m->id = i32(it, MESSAGE_KEY_cxId, 0);
+  m->part = (uint8_t)i32(it, MESSAGE_KEY_cxPart, 0);
+  m->of = (uint8_t)i32(it, MESSAGE_KEY_cxOf, 1);
+  m->len = 0;
+  m->text[0] = 0;
+  Tuple *t = dict_find(it, MESSAGE_KEY_cxText);
+  if (t && t->type == TUPLE_CSTRING) {
+    size_t n = strlen(t->value->cstring);
+    if (n > CX_TEXT) n = CX_TEXT;
+    memcpy(m->text, t->value->cstring, n);
+    m->text[n] = 0;
+    m->len = (uint16_t)n;
+  }
+  s_cx_count++;
+  if (s_cx_count == 1 && !s_cx_timer) cx_pump(NULL);
+}
+
 static void inbox(DictionaryIterator *it, void *ctx) {
   g.msgs_in++;
   int cmd = i32(it, MESSAGE_KEY_cmd, 0);
@@ -122,6 +173,12 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       break;
     case CMD_ASK:
       menu_ask(it);
+      break;
+    case CMD_CX_OUT:
+      cx_forward(it, CMD_CX_UP);
+      break;
+    case CMD_CX_DOWN:
+      cx_forward(it, CMD_CX_IN);
       break;
     case CMD_CFG: {
       Settings *c = &g.cfg;
@@ -298,13 +355,18 @@ static void outbox_failed(DictionaryIterator *it, AppMessageResult reason, void 
   APP_LOG(APP_LOG_LEVEL_WARNING, "outbox failed %d", (int)reason);
 }
 
+static void outbox_sent(DictionaryIterator *it, void *ctx) {
+  if (s_cx_count && !s_cx_timer) s_cx_timer = app_timer_register(20, cx_pump, NULL);
+}
+
 static void hello(void *ctx) { comm_send_event(EVT_HELLO, 0); }
 
 void comm_init(void) {
   app_message_register_inbox_received(inbox);
   app_message_register_outbox_failed(outbox_failed);
+  app_message_register_outbox_sent(outbox_sent);
   uint32_t in = app_message_inbox_size_maximum();
   if (in > 1536) in = 1536;
-  app_message_open(in, 128);
+  app_message_open(in, 560);   // 128 for our events; room for a Companion message passing through
   app_timer_register(800, hello, NULL);
 }

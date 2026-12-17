@@ -14,6 +14,14 @@ enum {
   CMD_NAV = 9,     // nav*: the driving view's next turn, time left, where you are on the picture
   CMD_BUSY = 10,   // busy: 1 while the agent is working on cards (bouncing dots), 0 when done
   CMD_ASK = 11,    // qText/qId/qIcon: the agent's next yes/no question; no qText: done, qSay to show
+  // Billy Companion (an Android app) and this face's phone code can't reach each other on the phone,
+  // so the watch passes cx* messages between them: phone code -> CX_OUT -> watch -> CX_UP (Companion
+  // hears it); Companion -> CX_DOWN -> watch -> CX_IN (the phone code hears it). Each side ignores the
+  // other's. Nothing leaves the phone and watch.
+  CMD_CX_OUT = 40,
+  CMD_CX_DOWN = 41,
+  CMD_CX_UP = 42,
+  CMD_CX_IN = 43,
 };
 
 // Turn-by-turn (as in the author's PebbleMaps; keep in sync with src/pkjs/protocol.js)

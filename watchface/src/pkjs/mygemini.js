@@ -28,6 +28,7 @@
 var stats = require('./stats');
 var net = require('./net');
 var store = require('./store');
+var companion = require('./companion');
 
 var STATE = 'ai.mygemini';
 var LAST = 'ai.mygemini.last';
@@ -130,7 +131,7 @@ function rotate(jar) {
 // Called every beat (once a minute): swap the cookie every 9 minutes so it never goes stale.
 var rotating = false;
 function keepAlive() {
-  if (rotating || !enabled()) return Promise.resolve(false);
+  if (rotating || !cookiesOn()) return Promise.resolve(false);
   var j = jar(), st = state();
   if (!j['__Secure-1PSID'] || st.needsAttention) return Promise.resolve(false);
   if (st.rotatedAt && Date.now() - st.rotatedAt < ROTATE_EVERY) {
@@ -426,10 +427,22 @@ function jar() {
   return st.jar || {};
 }
 
-function enabled() { return !!store.get().myGemini; }
+// The cookie link (settings) is on.
+function cookiesOn() { return !!store.get().myGemini; }
+// Your Gemini account can be asked: through Billy Companion's sign-in on this phone (preferred: no
+// cookies to paste, and it keeps itself signed in), or through cookies pasted in settings.
+function enabled() { return cookiesOn() || companion.gemini(); }
 
 function status() {
-  if (!enabled()) return { state: 'off' };
+  if (companion.gemini()) {
+    var c = companion.status();
+    return { state: 'working', via: 'companion', lastOk: c.lastOk || 0, lastError: c.lastError || '', model: 'Billy Companion', cookies: cookiesOn() };
+  }
+  return cookieStatus();
+}
+
+function cookieStatus() {
+  if (!cookiesOn()) return { state: 'off' };
   var j = jar(), st = state();
   if (!j['__Secure-1PSID']) return { state: 'not_signed_in', lastError: 'Paste your gemini.google.com cookies (needs __Secure-1PSID).' };
   return { state: st.needsAttention ? 'needs_attention' : 'working', lastError: st.lastError || '', lastOk: st.lastOk || 0,
@@ -492,10 +505,22 @@ function once(question, lang, j) {
 // Ask your Gemini account. Resolves {text, images, model}; rejects with a reason to show. The watch
 // shows its "thinking" dots meanwhile.
 // opts.full: no "(Brief answer…)" on the end, for questions that ask for a whole list in their own words.
-function ask(question, opts) { stats.ai(Date.now(), 'account'); return askNow(question, opts || {}); }
+function ask(question, opts) {
+  stats.ai(Date.now(), 'account');
+  opts = opts || {};
+  if (!companion.gemini()) return askNow(question, opts);
+  var prompt = opts.full ? question : question + "\n\n(Brief answer, it's for my smartwatch.)";
+  return companion.ask(prompt).then(function (r) {
+    return { text: plain(r.text), images: [], model: 'Billy Companion', via: 'companion' };
+  }, function (e) {
+    // Companion couldn't: the pasted cookies, if they work, answer instead.
+    if (cookieStatus().state === 'working') return askNow(question, opts);
+    throw e;
+  });
+}
 
 function askNow(question, opts) {
-  var st0 = status();
+  var st0 = cookieStatus();
   if (st0.state === 'off') return Promise.reject(new Error('The Gemini account link is turned off in settings.'));
   if (st0.state !== 'working') return Promise.reject(new Error(NEEDS_SIGN_IN + (st0.lastError ? ' (last problem: ' + st0.lastError + ')' : '')));
   var lang = (typeof navigator !== 'undefined' && navigator.language || 'en').split('-')[0] || 'en';
