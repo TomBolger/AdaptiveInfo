@@ -1390,7 +1390,14 @@ function isFeed(id) { return id >= composer.ID.FEED && id < composer.ID.FEED + 1
 // hour and a half; never more than every 30 minutes otherwise (what's on offer changes with each
 // gather round, about as often). Between plans each render applies the last one
 // to fresh values. No AI key, or the composer off in settings: the rules lay out the screen.
-var PLAN_GAP = 30 * 60000, PLAN_AGE = 90 * 60000;
+var PLAN_AGE = 90 * 60000;
+// AI usage (settings, AI usage: often | normal | light; stored as gatherPace, which also paces
+// Gather): how often the screen is planned again and the words catch up without a reason.
+// More usage: fresher, better-chosen cards sooner, and more AI calls (cost on your key).
+var USAGE_PLAN_MIN = { often: 20, normal: 30, light: 60 }, USAGE_FIT_MIN = { often: 15, normal: 30, light: 60 };
+function usage() { var u = settings().gatherPace; return USAGE_PLAN_MIN[u] ? u : 'normal'; }
+function planGap() { return USAGE_PLAN_MIN[usage()] * 60000; }
+function fitIdle() { return USAGE_FIT_MIN[usage()] * 60000; }
 function planState() { return S.plan2 || (S.plan2 = { plan: null, sig: '', busy: false, lastTry: 0, why: null }); }
 
 function screenNow() {
@@ -1407,9 +1414,9 @@ function screenNow() {
 // for it, in one call, ahead of time. That call goes when the screens change for a reason: a new
 // plan landed, or you asked (new cards, a dismiss, back on your wrist). Between those, the screens
 // rotate on what's written, and a card without its words wears the rules' words; at most every
-// FIT_IDLE a call catches up. A refresh waits for the words a little; a dismiss doesn't (they
+// fitIdle() (AI usage) a call catches up. A refresh waits for the words a little; a dismiss doesn't (they
 // follow, a moment later). A failed call waits FIT_BACKOFF, and tries again if it was due.
-var FIT = 'ai.fit', FIT_GAP = 2 * 60000, FIT_IDLE = 30 * 60000, FIT_BACKOFF = 10 * 60000;
+var FIT = 'ai.fit', FIT_GAP = 2 * 60000, FIT_BACKOFF = 10 * 60000;   // and fitIdle(): AI usage
 function fitCache() { return S.fits || (S.fits = store.getJson(FIT, {}) || {}); }
 function fitScreens(data, layout, nowOnly) {
   var pool = {};
@@ -1456,7 +1463,7 @@ function maybeFit(data, layout) {
   if (hosted) fillPrivate(fitScreens(data, layout, true), data, t);   // the screen going up: every time, it costs nothing
   if (since < FIT_GAP || agent.budgetLeft() <= 5 || agent.paused()) return;
   var due = S.fitDue || S.refreshAsk === 'asked' || S.refreshAsk === 'woke';
-  if (!due && since < FIT_IDLE) return;
+  if (!due && since < fitIdle()) return;
   var screens = fitScreens(data, layout);
   if (hosted) fillPrivate(screens, data, t);   // and the screens to come
   var reqs = fit.needs(screens, fitCache(), data.platform, screenPlan.ref, t);
@@ -1489,7 +1496,7 @@ function maybePlan(data, cands) {
   if (data.ctx === CTX.DRIVE || data.ctx === CTX.SLEEP || !cands.length || st.busy || resting()) return;
   var sig = screenPlan.signature(data.ctx, cands), t = now(), why = st.why, woke = !!st.wake;
   var stale = !st.plan || st.sig !== sig || t - st.plan.at > PLAN_AGE;
-  if (!why && !woke && (!stale || t - st.lastTry < PLAN_GAP)) return;
+  if (!why && !woke && (!stale || t - st.lastTry < planGap())) return;
   if (!why && agent.budgetLeft() <= 5) return;   // leave some for the shake menu
   if (agent.paused()) return;                      // out of credit or rate-limited: the rules lay it out
   st.busy = true;

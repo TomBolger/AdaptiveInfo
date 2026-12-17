@@ -221,8 +221,7 @@ select.pw { max-width: 48%; }
       comes: a delivery today, when to leave for a pickup, an idea for tonight. Between questions the face keeps countdowns, traffic
       and the weather fresh by itself.</p>
     <p class="hint" id="gatherWho"></p>
-    <div class="seg" id="paceSeg"><button data-p="often">Often</button><button data-p="normal">Normal</button><button data-p="light">Light</button></div>
-    <p class="hint" id="paceHint"></p>
+    <p class="hint">How often it asks follows <i>AI usage</i> (AI and models).</p>
     <div class="passes" id="passes"></div>
     <div class="gatherNow"><button id="checkinNow">Check in now</button></div>
     <div id="gatherInfo" class="hint"></div>
@@ -247,6 +246,14 @@ select.pw { max-width: 48%; }
     </div>
     <p class="hint" id="noAgent" style="display:none">Add an AI key under <i>Your keys</i>, or sign in to your Gemini account. Until then the
       face's rules run the screen alone.</p>
+    <div class="stack" id="usageBox">
+      <div class="row"><label>AI usage</label></div>
+      <div class="seg" id="paceSeg"><button data-p="light">Less</button><button data-p="normal">Normal</button><button data-p="often">More</button></div>
+      <p class="hint">More AI use gets more relevant things onto your watch sooner: email, calendar and trips are checked more often and
+        the screen is chosen and worded again more often. Less costs less on your AI key (or your Watch Hub credits). Whatever you
+        pick, new cards, a dismiss and the shake menu still ask your AI at once.</p>
+      <p class="hint" id="paceHint"></p>
+    </div>
     <div class="row"><label for="composer">Your AI scores and words the cards<br><span class="hint">How much each card matters now, and its words at every length. The face's rules lay them out, so a dismissed card's replacement is there at once. Once the screen is laid out, it writes each card again for the exact room it landed in (and for the screens a dismiss would bring), so nothing shows as a bare headline or scrolls. About one call when what's on offer changes, after new cards, or each hour, and a short one for the words. Off: the rules' own scores and words.</span></label><input type="checkbox" id="composer"></div>
     <div class="row"><label for="agentDailyLimit">Max AI calls per day</label><input type="number" id="agentDailyLimit" min="0" max="500"></div>
     <div class="btns"><button class="ghost" id="testAgent">Test the AI</button> <span id="agentStatus" class="hint"></span></div>
@@ -827,9 +834,9 @@ el('modelOther').onchange = function () {
 function hm(ms) { return new Date(ms).toTimeString().slice(0, 5); }
 function secs(ms) { var n = Math.max(0, Math.round(ms / 1000)); return n < 90 ? n + ' s' : Math.round(n / 60) + ' min'; }
 function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase(); }
-var PACE_HINT = { often: 'Email, calendar and trips every 20 minutes, ideas every hour. Most up to date; asks your AI most.',
-  normal: 'Email, calendar and trips every 30 minutes (trips every 10 in the hour before you leave), ideas every 90. They go together, and your key makes one list from all of them.',
-  light: 'Email, calendar and trips every hour, ideas every 3 hours. Easiest on your phone and your AI.' };
+var PACE_HINT = { often: 'More: email, calendar and trips every 20 minutes, ideas every hour; the screen is chosen again every 20 minutes and worded again every 15. Roughly 14 AI calls an hour while you wear the watch.',
+  normal: 'Normal: email, calendar and trips every 30 minutes (trips every 10 in the hour before you leave), ideas every 90; the screen is chosen and worded again every 30 minutes. Roughly 9 AI calls an hour while you wear the watch.',
+  light: 'Less: email, calendar and trips every hour, ideas every 3 hours; the screen is chosen and worded again every hour. News can reach your watch later. Roughly 5 AI calls an hour while you wear the watch.' };
 var checkinPoll = null, watching = false;
 // Gather (knowledge.js): who answers, each question's pace, how the last went, Check in now.
 function renderGather(st) {
@@ -857,7 +864,6 @@ function renderGather(st) {
   });
   el('passes').innerHTML = rows.join('');
   el('passes').style.display = rows.length ? '' : 'none';
-  el('paceSeg').style.display = el('paceHint').style.display = g.source === 'gemini' ? '' : 'none';
   var info = [];
   if (run) info.push('<b>Checking in: ' + esc(run.step) + (run.of > 1 ? ' (' + run.n + ' of ' + run.of + ')' : '') + ', ' + secs(Date.now() - run.since) + '…</b>');
   else if (last && last.at) info.push(last.ok ? '<b style="color:var(--ok)">Check-in at ' + clock(last.at) + ' worked' + (last.saved != null ? ': ' + last.saved + ' things saved' : '') + '.</b>' +

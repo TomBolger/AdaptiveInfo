@@ -42,7 +42,7 @@ var DEFAULTS = {
   geminiModel: '',         // '' = the newest full Flash your key offers (agent.js geminiModel)
   modelsV: 2,              // settings saved before v2 hold the old default, Flash-Lite: see load()
   agentProvider: 'auto',   // auto | mygemini | gemini | claude | openai: who checks in and writes the cards
-  gatherPace: 'normal',    // how often Gather asks (knowledge.js PASSES): often | normal | light
+  gatherPace: 'normal',    // AI usage (settings): often | normal | light. Paces Gather (knowledge.js PASSES), screen plans and wording (index.js)
   claudeKey: '',
   claudeModel: 'claude-opus-5-5',
   openaiKey: '',

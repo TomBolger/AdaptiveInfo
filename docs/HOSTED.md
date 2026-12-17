@@ -146,7 +146,7 @@ the Status log once added). Commands:
       answers go straight to watch in hosted mode; Google OAuth tools off in hosted mode), Pebble Maps
       (Google calls through hub). Tokens from Companion over Bluetooth. Settings UI in each.
 - [x] P5 Companion "Watch Hub" section (Billy `hosted`): sign in, balance, manage account (web link), link apps.
-- [ ] P6 AI usage setting in the face (after the usage check confirms the batching cut).
+- [x] P6 AI usage setting (Less/Normal/More, stored as gatherPace): paces Gather, screen plans (60/30/20 min) and wording catch-up (60/30/15 min).
 - [ ] P7 End-to-end on Tom's phone; docs; ask Tom for: web client ID, Stripe account, keys as secrets.
 
 ## Things Tom must do (collect; ask at the right time, never ask for secret values in chat)
@@ -200,3 +200,6 @@ the Status log once added). Commands:
   localStorage `ai.hub` (absent hub unlinks), 402 CREDITS pause. Face uses
   `:streamGenerateContent?alt=sse` (allowed). npm test 278/278. Lab build hook loosened (59bd4a2).
   Remaining: face maps (Routes/Places/Static) through the hub; Tom's setup list; on-watch test.
+- 2026-12-17 ~23:35Z: Usage check of 82e1b82: ~9 key calls/hour (list 4, fit 3, screen 2) vs ~23 before;
+  gather rounds every ~30 min; cards rotate. ≈10.5k in / 8k out tokens per hour ≈ $0.04/hour at
+  3.8 Flash paid rates (doubles 2027-01-01). P6 built: AI usage setting.
