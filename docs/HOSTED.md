@@ -160,19 +160,19 @@ the Status log once added). Commands:
 
 - 2026-12-17 21:35Z: restore branches pushed in all four repos; relay version recorded; notes written.
   Usage check of the 82e1b82 build scheduled 23:22Z (then P6).
-- 2026-12-17 22:20Z: P2 done. Face 9ddf920 + 54e4036 (keys cxKind=10100 cxId=10101 cxPart=10102
+- 2026-12-17 ~21:45Z: P2 done. Face 9ddf920 + 54e4036 (keys cxKind=10100 cxId=10101 cxPart=10102
   cxOf=10103 cxText=10104; cmd=10000; CMD_CX_OUT 40 / DOWN 41 / UP 42 / IN 43; watch outbox 560).
   Billy `hosted` 7c9dacf: FaceLink.kt, GeminiAccountBridge.ask(timeout, forget) deletes face chats
   (GzXR5e), Share-with-watchface switch (off by default). Billy builds locally:
   `cd companion-android && ANDROID_HOME=/opt/android-sdk bash ./gradlew -q :app:testDebugUnitTest`.
   Billy CI publishes `dev-hosted` prerelease with BillyCompanion-dev.apk on push.
   Hub agent running (service/, not yet committed).
-- 2026-12-17 22:45Z: Pebble Maps `hosted` c99aef9 (from `mirror`): hub link arrives as CMD_MIRROR
+- 2026-12-17 ~21:52Z: Pebble Maps `hosted` c99aef9 (from `mirror`): hub link arrives as CMD_MIRROR
   num 3, text `url\x1ftoken` (empty = unlink), stored in localStorage `hubLink`. With no own key,
   google.js sends to `<hub>/p/{places,routes,maps,tts}/...` with `Authorization: Bearer <token>`, no
   key anywhere; own key wins. 402 CREDITS → "Credits ran out". tests/hub.test.js; npm test 55/55.
   Billy still has to send the HUB link (P4–P5).
-- 2026-12-17 23:05Z: Billy `hosted` 0e8e5da: `hub/Hub.kt` (prefs `billy_hub`; default URL
+- 2026-12-17 ~21:58Z: Billy `hosted` 0e8e5da: `hub/Hub.kt` (prefs `billy_hub`; default URL
   https://watch-hub.tombolger.workers.dev; device tokens for billy/face/maps; signIn via ID token from
   Credential Manager with the web client ID read from GET /v1/config; refreshBalance with the billy
   device token on GET /v1/me; accountLink → POST /v1/web-link; signOut revokes devices). Watch Hub card in
@@ -186,3 +186,5 @@ the Status log once added). Commands:
   hosted could hold private text (short-lived store) — consider clearing history on sign-in.
   Sign-in needs Tom's Web client ID in GOOGLE_CLIENT_IDS (same Google Cloud project as Billy's Android
   client, so Credential Manager can issue it).
+  Follow-up a78dab4: hub sign-in clears Billy's chat history (closes the gap above). Face agent told
+  the final HELLO_BACK hub format and unlink rules.
