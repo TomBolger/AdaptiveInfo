@@ -167,3 +167,8 @@ the Status log once added). Commands:
   `cd companion-android && ANDROID_HOME=/opt/android-sdk bash ./gradlew -q :app:testDebugUnitTest`.
   Billy CI publishes `dev-hosted` prerelease with BillyCompanion-dev.apk on push.
   Hub agent running (service/, not yet committed).
+- 2026-12-17 22:45Z: Pebble Maps `hosted` c99aef9 (from `mirror`): hub link arrives as CMD_MIRROR
+  num 3, text `url\x1ftoken` (empty = unlink), stored in localStorage `hubLink`. With no own key,
+  google.js sends to `<hub>/p/{places,routes,maps,tts}/...` with `Authorization: Bearer <token>`, no
+  key anywhere; own key wins. 402 CREDITS → "Credits ran out". tests/hub.test.js; npm test 55/55.
+  Billy still has to send the HUB link (P4–P5).
