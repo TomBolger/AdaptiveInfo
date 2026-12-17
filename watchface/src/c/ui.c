@@ -1060,10 +1060,10 @@ static const char *num(const char *p, int *v) {
 #define WX_R 15   // the condition discs' radius
 #define HOUR_ROW 28   // an hour's row, standing tall (src/pkjs/measure.js)
 
-// In one row: the next four or five hours across it, each its time over its sky (small) and its
-// temperature. Columns as wide as the narrowest row of the band allows (src/pkjs/measure.js).
+// In one row: the next four or five hours across it, each its sky as big as the row allows with
+// its time under it at the left and its temperature at the right. Columns as wide as the
+// narrowest line of the band allows (src/pkjs/measure.js): five on a round face's middle rows.
 #define HOUR_COL 33
-#define HOUR_R 7
 static void draw_hours_row(GContext *ctx, GRect rc, const Card *c, int n, int top, int bottom, GColor fg, GColor tc) {
   char label[12], spec[24], t[8];
   int16_t l = 0, r = 999;
@@ -1078,21 +1078,37 @@ static void draw_hours_row(GContext *ctx, GRect rc, const Card *c, int n, int to
   if (cols > 5) cols = 5;
   if (cols > n) cols = n;
   if (cols < 1) return;
-  int cw = w / cols, cy = bottom - HOUR_R;
-  GFont f = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  int cw = w / cols;
+  int dy = font_dy(FONT_KEY_GOTHIC_14_BOLD), ty = bottom - font_h(FONT_KEY_GOTHIC_14_BOLD);
+  // The sky fills the row above the words (a pixel into the padding over it); each hour's words
+  // a pixel in from its column's edges, to keep them apart from the next hour's.
+  int R = (bottom - top - font_h(FONT_KEY_GOTHIC_14_BOLD)) / 2, in = cw - 2;
+  if (R > 11) R = 11;
+  // Degrees only if every hour has room for them beside its time.
+  bool deg = true;
+  for (int k = 0; k < cols && deg; k++) {
+    item_at(c->items, k, label, sizeof label, spec, sizeof spec);
+    int temp = 0;
+    num(spec, &temp);
+    snprintf(t, sizeof t, "%d\u00b0", temp);
+    if (strcmp(label, "Now") && text_w(label) + text_w(t) > in) deg = false;
+  }
   for (int k = 0; k < cols; k++) {
     item_at(c->items, k, label, sizeof label, spec, sizeof spec);
     int temp = 0, cond = WX_GENERIC, moon = -1;
     const char *p = num(spec, &temp);
     p = num(p, &cond);
     num(p, &moon);
-    snprintf(t, sizeof t, "%d\u00b0", temp);
-    int x = l + k * cw;
-    text(ctx, label, FONT_KEY_GOTHIC_14_BOLD, GRect(x - 2, top - font_dy(FONT_KEY_GOTHIC_14_BOLD), cw + 4, 18), GTextAlignmentCenter, tc);
-    int tw = graphics_text_layout_get_content_size(t, f, GRect(0, 0, 40, 18), GTextOverflowModeFill, GTextAlignmentLeft).w;
-    int gw = HOUR_R * 2 + 1 + tw, gx = x + (cw - gw) / 2;
-    wx_draw_small(ctx, cond, moon, GPoint(gx + HOUR_R, cy), HOUR_R);
-    text(ctx, t, FONT_KEY_GOTHIC_14_BOLD, GRect(gx + HOUR_R * 2 + 1, cy - 5 - font_dy(FONT_KEY_GOTHIC_14_BOLD), tw + 4, 18), GTextAlignmentLeft, fg);
+    snprintf(t, sizeof t, deg ? "%d\u00b0" : "%d", temp);
+    int x = l + k * cw, tw = text_w(t);
+    wx_draw_small(ctx, cond, moon, GPoint(x + cw / 2, top + R - 1), R);
+    // Too tight for both: the hour loses its a/p, and now goes without saying (the first hour,
+    // its temperature centred).
+    size_t ln = strlen(label);
+    if (text_w(label) + tw > in && ln > 1 && (label[ln - 1] == 'a' || label[ln - 1] == 'p') && label[ln - 2] >= '0' && label[ln - 2] <= '9') label[ln - 1] = 0;
+    bool alone = text_w(label) + tw > in && !strcmp(label, "Now");
+    if (!alone) text(ctx, label, FONT_KEY_GOTHIC_14_BOLD, GRect(x + 1, ty - dy, in, 18), GTextAlignmentLeft, tc);
+    text(ctx, t, FONT_KEY_GOTHIC_14_BOLD, GRect(x + 1, ty - dy, in + 1, 18), alone ? GTextAlignmentCenter : GTextAlignmentRight, fg);
   }
 }
 
