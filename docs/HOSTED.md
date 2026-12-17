@@ -135,16 +135,17 @@ the Status log once added). Commands:
 ## Phases and checklist
 
 - [x] P0 Restore points; this file.
-- [ ] P1 Hub service + website (agent) → review → deploy (D1 create, secrets by Tom) → smoke test.
+- [x] P1 Hub service + website: built (agent), reviewed, deployed to https://watch-hub.tombolger.workers.dev
+      (D1 watch-hub cfccf513-a562-48d9-94a1-d0e817374306, migrated). Inert until Tom sets secrets + GOOGLE_CLIENT_IDS.
 - [x] P2 Gemini over Bluetooth: Billy `FaceLink` + runner; face watch C forwarding; face phone JS
       transport (`companion.js`), auto-detected, falls back to cookies. Tests. Billy debug build compiles.
       (Needs on-watch check by Tom: install face pbw + Billy `dev-hosted` APK, turn on Share with the watchface.)
-- [ ] P3 Private-safe AI: Gemini returns final items with `lines`; plan/fit see labels only in hosted
+- [x] P3 Private-safe AI: Gemini returns final items with `lines`; plan/fit see labels only in hosted
       mode; face fills private cards from `lines`. Tests (no private text in hosted prompts).
-- [ ] P4 Hosted clients: face (AI + maps through hub), Billy (Gemini API through hub; ask_my_gemini
+- [~] P4 Hosted clients (done: Billy, Pebble Maps, face AI; left: face maps calls through hub): face (AI + maps through hub), Billy (Gemini API through hub; ask_my_gemini
       answers go straight to watch in hosted mode; Google OAuth tools off in hosted mode), Pebble Maps
       (Google calls through hub). Tokens from Companion over Bluetooth. Settings UI in each.
-- [ ] P5 Companion "Watch Hub" section: sign in, balance, manage account (web link), link apps.
+- [x] P5 Companion "Watch Hub" section (Billy `hosted`): sign in, balance, manage account (web link), link apps.
 - [ ] P6 AI usage setting in the face (after the usage check confirms the batching cut).
 - [ ] P7 End-to-end on Tom's phone; docs; ask Tom for: web client ID, Stripe account, keys as secrets.
 
@@ -188,3 +189,14 @@ the Status log once added). Commands:
   client, so Credential Manager can issue it).
   Follow-up a78dab4: hub sign-in clears Billy's chat history (closes the gap above). Face agent told
   the final HELLO_BACK hub format and unlink rules.
+- 2026-12-17 ~22:05Z: P1 deployed (version d195154a; Workers Assets upload is blocked by the deploy
+  proxy's header swap, so public/ is bundled into src/site.js: `npm run site`, test keeps it current;
+  `npm run deploy` builds then deploys). Smoke test: pages 200, /v1/config google_client_id null,
+  billing false, proxy 401/404 shapes OK. Hub agent notes: Interactions API allowed only with
+  store:false; models list filtered to priced models; streams metered after the fact (x-hub-cost
+  pending); observability off (URLs carry locations); Stripe webhook = <hub>/stripe/webhook.
+  P3 merged (face 5aa8d87): privacy.js, labels-only composer/fit/talk when hosted, structuring by the
+  user's Gemini account with `lines`, Google API reads off when hosted, hub link from HELLO_BACK in
+  localStorage `ai.hub` (absent hub unlinks), 402 CREDITS pause. Face uses
+  `:streamGenerateContent?alt=sse` (allowed). npm test 278/278. Lab build hook loosened (59bd4a2).
+  Remaining: face maps (Routes/Places/Static) through the hub; Tom's setup list; on-watch test.
