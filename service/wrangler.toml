@@ -1,15 +1,12 @@
-# Watch Hub: one Worker serves the API, the proxy and the website (public/).
+# Watch Hub: one Worker serves the API, the proxy and the website (public/, bundled as src/site.js).
 name = "watch-hub"
 main = "src/worker.js"
 compatibility_date = "2026-12-01"
 account_id = "b1a566f9ab1766b877dc33858e5b4804"
 workers_dev = true
 
-[assets]
-directory = "./public"
-binding = "ASSETS"
-html_handling = "auto-trailing-slash"
-not_found_handling = "none"
+# The website is bundled into the Worker (src/site.js, built from public/ by `npm run site`), not
+# uploaded as Workers Assets: simpler deploys, one artifact.
 
 # Request logs would hold URLs, and map URLs carry locations (geocode latlng, map centers): keep off.
 [observability]
@@ -19,7 +16,7 @@ enabled = false
 binding = "DB"
 database_name = "watch-hub"
 # FILL IN: the id printed by `npx wrangler@4 d1 create watch-hub`
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "cfccf513-a562-48d9-94a1-d0e817374306"
 migrations_dir = "migrations"
 
 [vars]
@@ -28,7 +25,7 @@ GOOGLE_CLIENT_IDS = ""
 # Comma list of Google account `sub` values that may open /admin.
 ADMIN_SUBS = ""
 # The site's public address, no trailing slash, e.g. https://watch-hub.<you>.workers.dev
-PUBLIC_URL = ""
+PUBLIC_URL = "https://watch-hub.tombolger.workers.dev"
 # Limits (strings; read as numbers).
 DAILY_LIMIT_USD = "5"
 DEVICE_RATE_PER_MIN = "120"

@@ -13,11 +13,29 @@ import { fail } from './util.js';
 import * as proxy from './proxy.js';
 import * as api from './api.js';
 import * as billing from './billing.js';
+import * as site from './site.js';
 
 function withCors(res) {
   var h = new Headers(res.headers);
   Object.keys(proxy.CORS).forEach(function (k) { h.set(k, proxy.CORS[k]); });
   return new Response(res.body, { status: res.status, headers: h });
+}
+
+// The website, bundled from public/ (src/site.js): "/" is index.html, "/pricing" is pricing.html.
+function page(req, path) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return fail(405, 'Method not allowed.');
+  var clean = path.replace(/\/+$/, '') || '/index';
+  var file = site.FILES[clean] || site.FILES[clean + '.html'];
+  if (!file || clean.endsWith('.html') && clean !== path) file = null;
+  if (!file) {
+    var nf = new Headers(site.HEADERS);
+    nf.set('content-type', 'text/html; charset=utf-8');
+    return new Response('<!doctype html><title>Not found</title><p>Not found. <a href="/">Home</a></p>', { status: 404, headers: nf });
+  }
+  var h = new Headers(site.HEADERS);
+  h.set('content-type', file.type);
+  h.set('cache-control', /\.(css|js|svg)$/.test(clean) ? 'public, max-age=300' : 'no-cache');
+  return new Response(req.method === 'HEAD' ? null : file.body, { status: 200, headers: h });
 }
 
 export default {
@@ -35,7 +53,7 @@ export default {
         if (req.method === 'POST') return await api.useLink(req, env, m[1]);
       }
       if (env.ASSETS) return env.ASSETS.fetch(req);
-      return fail(404, 'Not found.');
+      return page(req, path);
     } catch (e) {
       console.error('watch-hub error:', e && e.name, e && e.message ? String(e.message).slice(0, 200) : '');
       return fail(500, 'Something went wrong. Try again.');
