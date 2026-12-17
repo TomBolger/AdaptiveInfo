@@ -136,8 +136,9 @@ the Status log once added). Commands:
 
 - [x] P0 Restore points; this file.
 - [ ] P1 Hub service + website (agent) → review → deploy (D1 create, secrets by Tom) → smoke test.
-- [ ] P2 Gemini over Bluetooth: Billy `FaceLink` + runner; face watch C forwarding; face phone JS
+- [x] P2 Gemini over Bluetooth: Billy `FaceLink` + runner; face watch C forwarding; face phone JS
       transport (`companion.js`), auto-detected, falls back to cookies. Tests. Billy debug build compiles.
+      (Needs on-watch check by Tom: install face pbw + Billy `dev-hosted` APK, turn on Share with the watchface.)
 - [ ] P3 Private-safe AI: Gemini returns final items with `lines`; plan/fit see labels only in hosted
       mode; face fills private cards from `lines`. Tests (no private text in hosted prompts).
 - [ ] P4 Hosted clients: face (AI + maps through hub), Billy (Gemini API through hub; ask_my_gemini
@@ -159,3 +160,10 @@ the Status log once added). Commands:
 
 - 2026-12-17 21:35Z: restore branches pushed in all four repos; relay version recorded; notes written.
   Usage check of the 82e1b82 build scheduled 23:22Z (then P6).
+- 2026-12-17 22:20Z: P2 done. Face 9ddf920 + 54e4036 (keys cxKind=10100 cxId=10101 cxPart=10102
+  cxOf=10103 cxText=10104; cmd=10000; CMD_CX_OUT 40 / DOWN 41 / UP 42 / IN 43; watch outbox 560).
+  Billy `hosted` 7c9dacf: FaceLink.kt, GeminiAccountBridge.ask(timeout, forget) deletes face chats
+  (GzXR5e), Share-with-watchface switch (off by default). Billy builds locally:
+  `cd companion-android && ANDROID_HOME=/opt/android-sdk bash ./gradlew -q :app:testDebugUnitTest`.
+  Billy CI publishes `dev-hosted` prerelease with BillyCompanion-dev.apk on push.
+  Hub agent running (service/, not yet committed).
