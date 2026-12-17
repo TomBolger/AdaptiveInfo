@@ -3,10 +3,14 @@
 // Pebble app gives this phone code no way to reach another app on the phone, so messages go through
 // the watch (see CMD_CX_* in src/c/common.h): out as CX_OUT, back as CX_IN. Nothing goes online.
 //
-// Kinds: HELLO (who's there) -> HELLO_BACK {version, gemini, allowed}; ASK {q} -> ACK, then ANSWER
+// Kinds: HELLO (who's there) -> HELLO_BACK {version, gemini, allowed, hub}; ASK {q} -> ACK, then ANSWER
 // {text} or {error}. Text is JSON, cut into parts of at most PART bytes.
+// hub: Companion's Watch Hub link for this face, {url, token}. A hello without it means signed out
+// of Watch Hub (or turned off): the link goes. No hello at all (Companion not there) keeps it. It is
+// kept by agent.js, never here.
 
 var store = require('./store');
+var agent = require('./agent');
 
 var CMD = { OUT: 40, IN: 43 };
 var KIND = { HELLO: 1, HELLO_BACK: 2, ASK: 3, ANSWER: 4, ACK: 5 };
@@ -160,6 +164,7 @@ function onMessage(p) {
     var st = state();
     st.hello = { at: now(), version: String(o.version || '').slice(0, 20), gemini: String(o.gemini || 'off'), allowed: o.allowed === true };
     save(st);
+    agent.setHub(o.hub && typeof o.hub === 'object' ? o.hub : null);
     if (helloTimer) { clearTimeout(helloTimer); helloTimer = null; }
     flushHello();
   } else if (kind === KIND.ANSWER) {

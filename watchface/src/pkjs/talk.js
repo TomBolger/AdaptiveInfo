@@ -15,7 +15,12 @@
 //   screen() → { time, ctx, why, driving, dest, cards:[{n,title,body,rate}], places:[...], next, hidden:[...] }
 //   act(action, cards) → a sentence saying what it did ('' if nothing); cards: what "card 2" means
 //   send(msg)   → a CMD_ASK message to the watch: { qText, qId, qIcon } or { qSay }
+//
+// On Watch Hub's AI (agent.hosted()) the agent sees the screen through privacy.forHub('talk'):
+// private cards as labels, saved places as tokens it answers in (put back here), the calendar as
+// times, and nothing the face knows about you. What you say or dictate goes as you said it.
 var agent = require('./agent');
+var privacy = require('./privacy');
 var chats = require('./chats');
 var notes = require('./notes');
 var ratings = require('./ratings');
@@ -54,6 +59,10 @@ function describe(sc) {
   if (sc.driving && sc.event) lines.push('Already asked: "Going to ' + sc.event.title + '?" (my calendar event at ' + sc.event.location +
     ', ' + sc.event.when + '). I said no, so don\'t ask about it again; ask about where else I might be going.');
   if (sc.hidden && sc.hidden.length) lines.push('Hidden for now: ' + sc.hidden.join(', ') + '.');
+  if (sc.hub) {   // Watch Hub's AI: nothing of what's known about you (notes, profile, past chats)
+    lines.push('Place names here are tokens like P1: use them as they are, in questions and in "go".');
+    return lines.join('\n');
+  }
   var n = notes.prompt().trim();
   if (n) lines.push(n);
   var s = store.get();
@@ -173,10 +182,12 @@ function prepare() {
   var p = { sig: sig, at: Date.now(), used: false, source: 'rules', cards: sc.cards }, rules = withEvent(sc, ruleTree(sc));
   if (!agent.ready()) p.promise = Promise.resolve(rules);
   else {
-    p.promise = deadline(agent.turn(TREE_SYSTEM, [{ role: 'user', parts: [{ text: describe(sc) }] }], [],
+    var hub = agent.hosted() ? privacy.forHub('talk', sc) : null;
+    p.promise = deadline(agent.turn(TREE_SYSTEM, [{ role: 'user', parts: [{ text: describe(hub ? hub.sc : sc) }] }], [],
                                     { quick: true, timeoutMs: 15000, maxTokens: 900, purpose: 'menu' }), TREE_DEADLINE_MS)
       .then(function (c) {
         var obj = agent.extractJson(agent.textOf(c.parts));
+        if (obj && hub) obj = privacy.fromHub('talk', obj, hub.labels);
         if (!obj || !(obj.q || obj.do || obj.say)) throw new Error('no questions in the answer');
         p.source = agent.name();
         return withEvent(sc, clean(obj, 0));
@@ -341,7 +352,12 @@ function toolAction(name, a) {
 function chat(text, opts) {
   opts = opts || {};
   var id = opts.chatId && chats.get(opts.chatId) ? opts.chatId : chats.start(opts.kind || 'chat', '');
+  var hub = agent.ready() && agent.hosted() ? privacy.forHub('talk', env.screen()) : null;
   var history = (chats.get(id) || { msgs: [] }).msgs.filter(function (m) { return m.who !== 'face'; }).slice(-12);
+  // Watch Hub hears its own earlier replies as it wrote them (tokens), never one with names put back
+  // or one from another AI.
+  if (hub) history = history.filter(function (m) { return m.who === 'you' || typeof m.hub === 'string'; })
+    .map(function (m) { return m.who === 'you' ? m : { who: m.who, text: m.hub }; });
   chats.add(id, 'you', text);
   if (!agent.ready()) {
     var none = 'Add a Gemini, Claude or ChatGPT key in settings and I can answer.';
@@ -355,23 +371,31 @@ function chat(text, opts) {
     else contents.push({ role: role, parts: [{ text: m.text }] });
   });
   if (contents[0].role !== 'user') contents.shift();
-  var system = chatSystem(env.screen()), did = [];
+  var system = chatSystem(hub ? hub.sc : env.screen()), did = [], raw = null;
   function step(n) {
     return agent.turn(system, contents, TOOLS, { quick: !!opts.quick, maxTokens: 900, purpose: 'chat' }).then(function (c) {
       contents.push({ role: c.role, parts: c.parts });
       var calls = (c.parts || []).filter(function (p) { return p.functionCall; });
-      if (!calls.length || n >= 4) return agent.textOf(c.parts).trim() || (did.length ? did.join(' ') : 'Done.');
+      if (!calls.length || n >= 4) {
+        var said = agent.textOf(c.parts).trim();
+        if (!hub) return said || (did.length ? did.join(' ') : 'Done.');
+        raw = said || 'Done.';   // kept as the hub wrote it, for the next turn
+        return said ? privacy.fromHub('talk', said, hub.labels) : (did.length ? did.join(' ') : 'Done.');
+      }
       var results = calls.map(function (p) {
-        var fc = p.functionCall, act = toolAction(fc.name, fc.args), r = act ? env.act(act) : '';
+        var fc = p.functionCall, args = hub ? privacy.fromHub('talk', fc.args, hub.labels) : fc.args;
+        var act = toolAction(fc.name, args), r = act ? env.act(act) : '';
         if (r) { did.push(r); chats.add(id, 'face', r); }
-        return { functionResponse: { id: fc.id, name: fc.name, response: { result: r || 'nothing changed' } } };
+        // On Watch Hub only whether it worked goes back: what the face says it did can name private cards.
+        var told = hub && r ? 'done' : r;
+        return { functionResponse: { id: fc.id, name: fc.name, response: { result: told || 'nothing changed' } } };
       });
       contents.push({ role: 'user', parts: results });
       return step(n + 1);
     });
   }
   return step(0).then(function (reply) {
-    chats.add(id, 'agent', reply);
+    chats.add(id, 'agent', reply, raw);
     return { chatId: id, reply: reply };
   }, function (e) {
     var msg = 'I couldn\'t answer: ' + e.message;

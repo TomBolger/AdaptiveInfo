@@ -106,6 +106,8 @@ function signature(ctx, cands) {
 
 function hhmm(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
 
+// On Watch Hub's AI the input comes from privacy.forHub('screen', ...): private candidates as labels
+// (c.hubLabel), input.hub set.
 // input: { now, situation: {ctx, place, moving, weather}, cands, about: [text], likes: [text], dislikes: [text],
 //          likedCards: [text], dislikedCards: [text], previous: [{ref,title,size}], read: [title], dismissed: title|null, fresh: bool }
 function prompt(input) {
@@ -122,7 +124,18 @@ function prompt(input) {
   if (input.likedCards && input.likedCards.length) L.push('Past cards they gave a thumbs up (more like these; preferences only, NOT facts about now): ' + input.likedCards.join('; ') + '.');
   if (input.dislikedCards && input.dislikedCards.length) L.push('Past cards they gave a thumbs down (fewer like these): ' + input.dislikedCards.join('; ') + '.');
   L.push('Candidate cards:');
+  if (input.hub && input.cands.some(function (c) { return c.hubLabel; }))
+    L.push('Cards marked "private" are shown by their kind and time only: score them, write no words for them, and never name or ' +
+           'describe them in a card of your own.');
   input.cands.forEach(function (c) {
+    // A private card on hosted AI (privacy.js): its label only, never its words.
+    if (c.hubLabel) {
+      var h = c.hubLabel;
+      L.push('- ref ' + JSON.stringify(c.key) + ': private ' + h.cat + ' card (usefulness ' + Math.round(c.prio * 10) / 10 + '/10, live' +
+             (c.tier > 1 ? ', read ' + (c.tier - 1) + 'x already: only if little else is left' : '') + (c.kind === KIND.MAP ? ', a map' : '') +
+             (h.when ? ', at ' + h.when : '') + (h.lengths.length ? ', its words come in ' + h.lengths.join(', ') + ' characters' : '') + ')');
+      return;
+    }
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
     L.push('- ref ' + JSON.stringify(ref(c)) + ': ' + trim(words, 200) + ' (' + cats.ofCard(c) + ', usefulness ' + Math.round(c.prio * 10) / 10 + '/10, ' +
            (own(c) ? 'words: yours' : 'live') + (c.tier > 1 ? ', read ' + (c.tier - 1) + 'x already: only if little else is left' : '') + (c.kind === KIND.MAP ? ', a map' : '') + drawsOf(c) +
@@ -260,6 +273,7 @@ function apply(plan, cands, card) {
     var c = card({ id: ID_OWN + k, size: SIZE.S, icon: P.ICON[String(o.icon || 'spark').toUpperCase()] || P.ICON.SPARK, color: P.COLOR.purple,
                    title: o.title, body: o.body || o.line || '', prio: x.score });
     c.rate = 'composer';
+    if (!plan.hub) c.priv = true;   // written by your own AI from everything it was told; Watch Hub's saw labels only
     c.origTitle = o.title;
     c.origPrio = 5;
     c.scored = true;

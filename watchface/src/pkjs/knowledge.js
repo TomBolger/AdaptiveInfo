@@ -57,7 +57,11 @@ function on() { return configured() && relayOn(); }
 // Your Gemini account gathers even with the connector on (it costs nothing); an AI key only when the
 // connector is off or not set up (your assistant gathers then, and a key would pay for the same work).
 // Signed in to Google with an AI key, the phone reads your mail and calendar itself either way.
-function gemini() { return mygemini.enabled() || (google.ready() && agent.ready()) || (!on() && agent.ready()); }
+// On Watch Hub's AI (agent.hosted()) neither: what the phone would tell it, and Gmail read through
+// Google's API, are private (privacy.js), so only your Gemini account gathers then.
+function byKey() { return agent.ready() && !agent.hosted(); }
+function googleOn() { return google.ready() && !agent.hosted(); }
+function gemini() { return mygemini.enabled() || (googleOn() && byKey()) || (!on() && byKey()); }
 // Where the face's knowledge comes from now: 'gemini' (Gather asks on the phone: your Gemini account,
 // or your AI key), 'relay' (your assistant writes to it) or null. With both, the relay is an inbox.
 function source() { return gemini() ? 'gemini' : on() ? 'relay' : null; }
@@ -286,12 +290,13 @@ function everyMin(pass, k, now) {
 // Who answers now: 'gemini' (all passes), 'api' (trips and ideas), or null.
 function asker() {
   if (mygemini.enabled() && mygemini.status().state === 'working') return 'gemini';
-  return agent.ready() ? 'api' : null;
+  return byKey() ? 'api' : null;
 }
 // Email and Calendar need your Gemini account, or your Google sign-in (read straight from Google).
-function passesFor(who) { return PASSES.filter(function (p) { return who === 'gemini' || !p.gemini || (p.google && google.ready()); }); }
-// Who reads a pass: Google's APIs when you're signed in and it's an Email or Calendar pass.
-function viaGoogle(pass) { return !!(pass.google && google.ready()); }
+function passesFor(who) { return PASSES.filter(function (p) { return who === 'gemini' || !p.gemini || (p.google && googleOn()); }); }
+// Who reads a pass: Google's APIs when you're signed in and it's an Email or Calendar pass (never on
+// Watch Hub's AI: what Google's API reads would go to it).
+function viaGoogle(pass) { return !!(pass.google && googleOn()); }
 
 // The passes due now, most overdue first. A pass that failed waits RETRY_MIN before another try; one
 // whose answer is kept (held) goes as soon as it may. Going somewhere else makes trips and ideas due
@@ -328,7 +333,11 @@ function schedule(k, now) {
 }
 
 // The shape of the list. "from"/"until" is when it is worth a glance on my watch, not how long it
-// is true: a trip in February matters the day before, not today.
+// is true: a trip in February matters the day before, not today. On Watch Hub's AI each item also
+// says itself at four lengths ("lines"): the hub never sees an item's words, so the face words its
+// card from these (fit.fromLines).
+var LINES = '"lines":["<the item in at most 16 characters>","<at most 30>","<at most 60>","<at most 120>"],';
+var LINE_MAX = [16, 30, 60, 120];
 var SHAPE = '{"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, bill:electric, trip:school-pickup, ' +
   'idea:recipe-miso-salmon>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
   '"source":"<where it was found: gmail, calendar, tasks, keep, maps, chats, saved info, search>",' +
@@ -338,15 +347,30 @@ var SHAPE = '{"items":[{"about":"<kind:short-name, e.g. package:rei-order, event
   '"leave":"<for a trip: ISO time to leave, or empty>","importance":<1-5>,"icon":"<' + ideas.ICONS.join('|') + '>",' +
   '"place":"<place name exactly as found, or empty>","done":false}],"notes":["<a lasting fact about me, useful for my ' +
   'watch, e.g. I ski at Crystal most winter Saturdays>"]}';
+function shapeOf(lines) {
+  if (!lines) return SHAPE;
+  return SHAPE.replace('"done":false}', LINES + '"done":false}') + ' "lines" is the item said at four lengths for my watch, each ' +
+    'complete on its own, facts only, nothing added.';
+}
 
 // With an API key, your Gemini account is asked in plain words (asking it for strict JSON in the same
 // breath made it answer from memory instead of opening Gmail), and your API model only turns that
 // answer into the list: it adds nothing.
-var STRUCTURE = 'You turn what someone\'s own Gemini assistant found in their Google apps into a list for their ' +
+function structureText(lines) {
+  return 'You turn what someone\'s own Gemini assistant found in their Google apps into a list for their ' +
   'smartwatch. Use only what the text says: never add, guess or complete a name, address, time or number. Drop anything ' +
   'that does not say where it was found, anything already over, and anything that is not about this person. A place to go ' +
   'with a time to leave is a "trip:" item with "leave"; a suggestion for today is an "idea:<topic>" item. Reply with only ' +
-  'this JSON: ' + SHAPE + '. At most 12 items and 5 notes.';
+  'this JSON: ' + shapeOf(lines) + '. At most 12 items and 5 notes.';
+}
+var STRUCTURE = structureText(false);
+
+// The list made from your Gemini account's plain answer: by your key's model, or, on Watch Hub's AI,
+// by your Gemini account itself, so what it found never goes to Watch Hub. Resolves the JSON or null.
+function structure(system, prompt, opts) {
+  if (!agent.hosted()) return agent.ask(system, prompt, opts);
+  return mygemini.ask(system + '\n\n' + prompt, { full: true }).then(function (r) { return extract(r.text); });
+}
 
 // Without your Gemini account: your API model, told what the phone knows, for trips and ideas.
 var API_SYSTEM = 'You help run someone\'s smartwatch face. You know only what you are told about them here (their calendar, ' +
@@ -372,7 +396,7 @@ function question(now, snapshot, have, pass, prose) {
     standing() +
     (prose ? 'Reply as a plain list, one line per thing: what it is, when (date and time), where, and which app or chat you ' +
              'found it in' + (pass.key === 'trips' ? ', and when to leave' : '') + '. At most 12 lines, nothing else.'
-           : 'Reply with only this JSON and nothing else: ' + SHAPE + '. At most 12 items and 5 notes.');
+           : 'Reply with only this JSON and nothing else: ' + shapeOf(agent.hosted()) + '. At most 12 items and 5 notes.');
 }
 
 // Your rules (rules.js), so it doesn't list what you've said not to show. The face takes those out
@@ -440,6 +464,8 @@ function merge(prev, o, now, pass, by) {
                source: 'gemini', by: by || 'Gemini', at: now, pass: pass || '', src: clip(x.source, 30) };
     if (leave && /^trip:/.test(about)) it.leave = leave;
     if (x.icon) it.icon = clip(x.icon, 12).toLowerCase();
+    var lines = linesOf(x.lines);
+    if (lines) it.lines = lines;
     if (/^idea:/.test(about)) ratings.topic(ratings.slug(about.slice(5).split(/[-:]/)[0]), '');
     items[about] = it;
     saved++;
@@ -459,6 +485,18 @@ function merge(prev, o, now, pass, by) {
   notes = newest(notes, function (m) { return m.text; }, 0.55);
   return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now, last: prev.last || {}, failed: prev.failed || {}, inputs: prev.inputs || {} },
            saved: saved, dropped: dropped };
+}
+
+// An item's words at four lengths (LINES): strings only, each cut to its length; null with none.
+function linesOf(v) {
+  if (!Array.isArray(v)) return null;
+  var out = [];
+  v.slice(0, LINE_MAX.length).forEach(function (l, i) {
+    if (typeof l !== 'string') return;
+    l = clip(l, LINE_MAX[i]);
+    if (l) out.push(l);
+  });
+  return out.length ? out : null;
 }
 
 // The same thing found twice (by two passes, under two names) is kept once: the newest telling.
@@ -530,7 +568,7 @@ function googleAsk(pass, now, have, meta) {
     var q = 'It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ').\n' +
             (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep the same "about" for the same thing; mark finished ones "done": true.\n' : '') +
             standing() + '\n' + data;
-    if (agent.ready()) {
+    if (byKey()) {
       gst.step = 'making a list from your ' + (pass.key === 'mail' ? 'mail' : 'calendar and tasks');
       return agent.ask(GOOGLE_SYSTEM, q, { maxTokens: 2500, purpose: 'gather' });
     }
@@ -553,8 +591,9 @@ function runPass(pass, who, now, snapshot, batch) {
     asking = agent.ask(API_SYSTEM, apiQuestion(now, snapshot, kbNow, pass), { search: pass.key === 'life', maxTokens: 2500, purpose: 'gather' });
   } else {
     // Your key makes the list from Gemini's plain answer; with no key, or your key out of credit for
-    // now, Gemini is asked for the list itself.
-    var prose = agent.ready() && !agent.paused(), q = question(now, snapshot, kbNow, pass, prose);
+    // now, Gemini is asked for the list itself. On Watch Hub's AI, Gemini makes the list from its
+    // own plain answer in a second question (structure): the hub isn't asked, out of credit or not.
+    var hosted = agent.hosted(), prose = hosted || (agent.ready() && !agent.paused()), q = question(now, snapshot, kbNow, pass, prose);
     var ask = function () {   // a connection that drops mid-answer gets one more try straight away
       return mygemini.ask(q, { full: true }).catch(function (e) { if (/dropped|too long/.test(e.message)) return mygemini.ask(q, { full: true }); throw e; });
     };
@@ -578,7 +617,7 @@ function runPass(pass, who, now, snapshot, batch) {
       if (batch) return { prose: { pass: pass, text: String(r.text).slice(0, 6000), h: h, seen: seen } };
       store.setJson(GEM_HELD, { pass: pass.key, at: held ? held.at : now, text: String(r.text).slice(0, 6000) });
       gst.step = 'making a list of what Gemini found about ' + pass.name.toLowerCase();
-      return agent.ask(STRUCTURE, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
+      return structure(structureText(hosted), 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
                        String(r.text).slice(0, 6000), { maxTokens: 2500, purpose: 'list' }).then(function (o) {
         if (o) store.setJson(GEM_HELD, null);
         return o;
@@ -626,7 +665,8 @@ function listRound(got, now) {
   gst.step = 'making one list of what Gemini found';
   var one = got.length === 1;
   var body = one ? got[0].text : got.map(function (g) { return '[' + g.pass.key + '] About ' + g.pass.name.toLowerCase() + ':\n' + g.text; }).join('\n\n');
-  return agent.ask(one ? STRUCTURE : STRUCTURE + ROUND, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' + body,
+  var sys = structureText(agent.hosted());
+  return structure(one ? sys : sys + ROUND, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' + body,
                    { maxTokens: Math.min(6000, 2500 + 1200 * (got.length - 1)), purpose: 'list' }).then(function (o) {
     if (!o || !Array.isArray(o.items)) throw new Error('Gemini\'s answers had no list I could read');
     store.setJson(GEM_HELD, null);
@@ -799,5 +839,5 @@ function status() {
 module.exports = {
   _alike: alike, split: split, backgroundLines: backgroundLines, sync: sync, kb: kb, active: active, eventFor: eventFor, newConnector: newConnector, cutOff: cutOff, links: links, connector: connector,
                    forget: forget, retire: retire, onAsk: onAsk, inbox: inbox, poll: function () { return relaySync(null, null, true); }, wipe: wipe, status: status, on: on, source: source, _norm: norm,
-                   _merge: merge, _question: question, PASSES: PASSES, _extract: extract, _shape: shape,
+                   _merge: merge, _question: question, _structureText: structureText, _linesOf: linesOf, PASSES: PASSES, _extract: extract, _shape: shape,
                    duePasses: duePasses, progress: progress, note: note, onChange: onChange, asker: asker, _stuckMs: function (ms) { STUCK_MS = ms; } };

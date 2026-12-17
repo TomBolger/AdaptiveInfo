@@ -43,6 +43,7 @@ var trips = require('./trips');
 var chats = require('./chats');
 var notes = require('./notes');
 var talk = require('./talk');
+var privacy = require('./privacy');
 var gplaces = require('./gplaces');
 var power = require('./power');
 var text = require('./text');
@@ -888,8 +889,10 @@ function screenCards() {
   var cards = [];
   try { cards = JSON.parse(S.lastLayout || '{}').cards || []; } catch (e) {}
   return cards.slice().sort(function (a, b) { return a.row - b.row || a.col - b.col; }).map(function (c, i) {
-    return { n: i + 1, id: c.id, rate: c.rate || null, title: String(c.title || (c.items || '').split('\t')[0] || 'card ' + (i + 1)).slice(0, 40),
-             body: String(c.body || '').slice(0, 100), prio: c.prio, pin: !!c.pin };
+    var x = { n: i + 1, id: c.id, rate: c.rate || null, title: String(c.title || (c.items || '').split('\t')[0] || 'card ' + (i + 1)).slice(0, 40),
+              body: String(c.body || '').slice(0, 100), prio: c.prio, pin: !!c.pin };
+    if (c.priv) { x.priv = true; x.cat = cats.ofCard(c); }   // Watch Hub's AI sees it as a label (privacy.js)
+    return x;
   });
 }
 
@@ -921,6 +924,8 @@ function screen() {
     cards: driving ? [] : screenCards(),
     places: knownPlaces().filter(function (p) { return p.name !== 'unnamed stop'; }).slice(0, driving ? 8 : 4),
     next: ev ? composer.fmt.clock(ev.start, im) + ' ' + ev.title + (ev.location ? ' at ' + ev.location : '') : '',
+    nextAt: ev ? ev.start : null,   // the times alone, for Watch Hub's AI (privacy.js)
+    todayAt: calendar.upcoming(now(), endOfDay - now()).slice(0, 5).map(function (e) { return { start: e.start, end: e.end }; }),
     event: en ? { title: en.title, location: en.location, now: en.start <= now(),
                   when: en.start <= now() ? 'on now' : composer.fmt.clock(en.start, im) } : null,
     today: calendar.upcoming(now(), endOfDay - now()).slice(0, 5).map(function (e) {
@@ -1059,6 +1064,8 @@ talk.init({ screen: screen, act: act, send: sendAsk });
 // Another assistant (Billy) asked the face to change something, through the connector: the face's own
 // assistant handles it like a request typed in settings, in its own conversation, and answers.
 knowledge.onAsk(function (text, by) {
+  // What comes through the relay's inbox is private (privacy.js): never passed to Watch Hub's AI.
+  if (agent.hosted()) return Promise.resolve({ reply: 'The watchface\'s AI is Watch Hub, which never gets requests from your assistants. Ask on the watch or in its settings.', error: 'hosted' });
   return talk.chat(by + ' passed on this request from you: ' + text, { kind: 'assistant' }).then(function (r) { render(); return r; });
 });
 knowledge.onChange(function () { render(); });   // each of Gather's answers shows as it comes
@@ -1427,13 +1434,33 @@ function fitScreens(data, layout, nowOnly) {
   });
   return screens;
 }
+// On Watch Hub's AI a private card is never worded by the AI: its own lines (written by your Gemini)
+// are measured here and the longest that fits is used, at once, with no call (fit.fromLines).
+function fillPrivate(screens, data, t) {
+  var reqs = fit.needs(screens, fitCache(), data.platform, screenPlan.ref, t).filter(function (q) { return q.card.priv; });
+  if (!reqs.length) return;
+  var got = fit.fromLines(reqs, data.platform, t);
+  S.fits = fit.merge(fitCache(), got, t);
+  store.setJson(FIT, S.fits);
+  var onIt = {};
+  try { (JSON.parse(S.lastLayout || '{}').cards || []).forEach(function (c) { onIt[c.id] = true; }); } catch (e) {}
+  var shown = reqs.some(function (q) {
+    return q.spots.some(function (sp) { return !got[sp.key].failed; }) && (screens[0] || []).some(function (c) { return onIt[c.id] && screenPlan.ref(c) === q.ref; });
+  });
+  if (shown) S.refreshAsk = S.refreshAsk || 'fitted';
+  if (reqs.some(function (q) { return q.spots.some(function (sp) { return !got[sp.key].failed; }); })) setTimeout(function () { render(); }, 0);
+}
 function maybeFit(data, layout) {
   if (!data.fitOn || S.fitBusy || !layout.cards || !layout.cards.length || layout.ctx === CTX.DRIVE || resting()) return;
-  var t = now(), since = t - (S.fitTry || 0);
+  var t = now(), since = t - (S.fitTry || 0), hosted = agent.hosted();
+  if (hosted) fillPrivate(fitScreens(data, layout, true), data, t);   // the screen going up: every time, it costs nothing
   if (since < FIT_GAP || agent.budgetLeft() <= 5 || agent.paused()) return;
   var due = S.fitDue || S.refreshAsk === 'asked' || S.refreshAsk === 'woke';
   if (!due && since < FIT_IDLE) return;
-  var reqs = fit.needs(fitScreens(data, layout), fitCache(), data.platform, screenPlan.ref, t);
+  var screens = fitScreens(data, layout);
+  if (hosted) fillPrivate(screens, data, t);   // and the screens to come
+  var reqs = fit.needs(screens, fitCache(), data.platform, screenPlan.ref, t);
+  if (hosted) reqs = privacy.forHub('fit', reqs);   // only public cards go to Watch Hub
   S.fitDue = false;
   if (!reqs.length) return;
   S.fitBusy = true;
@@ -1492,14 +1519,18 @@ function maybePlan(data, cands) {
     read: read.titles(readNow(), t).slice(-15)
   };
   stats.ai(t, 'screen');
+  // On Watch Hub's AI: private cards as labels, nothing known about you (privacy.js).
+  var hub = agent.hosted() ? privacy.forHub('screen', input) : null;
   // The watch's thinking dots only when you're waiting for this screen: you asked for new cards or
   // dismissed one, or there's no plan yet. A routine re-plan happens quietly.
-  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 4000, purpose: 'screen' });
+  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(hub ? hub.input : input), { quick: true, maxTokens: 4000, purpose: 'screen' });
   var first = !st.plan;
   (first ? busy.track(ask) : ask).then(function (json) {
     st.busy = false;
+    if (hub) json = privacy.fromHub('screen', json, hub.labels);
     var plan = screenPlan.clean(json, cands, now(), platform(), input.about.concat([input.situation.weather || '']));
     if (!plan) { log('composer: no usable plan'); if (S.refreshAsk) render(); return; }
+    if (hub) plan.hub = true;   // its own cards were written from labels: nothing private in them
     st.plan = plan;
     st.sig = sig;
     S.fitDue = true;   // the cards it picked get their words, for this screen and the next ones, in one go
@@ -1782,6 +1813,7 @@ function status() {
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
     agent: { id: agent.provider(), provider: agent.name(), using: agent.using(), used: agent.usage(), left: agent.budgetLeft(), paused: agent.paused(), error: S.agentError },
+    hub: agent.hubStatus(),   // linked or not, and its host: never the token
     wear: { resting: wearNow().resting, since: wearNow().since, why: wearNow().why, last: wearNow().last },
     mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
     drive: drive.status(), gather: knowledge.status(),

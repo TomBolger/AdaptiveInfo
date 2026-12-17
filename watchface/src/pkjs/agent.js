@@ -1,4 +1,5 @@
-// The AI agent: your own Gemini, Claude or OpenAI API key (BYO-API). Called when the context changes or content
+// The AI agent: your own Gemini, Claude or OpenAI API key (BYO-API), or, with no key of your own,
+// Watch Hub's Gemini (the hosted service, linked by Billy Companion: provider 'hub'). Called when the context changes or content
 // goes stale, never on every heartbeat. It writes card *content*; it never positions anything.
 var net = require('./net');
 var store = require('./store');
@@ -46,19 +47,24 @@ var PAUSE_KEY = 'ai.agent.pause', BILLING_PAUSE = 60 * 60000, RATE_PAUSE = 3 * 6
 var BILLING = /credits? (are |is )?(depleted|exhausted|used up)|credit balance|billing|insufficient.?quota|exceeded your current quota|payment|prepa(id|yment)|spend(ing)? limit|usage limit/i;
 var RATE = /rate.?limit|RESOURCE_EXHAUSTED|too many requests|HTTP 429|quota/i;
 function hashOf(t) { var h = 0; t = String(t || ''); for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
-function keySig() { var p = provider(); return p ? p + ':' + hashOf(store.get()[KEYS[p]]) : ''; }
+function keySig() {
+  var p = provider();
+  if (p === 'hub') return 'hub:' + hashOf(hubLink().token);   // a new link is asked at once
+  return p ? p + ':' + hashOf(store.get()[KEYS[p]]) : '';
+}
 function paused() {
   var z = store.getJson(PAUSE_KEY, null);
   return z && z.until > Date.now() && z.sig === keySig() ? z : null;
 }
 function notePause(e) {
-  var m = String(e && e.message || ''), billing = BILLING.test(m), ms = billing ? BILLING_PAUSE : RATE.test(m) ? RATE_PAUSE : 0;
+  var m = String(e && e.message || ''), billing = !!(e && e.credits) || BILLING.test(m), ms = billing ? BILLING_PAUSE : RATE.test(m) ? RATE_PAUSE : 0;
   if (!ms) return;
-  store.setJson(PAUSE_KEY, { until: Date.now() + ms, sig: keySig(), billing: billing, why: m.slice(0, 160) });
+  store.setJson(PAUSE_KEY, { until: Date.now() + ms, sig: keySig(), billing: billing, credits: !!(e && e.credits), why: m.slice(0, 160) });
 }
 function unpause() { store.setJson(PAUSE_KEY, null); }
 function pauseError(z) {
   var d = new Date(z.until), hm = d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+  if (z.credits) return new Error(CREDITS_TEXT + ': AI waits until ' + hm + ' (top up at Watch Hub).');
   return new Error((z.billing ? 'AI on your key is paused until ' + hm + ': ' : 'AI on your key waits until ' + hm + ' (rate limit): ') + z.why);
 }
 
@@ -89,15 +95,43 @@ function validate(obj) {
 // ---- Which AI: your own key for Gemini, Claude or ChatGPT (OpenAI). ----
 // agentProvider 'auto' (or a choice whose key is missing) uses the first key you added, in this order.
 var ORDER = ['gemini', 'claude', 'openai'];
-var NAMES = { gemini: 'Gemini', claude: 'Claude', openai: 'ChatGPT' };
+var NAMES = { gemini: 'Gemini', claude: 'Claude', openai: 'ChatGPT', hub: 'Watch Hub' };
 var KEYS = { gemini: 'geminiKey', claude: 'claudeKey', openai: 'openaiKey' };
+
+// ---- Watch Hub: the hosted AI, for people without a key of their own ----
+// Billy Companion signs you in to Watch Hub and hands the face a link (its address and a device
+// token) over the watch. The link lives here, under its own key: never in the settings (they go
+// to the settings page), never in a log. Your own key always wins; with none, Watch Hub answers,
+// and what it gets is public or a label (privacy.js).
+var HUB_KEY = 'ai.hub', CREDITS_TEXT = 'Your Watch Hub credits ran out';
+function hubLink() {
+  var h = store.getJson(HUB_KEY, null);
+  return h && typeof h.url === 'string' && /^https:\/\/[^\s\/]+/.test(h.url) && typeof h.token === 'string' && h.token ? h : null;
+}
+// Companion's hello: {url, token} links (or changes the link); anything else (null, or a link that
+// isn't https with a token) unlinks.
+function setHub(link) {
+  var url = String(link && link.url || '').replace(/\/+$/, ''), token = String(link && link.token || '');
+  if (!/^https:\/\/[^\s\/]+/.test(url) || !token || /\s/.test(token)) { if (store.getJson(HUB_KEY, null)) store.setJson(HUB_KEY, null); return; }
+  var was = hubLink();
+  if (was && was.url === url && was.token === token) return;
+  store.setJson(HUB_KEY, { url: url, token: token, at: Date.now() });
+}
+// For settings: linked or not, and the host only (never the token).
+function hubStatus() {
+  var h = hubLink();
+  return h ? { linked: true, host: h.url.replace(/^https:\/\//, '').split('/')[0], active: provider() === 'hub' } : { linked: false };
+}
 
 function provider() {
   var s = store.get(), want = s.agentProvider;
+  if (want === 'hub' && hubLink()) return 'hub';
   if (want && KEYS[want] && s[KEYS[want]]) return want;
   for (var i = 0; i < ORDER.length; i++) if (s[KEYS[ORDER[i]]]) return ORDER[i];
-  return null;
+  return hubLink() ? 'hub' : null;
 }
+// The AI is Watch Hub's: private things go to it as labels only (privacy.js).
+function hosted() { return provider() === 'hub'; }
 function ready() { return !!provider(); }
 function name() { var p = provider(); return p ? NAMES[p] : null; }
 
@@ -127,7 +161,7 @@ function schema(o) {
 // The Gemini model: yours if you picked one in settings, else the newest full Flash model your key
 // offers (not Lite; a stable release beats a preview of the same version), looked up once a day. Until that list
 // arrives, the last one picked, or Flash-Lite on a first run.
-var GEM_AUTO = 'ai.geminiAuto', FALLBACK_GEMINI = 'gemini-3.1-flash-lite';
+var GEM_AUTO = 'ai.geminiAuto', HUB_AUTO = 'ai.hubAuto', FALLBACK_GEMINI = 'gemini-3.1-flash-lite';
 function pickGemini(list) {
   var best = null;
   (list || []).forEach(function (m) {
@@ -138,24 +172,28 @@ function pickGemini(list) {
   });
   return best ? best.id : null;
 }
-function geminiModel() {
-  var s = store.get();
-  if (s.geminiModel) return String(s.geminiModel).replace(/\s+/g, '');
-  var hit = store.getJson(GEM_AUTO, null);
-  if ((!hit || Date.now() - hit.at > 86400000) && !geminiModel.asking && s.geminiKey) {
-    geminiModel.asking = true;
-    models('gemini').then(function (list) {
+// Watch Hub picks the same way, from the models its proxy lists (kept apart: your key may offer others).
+function geminiModel(hub) {
+  var s = store.get(), who = hub ? 'hub' : 'gemini', at = hub ? HUB_AUTO : GEM_AUTO;
+  if (s.geminiModel && !hub) return String(s.geminiModel).replace(/\s+/g, '');
+  var hit = store.getJson(at, null);
+  var can = hub ? !!hubLink() : !!s.geminiKey;
+  if ((!hit || Date.now() - hit.at > 86400000) && !geminiModel.asking[who] && can) {
+    geminiModel.asking[who] = true;
+    models(who).then(function (list) {
       var id = pickGemini(list);
-      if (id) store.setJson(GEM_AUTO, { at: Date.now(), id: id });
-    }, function () {}).then(function () { geminiModel.asking = false; });
+      if (id) store.setJson(at, { at: Date.now(), id: id });
+    }, function () {}).then(function () { geminiModel.asking[who] = false; });
   }
   return hit && hit.id || FALLBACK_GEMINI;
 }
+geminiModel.asking = {};
 // Which model each part uses now, for settings and the debug build.
 function using() {
   var p = provider(), s = store.get();
   if (!p) return null;
   if (p === 'gemini') return { who: 'Gemini', main: geminiModel(), quick: geminiModel(), picked: !!s.geminiModel };
+  if (p === 'hub') return { who: 'Watch Hub', main: geminiModel(true), quick: geminiModel(true), hosted: true };
   if (p === 'claude') return { who: 'Claude', main: s.claudeModel || 'claude-opus-5-5', quick: s.claudeQuickModel || s.claudeModel || 'claude-opus-5-5' };
   return { who: 'ChatGPT', main: s.openaiModel || 'gpt-6.2-sol', quick: s.openaiQuickModel || s.openaiModel || 'gpt-6.2-sol' };
 }
@@ -212,8 +250,25 @@ function thinkingConfig(model, opts) {
   return tc;
 }
 
-function gemini(system, contents, declarations, opts) {
-  var s = store.get(), model = geminiModel();
+// Where a Gemini call goes: Google with your key, or Watch Hub's proxy with its device token (the
+// same API, the same answers; the hub adds its own key on the way).
+function geminiDirect() {
+  return { who: 'Gemini', base: 'https://generativelanguage.googleapis.com/', headers: { 'x-goog-api-key': store.get().geminiKey }, model: geminiModel() };
+}
+function geminiHub() {
+  var h = hubLink() || { url: '', token: '' };
+  return { who: 'Watch Hub', base: h.url + '/p/gemini/', headers: { Authorization: 'Bearer ' + h.token }, model: geminiModel(true), hub: true };
+}
+
+// Watch Hub out of credit answers 402 in Google's error shape with status CREDITS: AI pauses as
+// for a key out of credit, and says so in its own words.
+function creditsError() { var e = new Error(CREDITS_TEXT); e.credits = true; return e; }
+
+function gemini(system, contents, declarations, opts) { return geminiAt(geminiDirect(), system, contents, declarations, opts); }
+function hub(system, contents, declarations, opts) { return geminiAt(geminiHub(), system, contents, declarations, opts); }
+
+function geminiAt(via, system, contents, declarations, opts) {
+  var model = via.model;
   var body = {
     systemInstruction: { parts: [{ text: system }] },
     // Only what Gemini takes: a turn handed back from an earlier answer also carries `finish`.
@@ -230,22 +285,23 @@ function gemini(system, contents, declarations, opts) {
   if (opts.search) tools.push({ google_search: {} });
   if (declarations && declarations.length) tools.push({ functionDeclarations: declarations });
   if (tools.length) body.tools = tools;
-  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':streamGenerateContent?alt=sse';
+  var url = via.base + 'v1beta/models/' + encodeURIComponent(model) + ':streamGenerateContent?alt=sse';
   if (!opts.uncounted) spend();
-  return net.request('POST', url, { headers: { 'x-goog-api-key': s.geminiKey, 'Content-Type': 'application/json' },
+  return net.request('POST', url, { headers: Object.assign({ 'Content-Type': 'application/json' }, via.headers),
                                     body: JSON.stringify(body), timeoutMs: opts.timeoutMs || 60000, full: true, retry: 1 })
     .then(function (r) {
       if (r.status < 200 || r.status >= 300) {
         var j = null;
         try { j = JSON.parse(r.text); } catch (e) {}
         if (Array.isArray(j)) j = j[0];
+        if (via.hub && r.status === 402 && j && j.error && j.error.status === 'CREDITS') throw creditsError();
         var msg = j && j.error && (j.error.message || j.error.status);
         var tc = body.generationConfig.thinkingConfig;
         if (r.status === 400 && tc && (tc.thinkingLevel || tc.thinkingBudget) && /think/i.test(String(msg || ''))) {
           noLevel[model] = true;   // refused, not billed: once more without it
-          return gemini(system, contents, declarations, Object.assign({}, opts, { uncounted: true }));
+          return geminiAt(via, system, contents, declarations, Object.assign({}, opts, { uncounted: true }));
         }
-        throw new Error('Gemini: ' + (msg ? String(msg).slice(0, 120) : 'HTTP ' + r.status));
+        throw new Error(via.who + ': ' + (msg ? String(msg).slice(0, 120) : 'HTTP ' + r.status));
       }
       var parts = geminiParts(r.text);
       return { role: 'model', parts: parts, finish: parts.finish, usage: parts.usage };
@@ -376,7 +432,7 @@ function openai(system, contents, declarations, opts) {
   });
 }
 
-var IMPL = { gemini: gemini, claude: claude, openai: openai };
+var IMPL = { gemini: gemini, claude: claude, openai: openai, hub: hub };
 
 // One turn with function calling. contents: the conversation so far in Gemini's format
 // ({role:'user'|'model', parts:[{text}|{functionCall:{id,name,args}}|{functionResponse:{id,name,response}}]}).
@@ -437,8 +493,14 @@ function models(who) {
       var j = null;
       try { j = JSON.parse(r.text); } catch (e) {}
       if (r.status >= 200 && r.status < 300 && j) return j;
+      if (who === 'hub' && r.status === 402 && j && j.error && j.error.status === 'CREDITS') throw creditsError();
       throw new Error(NAMES[who] + ': ' + (j && j.error && j.error.message ? String(j.error.message).slice(0, 120) : 'HTTP ' + r.status));
     });
+  };
+  var geminiList = function (j) {
+    return (j.models || []).filter(function (m) {
+      return (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0 && !NOT_CHAT.test(m.name);
+    }).map(function (m) { return { id: String(m.name).replace(/^models\//, ''), name: m.displayName || m.name }; });
   };
   var p;
   if (who === 'claude' && s.claudeKey) {
@@ -451,13 +513,12 @@ function models(who) {
         .sort(function (a, b) { return (b.created || 0) - (a.created || 0); }).map(function (m) { return { id: m.id, name: m.id }; });
     });
   } else if (who === 'gemini' && s.geminiKey) {
-    p = get('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { 'x-goog-api-key': s.geminiKey }).then(function (j) {
-      return (j.models || []).filter(function (m) {
-        return (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0 && !NOT_CHAT.test(m.name);
-      }).map(function (m) { return { id: String(m.name).replace(/^models\//, ''), name: m.displayName || m.name }; });
-    });
+    p = get('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { 'x-goog-api-key': s.geminiKey }).then(geminiList);
+  } else if (who === 'hub' && hubLink()) {
+    var h = hubLink();
+    p = get(h.url + '/p/gemini/v1beta/models?pageSize=200', { Authorization: 'Bearer ' + h.token }).then(geminiList);
   } else return Promise.reject(new Error('no ' + (NAMES[who] || who) + ' key'));
   return p.then(function (list) { modelCache[who] = { at: Date.now(), list: list.slice(0, 60) }; return modelCache[who].list; });
 }
 
-module.exports = { geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, test: test, usage: usage, budgetLeft: budgetLeft, paused: paused, unpause: unpause, validate: validate, extractJson: extractJson };
+module.exports = { hosted: hosted, hubLink: hubLink, setHub: setHub, hubStatus: hubStatus, CREDITS_TEXT: CREDITS_TEXT, geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, test: test, usage: usage, budgetLeft: budgetLeft, paused: paused, unpause: unpause, validate: validate, extractJson: extractJson };

@@ -6,6 +6,7 @@ var P = require('./protocol');
 var packer = require('./pack');
 var composer = require('./composer');
 var fit = require('./fit');
+var privacy = require('./privacy');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
 var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
@@ -339,6 +340,7 @@ function timelineCard(rows, tl, folded, now, twelve) {
     also: (tl.also || []).concat(folded.map(function (x) { return x.rate; })),
     vz: timelineViz(rows, now), events: null, rows: rows.length
   });
+  if (privacy.anyPrivate([tl].concat(folded))) c.priv = true;
   if (rows.length < 2) return c;
   // Shorter timelines: the least useful rows off, one at a time (never the event it counts down to).
   var worth = function (r) { return r.prio + 1; }, total = rows.reduce(function (s, r) { return s + worth(r); }, 0);
@@ -513,6 +515,7 @@ function knowledgeCards(list, joined, now, twelve) {
     c.keyUntil = Math.max(it.until, e ? e.end : 0);
     c.name = e ? e.title : it.title;
     c.when = e ? e.start : it.time || null;   // when it happens: of two cards about one thing, the sooner shows (pack.distinct)
+    if (it.lines) c.lines = it.lines.slice();   // its words at four lengths, written by your Gemini (hosted AI fills from these)
     if (vz) c.vz = vz;
     if (!e && it.time && it.time > now) { c.at = it.time; c.row = it.title; }   // a set time: a row on the timeline
     return c;
@@ -659,6 +662,9 @@ function build(d) {
     feedCards(d.feed, P.CTX_COLOR[d.ctx], null, imp).forEach(function (c) { if (c.prio >= 8) add(c); });
   signalCards(d.signals).forEach(function (c) { if (!urgentOnly || c.prio >= 8 || ratings.pinned(R, c.rate)) add(c); });
   if (d.ctx !== CTX.SLEEP) pinnedExtras(d, cards, upcoming).forEach(add);
+  // Which cards are private (privacy.js): all but the kinds made from public data. Only Watch Hub's
+  // AI cares; it gets labels for these.
+  privacy.mark(cards);
   // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
   var hidden = d.hidden || [];
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });
@@ -706,7 +712,7 @@ function dedupe(cards, events, now) {
   cards.forEach(function (c) {
     if (c.key || c.keys || c.kind === KIND.NAV || c.kind === KIND.MAP) return;
     var e = soon.filter(function (x) { return mentions(c, x); })[0];
-    if (e) { c.key = eventKey(e); if (!c.keyUntil) c.keyUntil = e.end; }
+    if (e) { c.key = eventKey(e); if (!c.keyUntil) c.keyUntil = e.end; c.priv = true; }   // about your calendar now: private
   });
   var taken = {};
   return cards.slice().sort(function (a, b) { return b.prio - a.prio; }).filter(function (c) {
@@ -778,6 +784,7 @@ function mergeRelated(cards) {
       w.prio = Math.min(10, Math.max.apply(null, g.map(function (c) { return c.prio; })) + 0.5);
       if (g.some(function (c) { return c.pin; })) { w.pin = true; w.prio = Math.max(w.prio, 10.5); }
       if (g.some(function (c) { return c.planned; })) w.planned = true;
+      if (privacy.anyPrivate(g)) w.priv = true;   // it now says what a private card said
       w.also = others.map(function (c) { return c.rate; });
       return w;
     }
@@ -790,6 +797,7 @@ function mergeRelated(cards) {
     lead.size = n <= 70 ? SIZE.M : SIZE.L;
     lead.fallback = SIZE.S;
     lead.also = rest.map(function (c) { return c.rate; });
+    if (privacy.anyPrivate(g)) lead.priv = true;
     return lead;
   });
 }

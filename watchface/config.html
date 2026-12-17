@@ -238,6 +238,7 @@ select.pw { max-width: 48%; }
 <details class="sec" id="sec_ai">
   <summary><span class="ico" style="background:#5856d6">🧠</span><span class="t">AI and models<small>Who scores the cards and chats with you</small></span><span class="badge" id="b_ai"></span></summary>
   <div class="body">
+    <p class="hint" id="hubLine" style="display:none"></p>
     <div class="stack" id="whoBox">
       <div class="row"><label for="agentProvider">Who</label><select id="agentProvider"></select></div>
       <p class="hint" id="whoHint"></p>
@@ -654,7 +655,9 @@ function render(st) {
     ? '<b>Watch resting</b> since ' + new Date(st.wear.since).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' (' + esc(st.wear.why) +
       '): your AI rests too. Wearing it again starts one check-in and new cards.'
     : 'Watch: in use' + (st.wear.last && st.wear.last.plugged ? ' (on the charger)' : '') + '.');
-  if (st.agent.paused) lines.push('<b>AI on your key is paused</b> until ' + new Date(st.agent.paused.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+  if (st.agent.paused && st.agent.paused.credits) lines.push('<b>Your Watch Hub credits ran out</b>: AI waits until ' +
+    new Date(st.agent.paused.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '. Top up at Watch Hub (Billy Companion).');
+  else if (st.agent.paused) lines.push('<b>AI on your key is paused</b> until ' + new Date(st.agent.paused.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
     ' (' + esc(st.agent.paused.why) + ')' + (st.agent.paused.billing ? '. It tries again then; once you have added credit, saving your key again starts it at once.' : '.'));
   el('now').innerHTML = lines.join('<br>');
   renderGem(st);
@@ -665,6 +668,15 @@ function render(st) {
   renderBadges(st);
   renderTesla(st.tesla);
   el('agentStatus').textContent = st.agent.error ? st.agent.error : (st.agent.used ? 'OK' + (st.agent.provider ? ' (' + st.agent.provider + ')' : '') : '');
+  renderHub(st);
+}
+// Watch Hub, the hosted AI, linked by Billy Companion: one line while it answers (the link itself
+// never comes to this page).
+function renderHub(st) {
+  var h = st.hub || {}, t = h.linked ? (h.active ? 'AI hosted by Watch Hub through Billy Companion' :
+    'Watch Hub is linked through Billy Companion; your own key answers while you have one.') : '';
+  el('hubLine').textContent = t;
+  el('hubLine').style.display = t ? '' : 'none';
 }
 
 FIELDS.forEach(function (f) {
@@ -739,10 +751,11 @@ Array.prototype.forEach.call(document.querySelectorAll('select.pw'), function (s
 });
 
 // ---- the agent: who checks in, with which model, how often ------------------------------
-var WHO = [['mygemini', 'Your Gemini account (signed in)'], ['claude', 'Claude (Anthropic)'], ['openai', 'ChatGPT (OpenAI)'], ['gemini', 'Gemini API (Google)']];
+var WHO = [['mygemini', 'Your Gemini account (signed in)'], ['claude', 'Claude (Anthropic)'], ['openai', 'ChatGPT (OpenAI)'], ['gemini', 'Gemini API (Google)'], ['hub', 'Watch Hub (hosted)']];
 var MODEL_FIELD = { claude: 'claudeModel', openai: 'openaiModel', gemini: 'geminiModel' };
 function available(s, st) {
-  return { mygemini: !!(s.myGemini && st.myGeminiCookieSet) || !!(st.myGemini && st.myGemini.via === 'companion'), claude: !!s.claudeKey, openai: !!s.openaiKey, gemini: !!s.geminiKey };
+  return { mygemini: !!(s.myGemini && st.myGeminiCookieSet) || !!(st.myGemini && st.myGemini.via === 'companion'), claude: !!s.claudeKey, openai: !!s.openaiKey, gemini: !!s.geminiKey,
+           hub: !!(st.hub && st.hub.linked) };
 }
 // The choices appear once you have a key or a session for them; Automatic is always there.
 function renderAgent(st) {
@@ -825,7 +838,8 @@ function renderGather(st) {
   Array.prototype.forEach.call(el('paceSeg').children, function (b) { b.className = b.getAttribute('data-p') === pace ? 'sel' : ''; });
   el('paceHint').textContent = PACE_HINT[pace] || '';
   var who = g.source === 'relay' ? 'Your assistant writes here through the connector, on its own schedule.' :
-    g.asker === 'gemini' ? 'Asking your Gemini account' + (st.agent.provider ? '; ' + st.agent.provider + ' turns its answers into a list.' : '.') :
+    g.asker === 'gemini' ? 'Asking your Gemini account' + (st.agent.id === 'hub' ? '; it makes the list too, so Watch Hub never sees what it found.' :
+      st.agent.provider ? '; ' + st.agent.provider + ' turns its answers into a list.' : '.') :
     g.asker === 'api' && g.google && g.google.state === 'signed_in' ? 'Reading your Gmail, Calendar and Tasks from Google; ' + (st.agent.provider || 'your AI key') + ' makes the list, and does trips and ideas from what the phone knows.' :
     g.asker === 'api' ? 'Asking ' + (st.agent.provider || 'your AI key') + ': it knows only what the phone tells it, so only trips and ideas. Sign in to Google (Your Google account) for email and calendar.' :
     'No AI to ask yet: sign in to your Gemini account (below) or add a key.';

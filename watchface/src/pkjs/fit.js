@@ -57,6 +57,9 @@ function needs(screens, cache, platform, ref, now) {
       var title = c.title;
       q = bySize[r + '|' + n.z] = { id: out.length + 1, ref: r, z: n.z, spots: [spot], room: n.room,
             card: { kind: c.kind, vz: c.vz, title: title, body: c.body, line: c.line || '' } };
+      // A private card (privacy.js) and its own words at several lengths: on Watch Hub's AI it is
+      // worded here, from those (fromLines), never by the AI.
+      if (c.priv) { q.card.priv = true; q.card.lines = Array.isArray(c.lines) ? c.lines.slice() : []; }
       out.push(q);
     });
   });
@@ -117,6 +120,33 @@ function clean(json, reqs, platform, now, madeUp, factsOf) {
   return out;
 }
 
+// Words for private cards, on the phone: of the card's own lines (written by your Gemini at about
+// 16, 30, 60 and 120 characters), the longest that reads whole at each spot, under the card's own
+// title, or as its title where the title has no room with words under it. Cache entries as clean()
+// makes them; a spot none fits is marked failed (tried again later, like an AI that couldn't).
+function fromLines(reqs, platform, now) {
+  var out = {};
+  reqs.forEach(function (q) {
+    var title = String(q.card.title || ''), same = title.replace(/\s+/g, ' ').trim().toLowerCase();
+    var lines = (q.card.lines || []).filter(function (l) { return typeof l === 'string'; })
+      .map(function (l) { return l.replace(/\s+/g, ' ').trim(); })
+      .filter(function (l) { return l && l.toLowerCase() !== same; })
+      .sort(function (a, b) { return b.length - a.length; });
+    q.spots.forEach(function (sp) {
+      var e = { at: now, failed: true };
+      function whole(d) {
+        var m = measure.card(Object.assign({ kind: q.card.kind, vz: q.card.vz, items: '' }, d), q.z, sp.col, sp.row, platform);
+        return m.shown >= packer.FIT_OK && m.lost.length === 0;
+      }
+      var i;
+      for (i = 0; i < lines.length && e.failed; i++) if (whole({ title: title, body: lines[i] })) e = { at: now, title: '', body: lines[i] };
+      for (i = 0; i < lines.length && e.failed; i++) if (whole({ title: lines[i], body: '' })) e = { at: now, title: lines[i], body: '' };
+      out[sp.key] = e;
+    });
+  });
+  return out;
+}
+
 // Kept: the newest, at most MAX_KEEP, none older than KEEP_MS.
 function merge(cache, add, now) {
   var all = Object.assign({}, cache || {}, add || {});
@@ -127,4 +157,4 @@ function merge(cache, add, now) {
   return out;
 }
 
-module.exports = { forCard: forCard, needs: needs, system: system, prompt: prompt, clean: clean, merge: merge, cacheKey: cacheKey };
+module.exports = { fromLines: fromLines, forCard: forCard, needs: needs, system: system, prompt: prompt, clean: clean, merge: merge, cacheKey: cacheKey };

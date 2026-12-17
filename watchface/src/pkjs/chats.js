@@ -18,10 +18,14 @@ function start(kind, title) {
 
 function get(id) { return all().filter(function (c) { return c.id === id; })[0] || null; }
 
-function add(id, who, text) {
+// hub: an answer from Watch Hub's AI as it wrote it (place tokens, no names put back): what it hears
+// again on the next turn (talk.js).
+function add(id, who, text, hub) {
   var list = all(), c = list.filter(function (x) { return x.id === id; })[0];
   if (!c) return;
-  c.msgs.push({ who: who, text: String(text).slice(0, 2000), at: Date.now() });
+  var m = { who: who, text: String(text).slice(0, 2000), at: Date.now() };
+  if (typeof hub === 'string') m.hub = hub.slice(0, 2000);
+  c.msgs.push(m);
   if (c.msgs.length > MAX_MSGS) c.msgs.shift();
   c.at = Date.now();
   if (!c.title && who === 'you') c.title = String(text).slice(0, 60);
