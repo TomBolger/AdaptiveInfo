@@ -280,8 +280,12 @@ select.pw { max-width: 48%; }
   <div class="body">
     <div class="row"><label for="myGemini">Use my Gemini account</label><input type="checkbox" id="myGemini"></div>
     <p class="hint" id="gemState">—</p>
+    <p class="hint" id="gemCompanion"></p>
     <p class="hint">Your Gemini account knows what an API key can't: saved info, past chats, Gmail, Calendar, Keep and the places
-      saved in Google Maps. Without a companion app the face can't show Google's sign-in, so it uses your gemini.google.com session cookies.</p>
+      saved in Google Maps. Easiest on Android: sign in to Gemini in <b>Billy Companion</b> and turn on <i>Share with the watchface</i>
+      there. The face then asks your Gemini through Billy, over Bluetooth through your watch: no cookies to copy, and nothing goes
+      to any server but Google's. Without Billy Companion the face can't show Google's sign-in, so it uses your gemini.google.com
+      session cookies (below).</p>
     <details class="sub">
       <summary>How to sign in</summary>
       <ol class="hint">
@@ -738,7 +742,7 @@ Array.prototype.forEach.call(document.querySelectorAll('select.pw'), function (s
 var WHO = [['mygemini', 'Your Gemini account (signed in)'], ['claude', 'Claude (Anthropic)'], ['openai', 'ChatGPT (OpenAI)'], ['gemini', 'Gemini API (Google)']];
 var MODEL_FIELD = { claude: 'claudeModel', openai: 'openaiModel', gemini: 'geminiModel' };
 function available(s, st) {
-  return { mygemini: !!(s.myGemini && st.myGeminiCookieSet), claude: !!s.claudeKey, openai: !!s.openaiKey, gemini: !!s.geminiKey };
+  return { mygemini: !!(s.myGemini && st.myGeminiCookieSet) || !!(st.myGemini && st.myGemini.via === 'companion'), claude: !!s.claudeKey, openai: !!s.openaiKey, gemini: !!s.geminiKey };
 }
 // The choices appear once you have a key or a session for them; Automatic is always there.
 function renderAgent(st) {
@@ -1248,9 +1252,14 @@ el('googleOut').onclick = function () {
 // ---- Gemini account link --------------------------------------------------------------
 var GEM_STATES = { off: 'Off', not_signed_in: 'Not signed in', working: 'Linked', needs_attention: 'Needs attention' };
 function renderGem(st) {
-  var g = st.myGemini || { state: 'off' };
+  var g = st.myGemini || { state: 'off' }, c = st.companion || { state: 'absent' };
   var t = GEM_STATES[g.state] || g.state;
-  if (g.state === 'working' && g.lastOk) t += ' · last answer ' + new Date(g.lastOk).toLocaleTimeString().slice(0, 5) + ' · model ' + (g.model || 'default');
+  if (g.via === 'companion') t = 'Linked through Billy Companion' + (g.cookies ? ' (your pasted cookies answer if Billy can\'t)' : '');
+  el('gemCompanion').textContent =
+    c.state === 'not_allowed' ? 'Billy Companion is on this phone: turn on "Share with the watchface" in its Your Gemini account card to use its sign-in instead of cookies.' :
+    c.state === 'not_signed_in' || c.state === 'needs_attention' ? 'Billy Companion is on this phone, but its Gemini sign-in needs you: open Billy Companion, Your Gemini account.' :
+    c.state === 'off' ? 'Billy Companion is on this phone with its Gemini link turned off.' : '';
+  if (g.state === 'working' && g.lastOk) t += ' · last answer ' + new Date(g.lastOk).toLocaleTimeString().slice(0, 5) + (g.via === 'companion' ? '' : ' · model ' + (g.model || 'default'));
   if (g.state === 'working' && g.keptAlive) t += ' · sign-in refreshed ' + new Date(g.keptAlive).toLocaleTimeString().slice(0, 5);
   if (g.state === 'working' && g.chats === 'delete') t += ' · ' + (g.deleted || 0) + ' chats deleted' + (g.toDelete ? ', ' + g.toDelete + ' waiting' : '') + (g.deleteError ? ' (' + g.deleteError + ')' : '');
   if (g.lastError) t += ' · ' + g.lastError;

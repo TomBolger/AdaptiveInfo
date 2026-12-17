@@ -1773,7 +1773,7 @@ function status() {
   var shown = JSON.parse(JSON.stringify(s));
   shown.myGeminiCookies = '';   // the sign-in never goes back to the page
   return {
-    settings: shown, power: power.resolve(s), usage: { hour: stats.summary(now(), 1), day: stats.summary(now(), 24) }, profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardCats: cardCats(), history: history.forSettings(15), platform: platform(), tesla: teslaStatus(),
+    settings: shown, power: power.resolve(s), usage: { hour: stats.summary(now(), 1), day: stats.summary(now(), 24) }, profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), companion: companion.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardCats: cardCats(), history: history.forSettings(15), platform: platform(), tesla: teslaStatus(),
     ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
     speed: S.speed, cadence: S.cadence, steps: S.steps,
