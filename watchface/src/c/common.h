@@ -326,3 +326,5 @@ void comm_tick(void);   // each minute: a heartbeat when one is due
 void comm_send_event(int evt, int arg);
 void comm_send_area(int rect, int frame);
 void comm_send_voice(const char *text);
+void comm_note_use(bool light);   // the backlight came on (true) or a shake (false)
+void comm_note_unplug(void);

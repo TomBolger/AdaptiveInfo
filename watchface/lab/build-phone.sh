@@ -28,6 +28,7 @@ diag = ("{ ctx: P.CTX_NAMES[S.decision.ctx], source: knowledge.source && knowled
         "using: agent.using(), shown: S.shown ? { at: S.shown.at, ctx: S.shown.ctx, keys: S.shown.keys } : null, refreshAsk: S.refreshAsk || null, "
 "tesla: (function (t, L) { return { st: { signedIn: t.signedIn, error: t.error, noLocation: t.noLocation, lastRead: t.lastRead, route: t.route }, at: L && L.at, drive: L && L.d && L.d.drive && { shift: L.d.drive.shift, speed: L.d.drive.speed, dest: L.d.drive.dest, hasDest: L.d.drive.destLat != null, hasPos: L.d.drive.lat != null } }; })(require('./tesla').status(), require('./tesla').last && require('./tesla').last()), drive: drive.status(), driveTo: S.driveTo ? { name: S.driveTo.name, from: S.driveTo.from } : null, "
 "usage: { hour: require('./stats').summary(Date.now(), 1), day: require('./stats').summary(Date.now(), 24) }, "
+"wear: { st: S.wear, log: store.getJson('ai.wear.log', []) }, "
         "collector: (function (k) { return { source: k.source, asker: k.asker, error: k.error || null, lastSync: k.lastSync, syncs: k.syncs, passes: k.passes, progress: k.progress, "
         "items: (k.items || []).map(function (it) { return { about: it.about, title: it.title, from: it.from, until: it.until, time: it.time || null, leave: it.leave || null, src: it.src || it.source, pass: it.pass }; }), "
         "notes: (k.notes || []).map(function (n) { return n.text; }) }; })(knowledge.status()) }")

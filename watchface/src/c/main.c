@@ -3,7 +3,12 @@
 State g;
 static Window *s_window;
 
-static void battery(BatteryChargeState s) { ui_dirty(); }
+static bool s_plugged;
+static void battery(BatteryChargeState s) {
+  if (s_plugged && !s.is_plugged) comm_note_unplug();
+  s_plugged = s.is_plugged;
+  ui_dirty();
+}
 
 #define SETTINGS_KEY 2   // key 1 held the first release's smaller settings
 
@@ -11,6 +16,7 @@ void settings_save(void) { persist_write_data(SETTINGS_KEY, &g.cfg, sizeof g.cfg
 
 static void connection(bool connected) {
   if (!connected && g.cfg.bt_vibe && !quiet_time_is_active()) vibes_double_pulse();
+  if (connected) comm_send_heartbeat();   // back in touch: the phone hears at once how you've been
   ui_dirty();
 }
 
@@ -39,6 +45,7 @@ static void init(void) {
   ui_load_screen();   // the screen you left, at once
   menu_init();
   comm_init();
+  s_plugged = battery_state_service_peek().is_plugged;
   battery_state_service_subscribe(battery);
   connection_service_subscribe((ConnectionHandlers){ .pebble_app_connection_handler = connection });
 }

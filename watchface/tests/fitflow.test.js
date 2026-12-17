@@ -96,3 +96,38 @@ test('a failed call waits ten minutes; the screens a dismiss would bring alone w
     assert.strictEqual(asked.length, before + 1, 'and are worded fifteen minutes on');
   } finally { agent.ask = keep; Date.now = realNow; idx._S.fitBusy = false; }
 });
+
+test('a resting watch asks nothing of your AI; worn again, the new plan goes up through the 5-minute lock', async () => {
+  const wear = require('../src/pkjs/wear');
+  const keep = agent.ask;
+  const calls = [];
+  agent.ask = (system) => { calls.push(system === fit.system() ? 'fit' : 'plan'); return Promise.resolve(null); };
+  try {
+    const w = idx._wearNow();
+    Object.assign(w, wear.fresh(Date.now()), { resting: true, since: Date.now() - 3 * 3600000, why: 'on the charger' });
+    idx._S.fits = {}; idx._S.fitTry = 0; idx._S.fitBusy = false;
+    const d = Object.assign(data(), { fitCache: {} });
+    const layout = C.arrange(d, C.build(d));
+    idx._maybeFit(d, layout);
+    idx._maybePlan(d, C.build(d));
+    assert.deepEqual(calls, [], 'nothing while resting');
+    const ch = wear.used(w, Date.now(), 'in use');
+    assert.ok(ch.full);
+    idx._planState().wake = true;
+    idx._planState().plan = { at: Date.now(), cards: [] };
+    idx._planState().sig = 'x'; idx._planState().lastTry = Date.now();
+    idx._maybePlan(d, C.build(d));
+    assert.deepEqual(calls, ['plan'], 'a new plan at once, whatever its age');
+    // The screen went up a minute ago; the wake's refresh still goes up.
+    const keepShown = [idx._S.lastLayout, idx._S.shown];
+    idx._S.lastLayout = JSON.stringify({ cards: [] });
+    idx._S.shown = { at: Date.now() - 60000, ctx: layout.ctx, sig: '', keys: [] };
+    idx._planState().busy = false; idx._S.fitBusy = false;
+    idx._S.refreshAsk = 'fitted';
+    assert.strictEqual(idx._refreshWhy(layout, d, false), 'locked', 'anything else waits out the lock');
+    idx._S.refreshAsk = 'woke';
+    assert.strictEqual(idx._refreshWhy(layout, d, false), 'woke');
+    clearTimeout(idx._S.lockTimer);
+    [idx._S.lastLayout, idx._S.shown] = keepShown;
+  } finally { agent.ask = keep; idx._S.refreshAsk = null; }
+});

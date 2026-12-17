@@ -236,7 +236,11 @@
       "imgFmt",
       "driveOff",
       "scrollEvery",
-      "imgLen"
+      "imgLen",
+      "use",
+      "vmc",
+      "turns",
+      "rest"
     ],
     "resources": {
       "media": [

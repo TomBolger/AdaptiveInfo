@@ -50,6 +50,7 @@ var tesla = require('./tesla');
 var read = require('./read');
 var viz = require('./viz');
 var life = require('./life');
+var wear = require('./wear');
 
 var CTX = P.CTX;
 
@@ -64,6 +65,7 @@ var S = {
   venues: [], venueCheckPos: null,
   run: null, route: null, routeTried: false,
   agentError: null,
+  wear: null,   // wear.js: on your wrist and in use, or resting (kept across restarts)
   trip: null,
   lastLayout: '', lastHb: 0, lastMap: '', lastAlts: '', lastRail: '', lastImg: '', picError: null,
   dismissed: null,          // { ctx, ids }: cards you dismissed stay away until there's a new reason
@@ -191,6 +193,7 @@ function sendAlts(names, force) {
 // asleep, every 10. Steps on the watch
 // bring it back to every minute by themselves, so walking off is never missed.
 function hbEvery() {
+  if (wearNow().resting && !settings().demo) return 15;   // the watch itself says the moment you pick it up
   if (settings().demo || moving() || drive.active() || S.cadence > 20 || leavingSoon()) return 1;
   if (S.trip && S.trip.leave && S.trip.leave - now() < 45 * 60000 && now() - S.trip.leave < 30 * 60000) return 1;
   if (calendar.upcoming(now(), 30 * 60000).some(function (e) { return e.start > now() - 5 * 60000; })) return 1;
@@ -203,11 +206,41 @@ function hbEvery() {
 }
 
 function sendHb(force) {
-  var v = hbEvery();
-  if (!force && v === S.lastHb) return;
+  var v = hbEvery(), r = wearNow().resting ? 1 : 0;
+  if (!force && v === S.lastHb && r === S.lastRest) return;
   S.lastHb = v;
-  sender.send({ cmd: 0, hbEvery: v }, 'hb');
+  S.lastRest = r;
+  sender.send({ cmd: 0, hbEvery: v, rest: r }, 'hb');
 }
+
+// ---- wearing it (wear.js) ------------------------------------------------------------------
+// Resting (on the charger, off your wrist, out of touch, unused): your AI is left alone. Back on your
+// wrist after a while: one check-in (every Gather pass that's due), then a new screen plan, up at once.
+var WEAR = 'ai.wear', WEAR_LOG = 'ai.wear.log';
+function wearNow() { return S.wear || (S.wear = store.getJson(WEAR, null) || wear.fresh(now())); }
+function wearLog(entry) {
+  var l = store.getJson(WEAR_LOG, []) || [];
+  l.push(entry);
+  store.setJson(WEAR_LOG, l.slice(-80));
+}
+function onWear(ch, from) {
+  store.setJson(WEAR, wearNow());
+  if (!ch) return;
+  var w = wearNow();
+  if (ch.rest) {
+    log('wear: resting (' + ch.rest + '): your AI rests too');
+    wearLog({ at: now(), rest: ch.rest, sig: w.last });
+    sendHb(true);
+    return;
+  }
+  log('wear: ' + ch.wake + ' after ' + Math.round(ch.rested / 60000) + ' min' + (ch.full ? ': one check-in and new cards' : ''));
+  wearLog({ at: now(), wake: ch.wake, rested: ch.rested, full: ch.full, sig: from === 'hb' ? w.last : null });
+  sendHb(true);
+  if (!ch.full) return;
+  S.wakeFull = true;
+  if (from !== 'hello') beat(from === 'hb' ? true : 'quick');   // the face opening beats by itself
+}
+function resting() { return !settings().demo && wearNow().resting; }
 
 // ---- signals -----------------------------------------------------------------------------
 function moving() {
@@ -313,6 +346,12 @@ function decide() {
     ski: S.ski, venue: S.venues, dwellMin: dwellMin(), enabled: s.contexts,
     avgSpeed: avgSpeed(), carDriving: tesla.inDrive(S.pos, now())
   };
+  // Health's sleep tracking guesses from stillness at night. You've touched the watch in the last
+  // half hour (the backlight, a shake, steps, the menu): you're awake, and the cards stay.
+  if (wear.awake(wearNow(), now())) {
+    sig.act = (sig.act || 0) & ~(context.ACT_SLEEP | 2);
+    sig.awake = true;
+  }
   // Just arrived where the driving view was taking you: no driving view while you park and get
   // out, until you've moved off (300 m) or a quarter of an hour has gone.
   var hold = S.arrived;
@@ -1214,15 +1253,17 @@ function refreshWhy(layout, data, force) {
   // radio less. Only what you do (a dismiss, new cards, the shake menu, settings) changes it sooner,
   // and the driving view coming or going. Its numbers still move (between()).
   var since0 = t - (sh.at || 0);
-  if (force !== true && why !== 'first' && why !== 'retry' && S.lastLayout && sh.ctx !== CTX.DRIVE && since0 < LOCK_MS) {
+  // Nor does the sleep screen (no cards) hold you to it once you're up.
+  if (force !== true && why !== 'first' && why !== 'retry' && why !== 'woke' && S.lastLayout && sh.ctx !== CTX.DRIVE && sh.ctx !== CTX.SLEEP && since0 < LOCK_MS) {
     clearTimeout(S.lockTimer);
     S.lockTimer = setTimeout(function () { S.lockTimer = null; render(); }, LOCK_MS - since0 + 500);
+    if (S.lockTimer && S.lockTimer.unref) S.lockTimer.unref();
     return 'locked';
   }
   // The agent is scoring the cards: wait for it a little, so the screen changes once. Never when you
   // asked (a dismiss, new cards): the rules have the next cards ready, the agent's scores come later.
   if ((st.busy || S.fitBusy) && force !== true) {
-    var limit = why === 'asked' ? 45000 : why === 'urgent' ? 8000 : 30000, since = st.busySince || t;
+    var limit = why === 'asked' || why === 'woke' ? 45000 : why === 'urgent' ? 8000 : 30000, since = st.busySince || t;
     if (t - since < limit) {
       S.refreshAsk = why;
       clearTimeout(S.holdTimer);
@@ -1317,7 +1358,7 @@ function syncRelay(force) {
                moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still', situation: named || P.CTX_NAMES[ctx] || '' };
   // For Gather on the phone (never sent to the relay): roughly where, and for an AI key, your calendar and notes.
   var gather = knowledge.source() === 'gemini' ? {
-    pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null, asleep: ctx === CTX.SLEEP || drive.active(),
+    pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null, asleep: ctx === CTX.SLEEP || drive.active() || resting(),
     events: calendar.upcoming(now(), 12 * 3600000).slice(0, 8).map(function (e) {
       return composer.fmt.clock(e.start, true) + ' ' + e.title + (e.location ? ' @ ' + e.location : '');
     }),
@@ -1378,7 +1419,7 @@ function fitScreens(data, layout, nowOnly) {
   return screens;
 }
 function maybeFit(data, layout) {
-  if (!data.fitOn || S.fitBusy || !layout.cards || !layout.cards.length || layout.ctx === CTX.DRIVE) return;
+  if (!data.fitOn || S.fitBusy || !layout.cards || !layout.cards.length || layout.ctx === CTX.DRIVE || resting()) return;
   var t = now(), since = t - (S.fitTry || 0);
   if (since < FIT_GAP || agent.budgetLeft() <= 5 || agent.paused()) return;
   // The screen going up first; the dismiss screens join that call, or go alone now and then.
@@ -1409,16 +1450,17 @@ function maybeFit(data, layout) {
 function maybePlan(data, cands) {
   var st = planState(), s = settings();
   if (!agent.ready() || s.composer === false) { st.plan = null; return; }
-  if (data.ctx === CTX.DRIVE || data.ctx === CTX.SLEEP || !cands.length || st.busy) return;
-  var sig = screenPlan.signature(data.ctx, cands), t = now(), why = st.why;
+  if (data.ctx === CTX.DRIVE || data.ctx === CTX.SLEEP || !cands.length || st.busy || resting()) return;
+  var sig = screenPlan.signature(data.ctx, cands), t = now(), why = st.why, woke = !!st.wake;
   var stale = !st.plan || st.sig !== sig || t - st.plan.at > PLAN_AGE;
-  if (!why && (!stale || t - st.lastTry < PLAN_GAP)) return;
+  if (!why && !woke && (!stale || t - st.lastTry < PLAN_GAP)) return;
   if (!why && agent.budgetLeft() <= 5) return;   // leave some for the shake menu
   if (agent.paused()) return;                      // out of credit or rate-limited: the rules lay it out
   st.busy = true;
   st.busySince = t;
   st.lastTry = t;
   st.why = null;
+  st.wake = false;
   var R = s.ratings || {}, likes = [], dislikes = [];
   Object.keys(R).forEach(function (k) {
     var v = ratings.score(R, k), lab = ratings.labelOf(k);
@@ -1454,6 +1496,7 @@ function maybePlan(data, cands) {
     // The first scores (none before, or after a reset) go up now. Otherwise they wait for the next
     // refresh, ready: the screen you're looking at doesn't reshuffle under you.
     if (first || !S.lastLayout) S.refreshAsk = S.refreshAsk || 'asked';
+    if (woke) S.refreshAsk = S.refreshAsk || 'woke';   // back on your wrist: the new plan goes up now
     log('composer: ' + (plan.situation || '') + ' · ' + plan.cards.map(function (p) {
       return (p.own ? 'own:' + p.own.title : p.ref) + ' ' + Math.round(p.score * 10) / 10;
     }).join(', '));
@@ -1512,7 +1555,14 @@ function beat(force) {
     render();   // after "Fetch new cards" (already up, from what the phone had): only what changed since
     saveWarm();
     sendHb();
-    syncRelay(false).catch(function (e) { log('knowledge: ' + e.message); });
+    var full = S.wakeFull;
+    S.wakeFull = false;
+    syncRelay(full ? 'wake' : false).catch(function (e) { log('knowledge: ' + e.message); }).then(function () {
+      if (!full) return;
+      planState().wake = true;          // a new plan, whatever its age
+      S.refreshAsk = S.refreshAsk || 'woke';
+      render();
+    });
     readCar();
   }).catch(function (e) {
     log('beat failed: ' + (e && e.message));
@@ -1572,6 +1622,12 @@ function demote(id) {
 }
 
 function onEvent(evt, arg, payload) {
+  // Anything you do on the watch says you're wearing it; the face opening does too, unless it's on the charger.
+  var wl = wearNow().last;
+  if (evt !== P.EVT.AREA && !(evt === P.EVT.HELLO && wl && wl.plugged)) {
+    onWear(wear.used(wearNow(), now(), evt === P.EVT.HELLO ? 'the face opened' : 'in use'), evt === P.EVT.HELLO ? 'hello' : 'event');
+    if (S.decision.ctx === CTX.SLEEP && !settings().demo) decide();   // you're up: the sleep screen goes
+  }
   switch (evt) {
     case P.EVT.AREA: {   // where the trip card has room for its route: cut the map picture to it
       var area = { x: arg & 255, y: (arg >>> 8) & 255, w: (arg >>> 16) & 255, h: (arg >>> 24) & 255,
@@ -1715,6 +1771,7 @@ function status() {
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
     agent: { id: agent.provider(), provider: agent.name(), using: agent.using(), used: agent.usage(), left: agent.budgetLeft(), paused: agent.paused(), error: S.agentError },
+    wear: { resting: wearNow().resting, since: wearNow().since, why: wearNow().why, last: wearNow().last },
     mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
     drive: drive.status(), gather: knowledge.status(),
     trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
@@ -1747,6 +1804,11 @@ if (typeof Pebble !== 'undefined') {
     composer.setCountdown(power.resolve(settings()).countdown);
     sendCfg();
     stats.start(now());
+    // Out of touch for a while before this start (the watch away, another app, the phone asleep):
+    // resting, so the face opening is a full check-in. And every few minutes, the same look.
+    onWear(wear.check(wearNow(), now(), S.lastHb || 1), 'check');
+    var wearTimer = setInterval(function () { onWear(wear.check(wearNow(), now(), S.lastHb || 1), 'check'); }, 5 * 60000);
+    if (wearTimer && wearTimer.unref) wearTimer.unref();   // (node, in the tests: not what keeps it running)
     if (settings().demo) startDemo();
     else { restoreWarm(); beat(S.warm ? true : 'fresh'); }
   });
@@ -1759,7 +1821,10 @@ if (typeof Pebble !== 'undefined') {
       S.act = p.act || 0;
       S.watchBatt = p.batt;
       stats.heartbeat(now(), p);
-      beat(false);
+      var wch = wear.heartbeat(wearNow(), now(), p, { driving: drive.active() || S.decision.ctx === CTX.DRIVE });
+      wearLog({ at: now(), hb: wearNow().last });
+      onWear(wch, 'hb');
+      if (!(wch && wch.full)) beat(false);
     }
     if (p.evt != null) onEvent(p.evt, p.evtArg || 0, p);
   });
@@ -1964,4 +2029,4 @@ if (typeof Pebble !== 'undefined') {
   });
 }
 
-module.exports = { _S: S, _act: act, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState, _maybeFit: maybeFit, _fitScreens: fitScreens };
+module.exports = { _S: S, _act: act, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState, _maybeFit: maybeFit, _fitScreens: fitScreens, _maybePlan: maybePlan, _onWear: onWear, _wearNow: wearNow };

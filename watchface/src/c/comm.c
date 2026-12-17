@@ -9,6 +9,12 @@ static AppTimer *s_retry;
 // on the watch bring it back to every minute at once, for a few minutes, so a walk to the car or
 // out of the door is seen straight away whatever the phone last said.
 static int s_hb_every = 1, s_hb_wait, s_hb_fast;
+// Whether you're wearing and using the watch (the phone decides, wear.js): the backlight coming on and
+// shakes since the last heartbeat, sent with it. While the phone says the watch is resting (on the
+// charger, off your wrist, unused), the first sign of use sends a heartbeat at once, so your AI wakes
+// with you rather than at the next 15-minute check-in.
+static int s_lights, s_taps;
+static bool s_resting;
 
 static void copy_str(char *dst, int n, Tuple *t) {
   if (!t) { dst[0] = 0; return; }
@@ -55,6 +61,8 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     s_hb_every = v < 1 ? 1 : v > 15 ? 15 : v;
     if (s_hb_wait > s_hb_every) s_hb_wait = s_hb_every;
   }
+  Tuple *rest = dict_find(it, MESSAGE_KEY_rest);
+  if (rest) s_resting = rest->value->int32 != 0;
   switch (cmd) {
     case CMD_BEGIN:
       g.pending_ctx = i32(it, MESSAGE_KEY_ctx, 0);
@@ -214,10 +222,53 @@ static int32_t health_sum(HealthMetric m, time_t from, time_t to) {
   return (int32_t)health_service_sum(m, from, to);
 }
 
+// The last 20 minutes from Health's minute records: how much the watch moved (vmc), how often it
+// turned (a watch lying on a table never does), steps and any heart rate. Records can lag a few
+// minutes; none at all (no Health) leaves valid at 0 and the phone goes by the rest.
+#define WEAR_MIN 20
+typedef struct { int valid, vmc, turns, steps; bool hr; } Wear;
+static Wear wear_read(time_t now) {
+  Wear w = { 0 };
+  static HealthMinuteData m[WEAR_MIN];
+  time_t from = now - WEAR_MIN * 60, to = now;
+  uint32_t n = health_service_get_minute_history(m, WEAR_MIN, &from, &to);
+  int last = -1;
+  for (uint32_t i = 0; i < n; i++) {
+    if (m[i].is_invalid) continue;
+    w.valid++;
+    w.vmc += m[i].vmc;
+    w.steps += m[i].steps;
+    if (m[i].heart_rate_bpm) w.hr = true;
+    if (last >= 0 && m[i].orientation != last) w.turns++;
+    last = m[i].orientation;
+  }
+  return w;
+}
+static int cap(int v, int hi) { return v < 0 ? 0 : v > hi ? hi : v; }
+
+void comm_note_use(bool light) {
+  if (light) s_lights++; else s_taps++;
+  if (s_resting) { s_resting = false; s_hb_wait = 1; comm_send_heartbeat(); }   // the phone says again if it disagrees
+}
+void comm_note_unplug(void) {
+  if (!s_resting) return;
+  s_hb_fast = 10;   // off the charger: every minute for a while, so it sees you put it on
+  comm_send_heartbeat();
+}
+
 void comm_send_heartbeat(void) {
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
   time_t now = time(NULL);
+  Wear w = wear_read(now);
+  BatteryChargeState b = battery_state_service_peek();
+  // use: lights (6 bits), shakes (6 bits), on the charger, a heart rate seen, minutes of records.
+  dict_write_int32(out, MESSAGE_KEY_use, cap(s_lights, 63) | cap(s_taps, 63) << 6 | (b.is_plugged ? 1 << 12 : 0) |
+                                         (w.hr ? 1 << 13 : 0) | cap(w.valid, 255) << 16);
+  dict_write_int32(out, MESSAGE_KEY_vmc, w.vmc);
+  dict_write_int32(out, MESSAGE_KEY_turns, w.turns | cap(w.steps, 65535) << 8);
+  s_lights = 0;
+  s_taps = 0;
   dict_write_int32(out, MESSAGE_KEY_hb, ++s_seq);
   dict_write_int32(out, MESSAGE_KEY_steps, health_sum(HealthMetricStepCount, time_start_of_today(), now));
   dict_write_int32(out, MESSAGE_KEY_cadence, health_sum(HealthMetricStepCount, now - 180, now - 60));
@@ -234,7 +285,9 @@ void comm_send_heartbeat(void) {
 void comm_tick(void) {
   time_t now = time(NULL);
   // Walking (or running) in the last two minutes: every minute, and for five minutes after.
-  if (health_sum(HealthMetricStepCount, now - 150, now) > 40) s_hb_fast = 5;
+  int32_t walked = health_sum(HealthMetricStepCount, now - 150, now);
+  if (s_resting && walked > 10) { s_resting = false; s_hb_wait = 1; }   // walking with it: wake now
+  if (walked > 40) s_hb_fast = 5;
   else if (s_hb_fast > 0) s_hb_fast--;
   if (--s_hb_wait > 0 && s_hb_fast == 0) return;
   s_hb_wait = s_hb_every;

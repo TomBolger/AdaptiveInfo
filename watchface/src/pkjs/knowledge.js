@@ -602,7 +602,7 @@ function runPass(pass, who, now, snapshot) {
   });
 }
 
-// Asks what's due. force: true asks for ideas now plus whatever is due; 'all' asks every pass.
+// Asks what's due. force: true asks for ideas now plus whatever is due; 'all' asks every pass; 'wake' every pass that's due.
 // Resolves true when what the face knows changed. Never stays stuck: a run past STUCK_MS is let go.
 function pullGemini(screen, snapshot, force) {
   var now = Date.now();
@@ -622,6 +622,7 @@ function pullGemini(screen, snapshot, force) {
   var moved = !!(gst.situation && where && where !== gst.situation);
   var list = duePasses(have, now, who, moved);
   if (force === 'all') list = passesFor(who);
+  else if (force === 'wake') { /* back on your wrist: every pass that's due, in one go */ }
   else if (force) list = [passOf('life')].concat(list.filter(function (p) { return p.key !== 'life'; }));
   else list = list.slice(0, 1);   // one pass a beat: each can take a minute
   if (!list.length) return Promise.resolve(false);

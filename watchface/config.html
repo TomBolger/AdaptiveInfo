@@ -646,6 +646,10 @@ function render(st) {
   if (st.drive) lines.push('Driving: ' + (st.drive.to ? 'to ' + esc(st.drive.to) + (st.drive.routed ? ' (' + esc(st.drive.source) + ')' : ', finding a route') : 'no destination') +
     (st.drive.next ? ' · next: ' + esc(st.drive.next) : '') + ' · GPS ' + esc(st.drive.gps) + ' · map: ' + esc(st.drive.map) + (st.drive.error ? ' · ' + esc(st.drive.error) : ''));
   lines.push('AI: ' + (st.agent.provider || 'no key yet') + ' · calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
+  if (st.wear) lines.push(st.wear.resting
+    ? '<b>Watch resting</b> since ' + new Date(st.wear.since).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' (' + esc(st.wear.why) +
+      '): your AI rests too. Wearing it again starts one check-in and new cards.'
+    : 'Watch: in use' + (st.wear.last && st.wear.last.plugged ? ' (on the charger)' : '') + '.');
   if (st.agent.paused) lines.push('<b>AI on your key is paused</b> until ' + new Date(st.agent.paused.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
     ' (' + esc(st.agent.paused.why) + ')' + (st.agent.paused.billing ? '. It tries again then; once you have added credit, saving your key again starts it at once.' : '.'));
   el('now').innerHTML = lines.join('<br>');

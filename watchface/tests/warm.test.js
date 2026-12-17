@@ -73,3 +73,27 @@ test('"Reset card preferences": every score, thumb, rule, hidden and read card b
   assert.ok(answer && answer.settings, 'settings get the new state');
   await new Promise((r) => setTimeout(r, 50));
 });
+
+test('Health says asleep but you ask for cards: you are up, and cards come; a quiet night stays asleep', async () => {
+  const idx = require('../src/pkjs/index');
+  const P = require('../src/pkjs/protocol');
+  const context = require('../src/pkjs/context');
+  idx._S.decision = { ctx: P.CTX.SLEEP, reason: 'watch says you are asleep', alts: [] };
+  idx._S.ctxState = context.newState();
+  idx._S.act = context.ACT_SLEEP;
+  Object.assign(idx._wearNow(), { lastTouch: 0 });
+  idx._S.lastLayout = JSON.stringify({ ctx: P.CTX.SLEEP, cards: [] });
+  idx._S.shown = { at: Date.now() - 60000, ctx: P.CTX.SLEEP, sig: '', keys: [] };
+  idx._S.warm = false;   // (the first test's return to the face is long over)
+  sent.length = 0;
+  on.appmessage({ payload: { evt: P.EVT.REFRESH } });
+  assert.notStrictEqual(idx._S.decision.ctx, P.CTX.SLEEP, 'asking for cards wakes the face');
+  await new Promise((r) => setTimeout(r, 100));
+  const begins = sent.filter((m) => m.cmd === P.CMD.BEGIN);
+  assert.ok(begins.length && begins.every((m) => m.ctx !== P.CTX.SLEEP), 'a screen of cards sent: ' + JSON.stringify(begins.map((m) => m.ctx)));
+  assert.ok(JSON.parse(idx._S.lastLayout).cards.length > 0, 'with cards on it');
+  // Nobody touched it for an hour: Health's sleep stands.
+  idx._wearNow().lastTouch = Date.now() - 3600e3;
+  const sig = { now: Date.now(), act: context.ACT_SLEEP, enabled: {} };
+  assert.strictEqual(context.candidates(sig)[0][0], P.CTX.SLEEP);
+});

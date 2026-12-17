@@ -325,6 +325,7 @@ static void tap(AccelAxisType axis, int32_t direction) {
   uint32_t now = now_ms();
   if (s_last_tap && since(s_last_tap) < BURST_MS) { s_last_tap = now; return; }
   s_last_tap = now;
+  comm_note_use(false);
   if (s_state == M_IDLE) {
     if (!awake(now)) {   // the first shake: the backlight, the hint, and long text scrolls
       s_woke_at = now;
@@ -539,7 +540,10 @@ void menu_draw(GContext *ctx) {
 
 // The backlight coming on (the back button, a flick of the wrist, a notification): you're looking,
 // so text too long for its card scrolls once.
-static void lit(bool on) { if (on && s_state == M_IDLE) ui_scroll_now(); }
+static void lit(bool on) {
+  if (on) comm_note_use(true);
+  if (on && s_state == M_IDLE) ui_scroll_now();
+}
 
 #ifdef LAB_MENU
 // The lab's look at a chat under way: a question from the agent, then a dismissal.

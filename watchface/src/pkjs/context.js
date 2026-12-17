@@ -44,6 +44,7 @@ function candidates(sig) {
 // How many consecutive beats a new context must win before we switch.
 function needed(from, to, sig) {
   if (to === CTX.SLEEP || from === CTX.IDLE) return 1;
+  if (from === CTX.SLEEP && sig && sig.awake) return 1;   // you touched the watch: up, at once
   if (to === CTX.DRIVE && sig && (sig.speed > 13 || sig.avgSpeed > 10 || sig.carDriving)) return 1;   // nearly 50 km/h, or the car says so
   if (from === CTX.DRIVE && sig && (sig.arrived || sig.noDrive)) return 1;   // you're there, or said so: straight back to cards
   if (from === CTX.DRIVE) return 3;          // red lights, traffic
