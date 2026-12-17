@@ -15,6 +15,8 @@
 //     card (then which one, then why), Clear the screen; while driving, Exit driving mode and Stop
 //     directions; Show cards when the screen is clear.
 //   - What you do in the chat is said in it ("Dismiss Weather"), and the agent answers.
+//   - After you dictate, the chat holds on "Dictate" (its ring full, still) while the agent thinks:
+//     shake to say more, or wait for its answer. Once the answer is in, the replies move on again.
 
 #define BURST_MS 400      // taps closer than this are one shake (brushing snow off a sleeve)
 #define WAKE_MS 4000      // after the first shake, a second within this opens the menu
@@ -25,6 +27,7 @@
 #define PROMPT_MS 600000  // the lab holds the reply up to look at it
 #endif
 #define WAIT_MS 20000     // the agent gets this long to answer
+#define VOICE_WAIT_MS 90000   // and this long for what you dictated (it may use its tools)
 #define BYE_MS 1600       // a closing word stays up this long
 #define FRAME_MS 33       // ~30 fps so the ring moves a few pixels per frame
 #define POP_MS 220        // the chat springs open
@@ -54,6 +57,7 @@ static AppTimer *s_timer, *s_wake_timer;
 static int s_qid = -1;                 // the agent's open question (CMD_ASK qId), or -1
 static uint8_t s_dismissed = 0;        // the card just dismissed, for "why"
 static bool s_listening;               // dictation is up: the chat waits for it
+static bool s_awaiting;                // you dictated: the chat holds on Dictate until the answer is in
 
 static uint32_t now_ms(void) {
   time_t s; uint16_t ms;
@@ -118,6 +122,20 @@ static bool voice_ok(void) {
 
 static void show_opt(int i) { s_oi = i; s_opt_at = now_ms(); ui_dirty(); }
 
+// "Dictate" up, if it's on offer; else the first reply.
+static void show_dictate(void) {
+  int k = 0;
+  for (int i = 0; i < s_nopt; i++) if (s_opts[i].action == A_SPEAK) { k = i; break; }
+  show_opt(k);
+}
+
+// The agent's answer to what you dictated is in (or it gave up): the replies move on from here.
+static void answered(void) {
+  if (!s_awaiting) return;
+  s_awaiting = false;
+  s_opt_at = now_ms();
+}
+
 // The face's own replies, after the agent's Yes and No when it has asked something.
 static void main_opts(void) {
   s_nopt = 0;
@@ -179,7 +197,7 @@ static void bye(const char *text) {
 }
 
 static void open_menu(void) {
-  s_nlog = 0; s_qid = -1; s_dismissed = 0; s_listening = false;
+  s_nlog = 0; s_qid = -1; s_dismissed = 0; s_listening = false; s_awaiting = false;
   s_state = M_CHAT;
   s_opened_at = now_ms();
   push(false, "What can I do?", false);
@@ -198,11 +216,16 @@ static void dictated(DictationSession *ds, DictationSessionStatus status, char *
   if (status == DictationSessionStatusSuccess && text && text[0]) {
     push(true, text, false);
     agent_thinking();
+    s_typing_at = now_ms();   // its time to answer starts now
     comm_send_voice(text);
-  } else {
-    agent_says("Didn't catch that. Speak, then pause: it sends by itself.");
+    s_awaiting = true;   // held on Dictate until the answer is in
+    main_opts();
+    show_dictate();
+    return;
   }
+  agent_says("Didn't catch that. Speak, then pause: it sends by itself.");
   main_opts();
+  show_dictate();
 }
 static void dictate(void) {
   if (!s_dict) s_dict = dictation_session_create(200, dictated, NULL);
@@ -231,6 +254,7 @@ static void pick(void) {
       dictate();
 #endif
       main_opts();
+      show_dictate();
       break;
     case A_REFRESH: comm_send_event(EVT_REFRESH, 0); bye("Getting you new cards."); break;
     case A_CARDS: agent_says("Which one?"); card_opts(); break;
@@ -257,6 +281,7 @@ void menu_ask(DictionaryIterator *it) {
   Tuple *q = dict_find(it, MESSAGE_KEY_qText), *sy = dict_find(it, MESSAGE_KEY_qSay), *id = dict_find(it, MESSAGE_KEY_qId);
   const char *qt = q && q->type == TUPLE_CSTRING ? (const char *)q->value : NULL;
   const char *st = sy && sy->type == TUPLE_CSTRING ? (const char *)sy->value : NULL;
+  answered();
   if (qt && qt[0]) {
     agent_says(qt);
     s_qid = id ? id->value->int32 : 0;
@@ -272,13 +297,17 @@ void menu_ask(DictionaryIterator *it) {
     return;
   }
   agent_says(st);
+  if (s_oi < s_nopt) show_opt(s_oi);   // its timer starts now, under the answer
 }
 
 static void frame(void *ctx) {
   s_timer = NULL;
-  if (s_listening) s_opt_at = now_ms();   // nothing moves on while you speak
+  // Nothing moves on while you speak; nor while the agent answers what you said: the reply stays
+  // on Dictate, ready (armed, its ring full).
+  if (s_listening || s_awaiting) s_opt_at = now_ms() - ARM_MS;
   if (s_state == M_CHAT) {
-    if (typing() && since(s_typing_at) >= WAIT_MS) agent_says("No answer from the agent.");
+    if (typing() && since(s_typing_at) >= (s_awaiting ? VOICE_WAIT_MS : WAIT_MS)) { answered(); agent_says("No answer from the agent."); }
+    else if (s_awaiting && !typing()) answered();
     if (since(s_opt_at) >= ARM_MS + PROMPT_MS) {
       if (s_oi + 1 < s_nopt) show_opt(s_oi + 1);
       else { close_menu(); return; }

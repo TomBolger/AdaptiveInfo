@@ -945,6 +945,18 @@ function act(a, cards) {
     }).catch(function (e) { chats.note('chat', 'Couldn\'t find ' + a.go + ': ' + e.message); });
     return 'Looking up ' + a.go + '.';
   }
+  if (a.read) {   // "mark as read": as the shake menu's Dismiss, for each
+    var list0 = cards || screenCards(), on = onScreen(), done = [];
+    a.read.forEach(function (n) {
+      var sc = list0.filter(function (x) { return x.n === n; })[0], c = sc && on.filter(function (x) { return x.id === sc.id; })[0];
+      if (!c) return;
+      markRead([c]);
+      done.push(c.name || c.title);
+    });
+    if (!done.length) return '';
+    if (!settings().demo) render(true);
+    return 'Marked as read: ' + done.join(', ') + '.';
+  }
   if (a.hide != null || a.hideKey) {
     var c = a.hideKey ? (label(a.hideKey) ? { rate: a.hideKey, title: label(a.hideKey) } : null)
                       : (cards || screenCards()).filter(function (x) { return x.n === Number(a.hide); })[0];
@@ -1942,4 +1954,4 @@ if (typeof Pebble !== 'undefined') {
   });
 }
 
-module.exports = { _S: S, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState, _maybeFit: maybeFit, _fitScreens: fitScreens };
+module.exports = { _S: S, _act: act, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState, _maybeFit: maybeFit, _fitScreens: fitScreens };

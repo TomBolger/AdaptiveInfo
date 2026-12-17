@@ -105,3 +105,23 @@ test('between refreshes only numbers move: every 5 minutes, quietly; new words w
   idx._between(...now([Object.assign({}, dentist, { body: 'bring the form' }), later[1]])); await settle();
   assert.equal(sent.filter((m) => m.title != null).length, 0, 'new words are a new card: at the refresh');
 });
+
+test('"mark the emails as read" (by voice): the agent marks those cards read, as the shake menu does', () => {
+  onWatch([dentist, mail], 6);
+  const talk = require('../src/pkjs/talk');
+  assert.deepEqual(talk._toolAction('mark_read', { cards: [2] }), { read: [2] });
+  const said = idx._act({ read: [2] });
+  assert.match(said, /Marked as read: Package at the door/);
+  const readList = JSON.parse(localStorage.getItem('ai.read') || '[]');
+  assert.ok(JSON.stringify(readList).includes('know:package:rei'), JSON.stringify(readList));
+  assert.equal(idx._act({ read: [9] }), '', 'no such card');
+  clearTimeout(S.lockTimer); clearTimeout(S.holdTimer);
+});
+
+test('the agent reads dictation for what you meant: sound-alike words, no punctuation', () => {
+  const talk = require('../src/pkjs/talk');
+  const sys = talk._chatSystem({ ctx: 'Idle', cards: [{ n: 1, title: 'Package at the door', rate: 'know.package', prio: 6 }] });
+  assert.match(sys, /dictation, which often mishears/);
+  assert.match(sys, /"mark the emails as red" means mark them read/);
+  assert.match(sys, /Ask me only when two sensible readings would do different things/);
+});

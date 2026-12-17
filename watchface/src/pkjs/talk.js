@@ -265,6 +265,9 @@ var TOOLS = [
       days: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Weekday names; empty for every day' } }, required: ['words'] } },
   { name: 'unblock_cards', description: 'Remove the rules that contain these words.',
     parameters: { type: 'OBJECT', properties: { words: { type: 'STRING' } }, required: ['words'] } },
+  { name: 'mark_read', description: 'Mark cards on the screen as read, as the shake menu\'s Dismiss does: each goes, and stays away ' +
+      'until something about it changes; the rest are laid out again. Use it for "mark as read", "I\'ve seen that", "dismiss", "got it, clear the emails".',
+    parameters: { type: 'OBJECT', properties: { cards: { type: 'ARRAY', items: { type: 'INTEGER' }, description: 'Their numbers on screen' } }, required: ['cards'] } },
   { name: 'hide_card', description: 'Take a card off the screen for a while: by its number on screen, or a card type key.',
     parameters: { type: 'OBJECT', properties: { card: { type: 'INTEGER' }, key: { type: 'STRING' }, minutes: { type: 'INTEGER' } }, required: ['minutes'] } },
   { name: 'set_destination', description: 'Route the drive (now, or my next drive within 2 hours) to a place: a name from my places or an address. Empty place: no route, just the map.',
@@ -302,6 +305,11 @@ function chatSystem(sc) {
     'You change the face with your tools. Use them when I ask for a change or when my words clearly call for one, then say in one short sentence what you changed.',
     'When I correct something that showed up wrongly, fix it for good with block_cards (and hide_card for what is on screen now), not only a note.',
     'Answer questions about the face honestly from this description. Keep every reply to 1-3 short sentences, plain text, no markdown.',
+    'By voice, my words come from the watch\'s dictation, which often mishears: words that sound alike swap ("read" as "red", "Zoe" as "Joey",',
+    '"to" as "two"), words run together or drop out, and there is no punctuation. Read what I most likely meant, given this face, what is on',
+    'its screen and what your tools can do: "mark the emails as red" means mark them read. When one reading fits a watch face and the literal',
+    'one doesn\'t, act on the one that fits, and say what you took it to mean only when you weren\'t sure. Ask me only when two sensible',
+    'readings would do different things.',
     'Facts about me come only from what is written below and from your tools. You cannot read my email, my location history or my searches.',
     'Never make up an address, a name, a time, a number or a place: if it is not below, say you don\'t know, and say what the face does know (for a stop, the street it is near).',
     'Card categories (score a whole category with its cat. key unless I clearly mean one kind of card): ' + types.join('; ') + '.',
@@ -318,6 +326,7 @@ function toolAction(name, a) {
     case 'block_cards': return { block: { words: String(a.words || ''), days: a.days || [] } };
     case 'unblock_cards': return { unblock: String(a.words || '') };
     case 'forget': return { forget: a.words };
+    case 'mark_read': return { read: (Array.isArray(a.cards) ? a.cards : [a.cards]).map(Number).filter(function (n) { return n > 0; }) };
     case 'hide_card': return a.key ? { hideKey: String(a.key), minutes: a.minutes } : { hide: Number(a.card), minutes: a.minutes };
     case 'set_destination': return { go: a.place ? String(a.place) : null, address: true };
     case 'add_place': return { place: { name: a.name, address: a.address } };
@@ -383,5 +392,5 @@ function status() {
   return prepared ? { source: prepared.source, error: prepared.error || null, at: prepared.at } : null;
 }
 
-module.exports = { said: said, _toolAction: toolAction, init: init, prepare: prepare, begin: begin, answer: answer, cancel: cancel, chat: chat, voice: voice,
+module.exports = { said: said, _toolAction: toolAction, _chatSystem: chatSystem, init: init, prepare: prepare, begin: begin, answer: answer, cancel: cancel, chat: chat, voice: voice,
                    status: status, describe: describe, ruleTree: ruleTree, withEvent: withEvent, clean: clean, TREE_SYSTEM: TREE_SYSTEM };
