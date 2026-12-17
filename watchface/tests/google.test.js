@@ -107,6 +107,8 @@ test('signed in with an AI key: Email reads Gmail itself, Calendar reads Calenda
     const passes = K.status().passes;
     assert.deepEqual(passes.filter(p => p.on).map(p => p.key), ['mail', 'calendar', 'trips', 'life'], 'Email and Calendar are on without a Gemini account');
     assert.equal(passes[0].via, 'google');
+    const t0 = Date.now();
+    store.setJson('ai.gem.kb', { rev: null, items: [], notes: [], last: { calendar: t0, trips: t0, life: t0 } });   // email due alone
     await K.sync(null, { place: 'Home', situation: 'Home' }, false);
     assert.equal(asked.length, 1);
     assert.match(asked[0].q, /GMAIL \(recent/);
@@ -115,6 +117,9 @@ test('signed in with an AI key: Email reads Gmail itself, Calendar reads Calenda
     assert.ok(gm.every(c => c.opts.headers.Authorization === 'Bearer at-1'), 'Google calls carry the token');
     assert.ok(gm.some(c => /format=metadata/.test(c.url)), 'headers and snippet only, never the whole message');
     assert.equal(calls.filter(c => /relay/.test(c.url)).length, 0, 'nothing went to the relay');
+    const k1 = store.getJson('ai.gem.kb', {});
+    k1.last.calendar = Date.now() - 31 * 60000;   // now the calendar
+    store.setJson('ai.gem.kb', k1);
     await K.sync(null, { place: 'Home', situation: 'Home' }, false);
     assert.equal(asked.length, 2);
     assert.match(asked[1].q, /CALENDAR \(next 48 hours\).*Dentist/);

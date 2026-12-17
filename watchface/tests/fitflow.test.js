@@ -1,5 +1,5 @@
 // The phone writes words for the room ahead of time (index.js maybeFit): for the screen about to
-// go up and for each screen a dismiss would bring, in one call to your AI.
+// go up, the next rotation's and each screen a dismiss would bring, in one call to your AI.
 global.localStorage = { _d: {}, getItem(k) { return k in this._d ? this._d[k] : null; }, setItem(k, v) { this._d[k] = String(v); }, removeItem(k) { delete this._d[k]; } };
 const test = require('node:test');
 const assert = require('node:assert');
@@ -38,11 +38,11 @@ const data = () => ({ ctx: P.CTX.IDLE, now: NOW, platform: 'gabbro', ratings: {}
               item('alert:github', 'GitHub build failures', 'Build workflows failed on two repositories (APK job) this morning: Due Friday to fix', 3),
               item('package:rei', 'REI package', 'Arrives by 8pm today: someone needs to be home to sign for it. Due Friday otherwise', 2)] });
 
-test('one call writes words for the screen and for the screens a dismiss would bring', async () => {
+test('one call writes words for the screen, the next one and the screens a dismiss would bring', async () => {
   const d = data();
   const layout = C.arrange(d, C.build(d));
   const screens = idx._fitScreens(d, layout);
-  assert.strictEqual(screens.length, 1 + layout.cards.length, 'now, and after each dismiss');
+  assert.strictEqual(screens.length, 2 + layout.cards.length, 'now, the next rotation, and after each dismiss');
   idx._maybeFit(d, layout);
   assert.ok(idx._S.fitBusy, 'asking');
   await new Promise((r) => setTimeout(r, 30));
@@ -59,15 +59,19 @@ test('one call writes words for the screen and for the screens a dismiss would b
   assert.strictEqual(asked.length, 1, 'nothing more to write');
 });
 
-test('a failed call waits ten minutes; the screens a dismiss would bring alone wait fifteen', async () => {
+test('words are written after a plan, in one call; a failed one tries again in ten minutes; between plans they wait half an hour', async () => {
   const keep = agent.ask, realNow = Date.now;
   let calls = 0, t = Date.now();
   Date.now = () => t;
   try {
-    idx._S.fits = {}; idx._S.fitTry = 0; idx._S.fitBusy = false;
+    idx._S.fits = {}; idx._S.fitTry = t - 3600e3; idx._S.fitBusy = false; idx._S.fitDue = false; idx._S.refreshAsk = null;
     agent.ask = () => { calls++; return Promise.reject(new Error('Gemini: HTTP 500')); };
     const d = Object.assign(data(), { fitCache: {} });
     const layout = C.arrange(d, C.build(d));
+    idx._S.fitTry = t - 5 * 60000;
+    idx._maybeFit(d, layout);
+    assert.strictEqual(calls, 0, 'no plan, nothing asked: the screens rotate on what is written');
+    idx._S.fitDue = true;   // a plan landed
     idx._maybeFit(d, layout);
     await new Promise((r) => setTimeout(r, 30));
     assert.strictEqual(calls, 1);
@@ -77,24 +81,27 @@ test('a failed call waits ten minutes; the screens a dismiss would bring alone w
     t += 6 * 60000;
     idx._maybeFit(d, layout);
     await new Promise((r) => setTimeout(r, 30));
-    assert.strictEqual(calls, 2, 'tried again after ten');
-    // Words for the screen up now: only the dismiss screens' cards are left to word.
+    assert.strictEqual(calls, 2, 'tried again after ten: it was due');
+    // One call words this screen, the next rotation's and the dismiss screens' together.
     agent.ask = keep;
     t += 11 * 60000;
-    const onlyNow = fit.needs(idx._fitScreens(d, layout, true), {}, 'gabbro', require('../src/pkjs/composer').ref, t);
-    const got = {};
-    onlyNow.forEach((q) => q.spots.forEach((sp) => { got[sp.key] = { at: t, title: '', words: 'Due Friday' }; }));
-    idx._S.fits = got;
+    const screens = idx._fitScreens(d, layout);
+    assert.ok(screens.length >= 2 + layout.cards.length - 1, 'the screen up now, the next one, and one per dismiss: ' + screens.length);
+    idx._S.fitDue = true;
     const before = asked.length;
-    assert.ok(fit.needs(idx._fitScreens(d, layout), got, 'gabbro', require('../src/pkjs/composer').ref, t).length > 0, 'the dismiss screens still need words');
-    idx._S.fitTry = t - 3 * 60000;
-    idx._maybeFit(d, layout);
-    assert.strictEqual(asked.length, before, 'the screen up now has its words: the rest waits');
-    t += 13 * 60000;
     idx._maybeFit(d, layout);
     await new Promise((r) => setTimeout(r, 30));
-    assert.strictEqual(asked.length, before + 1, 'and are worded fifteen minutes on');
-  } finally { agent.ask = keep; Date.now = realNow; idx._S.fitBusy = false; }
+    assert.strictEqual(asked.length, before + 1, 'one call');
+    // Nothing new planned: whatever is left unworded waits out the half hour.
+    idx._S.fits = {};
+    t += 10 * 60000;
+    idx._maybeFit(d, layout);
+    assert.strictEqual(asked.length, before + 1, 'between plans, no call');
+    t += 21 * 60000;
+    idx._maybeFit(d, layout);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(asked.length, before + 2, 'half an hour on, one catches up');
+  } finally { agent.ask = keep; Date.now = realNow; idx._S.fitBusy = false; idx._S.fitDue = false; }
 });
 
 test('a resting watch asks nothing of your AI; worn again, the new plan goes up through the 5-minute lock', async () => {

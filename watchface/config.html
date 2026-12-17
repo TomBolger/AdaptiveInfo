@@ -810,9 +810,9 @@ el('modelOther').onchange = function () {
 function hm(ms) { return new Date(ms).toTimeString().slice(0, 5); }
 function secs(ms) { var n = Math.max(0, Math.round(ms / 1000)); return n < 90 ? n + ' s' : Math.round(n / 60) + ' min'; }
 function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase(); }
-var PACE_HINT = { often: 'Email every 10 minutes, calendar and trips every 20, ideas every hour. Most up to date; asks your AI most.',
-  normal: 'Email every 15 minutes, calendar and trips every 30 (every 10 in the hour before you leave), ideas every 90.',
-  light: 'Email every 30 minutes, calendar and trips every hour, ideas every 3 hours. Easiest on your phone and your AI.' };
+var PACE_HINT = { often: 'Email, calendar and trips every 20 minutes, ideas every hour. Most up to date; asks your AI most.',
+  normal: 'Email, calendar and trips every 30 minutes (trips every 10 in the hour before you leave), ideas every 90. They go together, and your key makes one list from all of them.',
+  light: 'Email, calendar and trips every hour, ideas every 3 hours. Easiest on your phone and your AI.' };
 var checkinPoll = null, watching = false;
 // Gather (knowledge.js): who answers, each question's pace, how the last went, Check in now.
 function renderGather(st) {

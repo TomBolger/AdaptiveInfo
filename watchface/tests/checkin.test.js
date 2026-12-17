@@ -15,12 +15,14 @@ const store = require('../src/pkjs/store');
 const at = (h, m) => new Date(2026, 11, 10, h, m || 0).getTime();
 const keys = list => list.map(p => p.key);
 
-test('each pass asks at its own pace: email often, ideas rarely, trips often before you leave', () => {
+test('each pass asks at its own pace: email, calendar and trips every half hour, ideas rarely, trips often before you leave', () => {
   const t = at(12);
   const k = { items: [], last: { mail: t, calendar: t, trips: t, life: t }, failed: {} };
   assert.deepEqual(keys(K.duePasses(k, at(12, 10), 'gemini')), []);
-  assert.deepEqual(keys(K.duePasses(k, at(12, 15), 'gemini')), ['mail']);
+  assert.deepEqual(keys(K.duePasses(k, at(12, 15), 'gemini')), []);
   assert.deepEqual(keys(K.duePasses(k, at(12, 31), 'gemini')), ['mail', 'calendar', 'trips'], 'most overdue first');
+  // A round takes what is half way to due along.
+  assert.deepEqual(keys(K.duePasses(Object.assign({}, k, { last: { mail: at(11, 25), calendar: at(11, 45), trips: t, life: t } }), at(12, 1), 'gemini', false, true)), ['mail', 'calendar']);
   assert.deepEqual(keys(K.duePasses(k, at(13, 31), 'gemini')).slice(-1), ['life']);
   // A departure within the hour: trips every 10 minutes.
   const soon = Object.assign({}, k, { items: [{ about: 'trip:school', leave: at(12, 50), until: at(15) }] });
@@ -28,10 +30,10 @@ test('each pass asks at its own pace: email often, ideas rarely, trips often bef
   // Without your Gemini account, your AI key asks only about trips and ideas.
   assert.deepEqual(keys(K.duePasses({ last: {} }, at(12), 'api')), ['trips', 'life']);
   // A failure waits 10 minutes; going somewhere else brings trips and ideas forward.
-  assert.deepEqual(keys(K.duePasses(Object.assign({}, k, { failed: { mail: at(12, 12) } }), at(12, 16), 'gemini')), []);
+  assert.deepEqual(keys(K.duePasses(Object.assign({}, k, { failed: { mail: at(12, 25) } }), at(12, 31), 'gemini')), ['calendar', 'trips']);
   assert.deepEqual(keys(K.duePasses(k, at(12, 12), 'gemini', true)).sort(), ['life', 'trips']);
   store.set({ gatherPace: 'light' });
-  assert.deepEqual(keys(K.duePasses(k, at(12, 20), 'gemini')), [], 'a lighter pace: email every 30');
+  assert.deepEqual(keys(K.duePasses(k, at(12, 40), 'gemini')), [], 'a lighter pace: email every hour');
   store.set({ gatherPace: 'normal' });
 });
 
@@ -142,7 +144,7 @@ test('Check in now asks every pass, shows each step, and never stays stuck', asy
     assert.ok(K.progress().running, 'under way');
     assert.match(K.progress().running.step, /email/);
     assert.equal(K.progress().running.of, 4);
-    await new Promise(r => setTimeout(r, 250));
+    await new Promise(r => setTimeout(r, 850));   // four passes: four times as long before it counts as stuck
     // The next one isn't held up by it.
     const asked = [];
     mg.ask = q => { asked.push(q); return Promise.resolve({ text: '{"items":[{"about":"idea:food","title":"Pho near you","detail":"Open until 10pm.","source":"maps","importance":3}]}' }); };

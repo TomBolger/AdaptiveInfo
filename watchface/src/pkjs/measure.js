@@ -196,7 +196,8 @@ function card(c, size, col, row, platform) {
 var HOUR_ROW = 28, HOUR_COL = 33;
 // ui.c's hour_r and draw_hours_row: the biggest sky that clears an hour's words (tw wide, the
 // time's 'p' tail too when desc) in a column cw wide and h tall, and how many hours a strip w wide
-// shows: as many (at most five, at least three) as keep the skies HOUR_R_MIN or bigger.
+// shows: five if they keep the skies HOUR_R_MIN or bigger, else four. Now is named by its hour,
+// the one before the next ("6p" before "7p").
 var HOUR_R_MIN = 9, HOUR_R_MAX = 11, F14B = 'GOTHIC_14_BOLD', LH14 = 10;
 function hourR(cw, h, tw, desc) {
   for (var r = HOUR_R_MAX; r > 4; r--) {
@@ -208,6 +209,14 @@ function hourR(cw, h, tw, desc) {
   }
   return 4;
 }
+function hourBefore(next) {
+  var m = /^(\d+)([ap]?)/.exec(next || '');
+  if (!m) return '';
+  var n = +m[1];
+  if (!m[2]) return String((n + 23) % 24);
+  var hh = (n % 12 + (m[2] === 'p' ? 12 : 0) + 23) % 24;
+  return (hh % 12 || 12) + (hh < 12 ? 'a' : 'p');
+}
 function stripHours(items, w, h) {
   var most = Math.min(5, Math.floor(w / HOUR_COL), items.length);
   if (most < 1) return 0;
@@ -215,14 +224,14 @@ function stripHours(items, w, h) {
     for (var deg = 1; deg >= 0; deg--) {
       var mw = 0, desc = false;
       for (var k = 0; k < cols; k++) {
-        var lb = items[k][0], t = (parseInt(items[k][1], 10) || 0) + (deg ? '°' : '');
+        var lb = k === 0 && items[0][0] === 'Now' && items[1] && hourBefore(items[1][0]) || items[k][0], t = (parseInt(items[k][1], 10) || 0) + (deg ? '°' : '');
         var a = lb === 'Now' ? 0 : width(lb, F14B);
         mw = Math.max(mw, a, width(t, F14B));
         if (a && /p$/.test(lb)) desc = true;
       }
       if (hourR(Math.floor(w / cols), h, mw, desc) >= HOUR_R_MIN) return cols;
     }
-    if (cols <= 3) return cols;
+    if (cols <= 4) return cols;
   }
   return most;
 }
@@ -330,5 +339,5 @@ function result(parts, fixed) {
   return { parts: parts, shown: shown, lost: lost };
 }
 
-module.exports = { width: width, wrapLines: wrapLines, geometry: geometry, cardRect: cardRect, content: content, card: card,
+module.exports = { _hourBefore: hourBefore, width: width, wrapLines: wrapLines, geometry: geometry, cardRect: cardRect, content: content, card: card,
                    fontH: fontH, UNITS: UNITS };

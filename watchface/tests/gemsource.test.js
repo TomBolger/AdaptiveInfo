@@ -72,15 +72,14 @@ test('merge: keeps what is still open, ends what is done, clamps windows and add
   assert.equal(m.saved, 2);
 });
 
-test('one due pass a beat, most overdue first; asking for new cards asks for ideas now', async () => {
+test('the due passes go together in a round, most overdue first; asking for new cards asks for ideas now', async () => {
   reset();
   store.set({ myGemini: true, gatherPace: 'normal' });
   answer = '{"items":[{"about":"package:rei","title":"REI package arrives","detail":"Signature needed","source":"gmail","until":"' +
     new Date(Date.now() + 6 * H).toISOString() + '","importance":4}],"notes":["Works from home on Fridays"]}';
   assert.equal(await K.sync(null, { place: 'Home', situation: 'Home' }, false), true);
-  assert.equal(asked.length, 1, 'one pass a beat');
-  assert.match(asked[0], /^@Gmail /, 'email first: it is asked most often');
-  for (let i = 0; i < 3; i++) await K.sync(null, { place: 'Home', situation: 'Home' }, false);
+  assert.equal(asked.length, 4, 'one round: every pass due');
+  assert.match(asked[0], /^@Gmail /, 'email first');
   assert.match(asked[1], /^@Google Calendar /);
   assert.match(asked[2], /^@Google Maps @Google Calendar Where do I need to go/);
   assert.match(asked[3], /idea:<topic>/);
@@ -179,6 +178,49 @@ test('with an API key, Gemini is asked in plain words and the API model only mak
     assert.equal(K.kb().items[0].about, 'package:rei');
     assert.equal(K.status().syncs[0].prose, true);
   } finally { agent.ask = keep; store.set({ geminiKey: '' }); }
+});
+
+test('a round: each due pass asks your Gemini account, and your key makes one list of all the answers', async () => {
+  reset();
+  store.set({ myGemini: true, geminiKey: 'k' });
+  const agent = require('../src/pkjs/agent');
+  const keep = agent.ask;
+  const lists = [];
+  let fail = true;
+  agent.ask = (system, prompt) => {
+    lists.push({ system, prompt });
+    if (fail) return Promise.reject(new Error('network error https://generativelanguage.googleapis.com/x (after 10.3 s, nothing in)'));
+    return Promise.resolve({ items: [
+      { about: 'package:rei', title: 'REI package', source: 'gmail', importance: 3, pass: 'mail' },
+      { about: 'event:dentist', title: 'Dentist', source: 'calendar', importance: 3 },
+      { about: 'trip:school', title: 'School pickup', source: 'calendar', importance: 4, pass: 'trips' }], notes: ['Works from home on Fridays'] });
+  };
+  let n = 0;
+  const keepAsk = mygemini.ask;
+  mygemini.ask = (q) => { asked.push(q); n++; return Promise.resolve({ text: '- Answer number ' + n + ' with something new in it, from Gmail and the calendar' }); };
+  try {
+    const t = Date.now();
+    // Email and trips due, the calendar half way there, ideas just asked.
+    store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: t - H, last: { mail: t - 31 * 60000, trips: t - 31 * 60000, calendar: t - 16 * 60000, life: t - 60000 } });
+    assert.equal(await K.sync(null, null, false), false, 'the list failed');
+    assert.equal(asked.length, 3, 'email, trips and the calendar in one round; not ideas');
+    assert.equal(lists.length, 1, 'one list-making call for the round');
+    assert.match(lists[0].prompt, /\[mail\][\s\S]*\[trips\][\s\S]*\[calendar\]/);
+    assert.match(lists[0].system, /give each item "pass"/);
+    assert.equal(store.getJson('ai.gem.held').round.length, 3, 'the answers are kept');
+    // Ten minutes on: the kept answers make the list, without asking Gemini again.
+    fail = false;
+    const realNow = Date.now;
+    Date.now = () => t + 11 * 60000;
+    try { assert.equal(await K.sync(null, null, false), true); } finally { Date.now = realNow; }
+    assert.equal(asked.length, 3, 'Gemini not asked again');
+    assert.equal(lists.length, 2);
+    const by = {};
+    K.kb().items.forEach((it) => { by[it.about] = it.pass; });
+    assert.deepEqual(by, { 'package:rei': 'mail', 'event:dentist': 'calendar', 'trip:school': 'trips' }, 'each item under its own pass');
+    assert.equal(K.kb().notes.length, 1);
+    assert.equal(store.getJson('ai.gem.held', 'x'), null, 'used up');
+  } finally { agent.ask = keep; mygemini.ask = keepAsk; store.set({ geminiKey: '' }); }
 });
 
 test('a dropped connection gets one more try straight away', async () => {

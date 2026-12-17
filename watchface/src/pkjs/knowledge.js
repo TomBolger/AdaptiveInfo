@@ -205,9 +205,11 @@ function wipe() {
 
 // ---- Gather: your own AI, asked on the phone -----------------------------------------------------
 // Without the connector, the phone gathers what the face knows itself, one question ("pass") at a
-// time. Each pass has its own pace, by how fast what it asks about changes: your email every 15
-// minutes, your calendar every 30, your trips every 30 (every 10 in the hour before you leave), your
-// interests and ideas for the next few hours every 90. "Check in now" asks them all.
+// time. Each pass has its own pace, by how fast what it asks about changes: your email, your
+// calendar and your trips every 30 minutes (trips every 10 in the hour before you leave), your
+// interests and ideas for the next few hours every 90. They go together, in rounds: when one is
+// due, every pass at least half way to due goes with it, and your key makes one list from all
+// their answers. "Check in now" asks them all.
 //
 // Who answers: your signed-in Gemini account (it reads your Gmail, Calendar, Keep and Maps), or, while
 // it isn't working, the AI key you set (which knows only what the phone tells it, so it asks only
@@ -226,7 +228,7 @@ function localIso(ms) {
 // ("source"): one that can't is dropped, since a fact with no source is the kind a model makes up.
 // every: minutes between asks; soon: the trips pass while a departure is under an hour away.
 var PASSES = [
-  { key: 'mail', name: 'Email', every: 15, gemini: true, google: true, ask: '@Gmail Search my Gmail from the last two weeks for what matters to me in the next 48 hours: deliveries ' +
+  { key: 'mail', name: 'Email', every: 30, gemini: true, google: true, ask: '@Gmail Search my Gmail from the last two weeks for what matters to me in the next 48 hours: deliveries ' +
       'and the day they arrive, orders ready to pick up, bills and deadlines, reservations and tickets, appointments and what to ' +
       'bring, trips, and messages from real people (not newsletters or ads) waiting for my reply.' },
   { key: 'calendar', name: 'Calendar', every: 30, gemini: true, google: true, ask: '@Google Calendar What is on my calendar today and tomorrow, where each one is, who is coming and what ' +
@@ -294,15 +296,23 @@ function viaGoogle(pass) { return !!(pass.google && google.ready()); }
 // The passes due now, most overdue first. A pass that failed waits RETRY_MIN before another try; one
 // whose answer is kept (held) goes as soon as it may. Going somewhere else makes trips and ideas due
 // once they're MOVED_MIN old.
-function duePasses(k, now, who, moved) {
-  var last = k.last || {}, failed = k.failed || {}, held = store.getJson(GEM_HELD, null);
+function duePasses(k, now, who, moved, half) {
+  var last = k.last || {}, failed = k.failed || {};
   return passesFor(who).map(function (p) {
     var age = now - (last[p.key] || 0), every = everyMin(p, k, now) * 60000;
     var retry = failed[p.key] && now - failed[p.key] < RETRY_MIN * 60000;
-    var due = !retry && (age >= every || (held && held.pass === p.key && now - held.at < HELD_FOR) ||
+    var due = !retry && (age >= every * (half ? 0.5 : 1) || !!heldFor(p.key, now) ||
                          (moved && (p.key === 'trips' || p.key === 'life') && age >= MOVED_MIN * 60000));
     return { p: p, due: due, over: age / every };
   }).filter(function (x) { return x.due; }).sort(function (a, b) { return b.over - a.over; }).map(function (x) { return x.p; });
+}
+// An answer from your Gemini account kept because its list-making failed: { text, at }, or null.
+function heldFor(key, now) {
+  var k = store.getJson(GEM_HELD, null);
+  if (!k || now - k.at >= HELD_FOR) return null;
+  if (k.pass === key) return { text: k.text, at: k.at };
+  var r = (k.round || []).filter(function (x) { return x.pass === key; })[0];
+  return r ? { text: r.text, at: k.at } : null;
 }
 
 // When each pass last went and goes next, for settings.
@@ -529,8 +539,10 @@ function googleAsk(pass, now, have, meta) {
   });
 }
 
-// One pass: ask, make the list, save it. Resolves true when it saved something.
-function runPass(pass, who, now, snapshot) {
+// One pass: ask, make the list, save it. Resolves true when it saved something. In a round
+// (batch), your Gemini account's plain answer comes back unlisted ({ prose }), for one list-making
+// call over the round's answers (listRound).
+function runPass(pass, who, now, snapshot, batch) {
   var kbNow = store.getJson(GEM_KB, EMPTY), seen = null, by = who === 'gemini' ? 'Gemini' : agent.name() || 'your AI';
   var asking, meta = {};
   if (viaGoogle(pass)) {
@@ -548,8 +560,7 @@ function runPass(pass, who, now, snapshot) {
     };
     // An answer whose list-making failed is kept a while: the next try makes the list from it
     // instead of asking Gemini again.
-    var kept = store.getJson(GEM_HELD, null);
-    var held = prose && kept && kept.pass === pass.key && now - kept.at < HELD_FOR ? kept : null;
+    var held = prose ? heldFor(pass.key, now) : null;
     gst.step = held ? 'making the list from Gemini\'s last answer about ' + pass.name.toLowerCase() : 'asking your Gemini account about ' + pass.name.toLowerCase();
     asking = (held ? Promise.resolve({ text: held.text, held: true }) : ask()).then(function (r) {
       seen = shape(r.text);
@@ -564,6 +575,7 @@ function runPass(pass, who, now, snapshot) {
       if (!r.held && bare && seen.nothing && !seen.refused) return { same: true, nothing: true };
       if (!r.held && bare && seen.refused) return null;
       meta.inHash = h;
+      if (batch) return { prose: { pass: pass, text: String(r.text).slice(0, 6000), h: h, seen: seen } };
       store.setJson(GEM_HELD, { pass: pass.key, at: held ? held.at : now, text: String(r.text).slice(0, 6000) });
       gst.step = 'making a list of what Gemini found about ' + pass.name.toLowerCase();
       return agent.ask(STRUCTURE, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
@@ -575,6 +587,7 @@ function runPass(pass, who, now, snapshot) {
   }
   return asking.then(function (o) {
     if (!o) { var err = new Error((who === 'api' ? by : 'Gemini') + '\'s answer had no list I could read'); err.seen = seen; throw err; }
+    if (o.prose) return o;
     if (o.same) {   // nothing new: what's known stays, the pass's pace starts again
       var k0 = store.getJson(GEM_KB, EMPTY);
       k0.last = k0.last || {}; k0.failed = k0.failed || {};
@@ -602,11 +615,59 @@ function runPass(pass, who, now, snapshot) {
   });
 }
 
+// A round's plain answers from your Gemini account made into one list by your key, in one call: each
+// item goes back to the pass whose part it came from (or that it fits), and is saved as that pass's.
+var ROUND = ' The text comes in parts, each headed [mail], [calendar], [trips] or [life]: give each item "pass": the part it ' +
+  'came from. At most 12 items per part.';
+function listRound(got, now) {
+  var keys = got.map(function (g) { return g.pass.key; });
+  var at = (heldFor(keys[0], now) || {}).at || now;
+  store.setJson(GEM_HELD, { at: at, round: got.map(function (g) { return { pass: g.pass.key, text: g.text }; }) });
+  gst.step = 'making one list of what Gemini found';
+  var one = got.length === 1;
+  var body = one ? got[0].text : got.map(function (g) { return '[' + g.pass.key + '] About ' + g.pass.name.toLowerCase() + ':\n' + g.text; }).join('\n\n');
+  return agent.ask(one ? STRUCTURE : STRUCTURE + ROUND, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' + body,
+                   { maxTokens: Math.min(6000, 2500 + 1200 * (got.length - 1)), purpose: 'list' }).then(function (o) {
+    if (!o || !Array.isArray(o.items)) throw new Error('Gemini\'s answers had no list I could read');
+    store.setJson(GEM_HELD, null);
+    var parts = {};
+    keys.forEach(function (k) { parts[k] = []; });
+    o.items.forEach(function (x) {
+      if (!x) return;
+      var about = slug(x.about) || 'note:' + slug(x.title), k = String(x.pass || '').toLowerCase().replace(/[^a-z]/g, '');
+      if (one) k = keys[0];
+      else if (!parts[k]) k = keys.filter(function (q) { return fits(q, about, x.source); })[0];
+      if (k) parts[k].push(x);
+    });
+    var saved = 0;
+    got.forEach(function (g, i) {
+      var m = merge(store.getJson(GEM_KB, EMPTY), { items: parts[g.pass.key], notes: i ? [] : o.notes }, Date.now(), g.pass.key, 'Gemini');
+      m.kb.last[g.pass.key] = now;
+      delete m.kb.failed[g.pass.key];
+      m.kb.inputs = m.kb.inputs || {};
+      m.kb.inputs[g.pass.key] = { h: g.h, at: now };
+      store.setJson(GEM_KB, m.kb);
+      logGem({ by: 'Gemini', pass: g.pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length, prose: true, round: keys.length, seen: g.seen });
+      saved += m.saved;
+    });
+    return { saved: saved };
+  }).catch(function (e) {
+    var k = store.getJson(GEM_KB, EMPTY);
+    k.last = k.last || {}; k.failed = k.failed || {};
+    got.forEach(function (g) {
+      k.failed[g.pass.key] = Date.now(); k.last[g.pass.key] = now;
+      logGem({ by: 'Gemini', pass: g.pass.key, at: Date.now(), error: e.message, errors: [e.message], prose: true, round: keys.length, seen: g.seen });
+    });
+    store.setJson(GEM_KB, k);
+    return { error: e.message };
+  });
+}
+
 // Asks what's due. force: true asks for ideas now plus whatever is due; 'all' asks every pass; 'wake' every pass that's due.
 // Resolves true when what the face knows changed. Never stays stuck: a run past STUCK_MS is let go.
 function pullGemini(screen, snapshot, force) {
   var now = Date.now();
-  if (gst.busy && now - gst.since < STUCK_MS) return Promise.resolve(false);
+  if (gst.busy && now - gst.since < STUCK_MS * Math.max(1, gst.of || 1)) return Promise.resolve(false);
   var who = asker();
   if (!who) {
     if (force) {
@@ -624,22 +685,31 @@ function pullGemini(screen, snapshot, force) {
   if (force === 'all') list = passesFor(who);
   else if (force === 'wake') { /* back on your wrist: every pass that's due, in one go */ }
   else if (force) list = [passOf('life')].concat(list.filter(function (p) { return p.key !== 'life'; }));
-  else list = list.slice(0, 1);   // one pass a beat: each can take a minute
+  else if (list.length) list = duePasses(have, now, who, moved, true);   // a round: what's due, and what's half way there
   if (!list.length) return Promise.resolve(false);
   gst.situation = where;
   var run = { since: now };
   gst.busy = true; gst.since = now; gst.of = list.length; gst.run = run;
   gst.n = 1; gst.pass = list[0].key; gst.step = 'starting: ' + list[0].name.toLowerCase();
-  var changed = false, errors = [], saved = 0;
+  var changed = false, errors = [], saved = 0, prose = [];
   var chain = Promise.resolve();
   list.forEach(function (pass, i) {
     chain = chain.then(function () {
       if (gst.run !== run) return;   // let go as stuck; a newer run is under way
       gst.n = i + 1; gst.pass = pass.key;
-      return runPass(pass, who, now, snapshot).then(function (r) {
-        if (r.error) errors.push(pass.name + ': ' + r.error);
+      return runPass(pass, who, now, snapshot, list.length > 1).then(function (r) {
+        if (r.prose) prose.push(r.prose);
+        else if (r.error) errors.push(pass.name + ': ' + r.error);
         else if (!r.same) { changed = true; saved += r.saved; if (gst.onChange) gst.onChange(); }
       });
+    });
+  });
+  // One list from the round's answers.
+  chain = chain.then(function () {
+    if (gst.run !== run || !prose.length) return;
+    return listRound(prose, now).then(function (r) {
+      if (r.error) errors.push((prose.length === 1 ? prose[0].pass.name : 'The list') + ': ' + r.error);
+      else if (!r.same) { changed = true; saved += r.saved || 0; if (gst.onChange) gst.onChange(); }
     });
   });
   return chain.then(function () {

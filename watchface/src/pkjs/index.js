@@ -1379,9 +1379,10 @@ function isFeed(id) { return id >= composer.ID.FEED && id < composer.ID.FEED + 1
 
 // ---- the composer: your AI lays out the screen (composer.js) ------------------------------------
 // Asked again when what's on offer changes, after a dismiss or "Fetch new cards?", or after an
-// hour and a half; never more than every 15 minutes otherwise. Between plans each render applies the last one
+// hour and a half; never more than every 30 minutes otherwise (what's on offer changes with each
+// gather round, about as often). Between plans each render applies the last one
 // to fresh values. No AI key, or the composer off in settings: the rules lay out the screen.
-var PLAN_GAP = 15 * 60000, PLAN_AGE = 90 * 60000;
+var PLAN_GAP = 30 * 60000, PLAN_AGE = 90 * 60000;
 function planState() { return S.plan2 || (S.plan2 = { plan: null, sig: '', busy: false, lastTry: 0, why: null }); }
 
 function screenNow() {
@@ -1393,13 +1394,14 @@ function screenNow() {
 }
 
 // ---- words for the room (fit.js) -------------------------------------------------------------------
-// The screen about to go up, and each screen a dismiss would bring: the cards on them your AI may
-// word, whose words don't fit the room they got, are written again for it, in one call, ahead of
-// time. A refresh waits for them a little; a dismiss doesn't (the words follow, a moment later).
-// Calls are spaced: the screen going up may ask every FIT_GAP, the screens a dismiss would bring
-// only every FIT_AHEAD (they change as the cards do, and most never go up); a failed call waits
-// FIT_BACKOFF.
-var FIT = 'ai.fit', FIT_GAP = 2 * 60000, FIT_AHEAD = 15 * 60000, FIT_BACKOFF = 10 * 60000;
+// The screen about to go up, the one the next rotation brings, and each one a dismiss would bring:
+// the cards on them your AI may word, whose words don't fit the room they got, are written again
+// for it, in one call, ahead of time. That call goes when the screens change for a reason: a new
+// plan landed, or you asked (new cards, a dismiss, back on your wrist). Between those, the screens
+// rotate on what's written, and a card without its words wears the rules' words; at most every
+// FIT_IDLE a call catches up. A refresh waits for the words a little; a dismiss doesn't (they
+// follow, a moment later). A failed call waits FIT_BACKOFF, and tries again if it was due.
+var FIT = 'ai.fit', FIT_GAP = 2 * 60000, FIT_IDLE = 30 * 60000, FIT_BACKOFF = 10 * 60000;
 function fitCache() { return S.fits || (S.fits = store.getJson(FIT, {}) || {}); }
 function fitScreens(data, layout, nowOnly) {
   var pool = {};
@@ -1408,13 +1410,19 @@ function fitScreens(data, layout, nowOnly) {
   function placed(cards) { return (cards || []).map(function (c) { return pool[c.id] ? Object.assign({}, pool[c.id], { size: c.size, col: c.col, row: c.row }) : c; }); }
   var screens = [placed(layout.cards)];
   if (nowOnly) return screens;
-  (layout.cards || []).forEach(function (c) {
-    if (c.kind === P.KIND.NAV || !pool[c.id]) return;
-    var d = Object.assign({}, data, { read: read.mark(data.read || [], [pool[c.id]], data.now, data.here), prev: packer.positions(layout.cards) });
+  function after(gone) {
+    var d = Object.assign({}, data, { read: read.mark(data.read || [], gone, data.now, data.here), prev: packer.positions(layout.cards) });
     var l = composer.arrange(d, composer.build(d));
     var by = {};
     (d.pool || []).forEach(function (x) { by[x.id] = x; });
-    screens.push((l.cards || []).map(function (x) { return by[x.id] ? Object.assign({}, by[x.id], { size: x.size, col: x.col, row: x.row }) : x; }));
+    return (l.cards || []).map(function (x) { return by[x.id] ? Object.assign({}, by[x.id], { size: x.size, col: x.col, row: x.row }) : x; });
+  }
+  // The next rotation: these cards have had their turn.
+  var all = (layout.cards || []).filter(function (c) { return c.kind !== P.KIND.NAV && pool[c.id]; }).map(function (c) { return pool[c.id]; });
+  if (all.length) screens.push(after(all));
+  (layout.cards || []).forEach(function (c) {
+    if (c.kind === P.KIND.NAV || !pool[c.id]) return;
+    screens.push(after([pool[c.id]]));
   });
   return screens;
 }
@@ -1422,10 +1430,10 @@ function maybeFit(data, layout) {
   if (!data.fitOn || S.fitBusy || !layout.cards || !layout.cards.length || layout.ctx === CTX.DRIVE || resting()) return;
   var t = now(), since = t - (S.fitTry || 0);
   if (since < FIT_GAP || agent.budgetLeft() <= 5 || agent.paused()) return;
-  // The screen going up first; the dismiss screens join that call, or go alone now and then.
-  var urgent = fit.needs(fitScreens(data, layout, true), fitCache(), data.platform, screenPlan.ref, t);
-  if (!urgent.length && since < FIT_AHEAD) return;
+  var due = S.fitDue || S.refreshAsk === 'asked' || S.refreshAsk === 'woke';
+  if (!due && since < FIT_IDLE) return;
   var reqs = fit.needs(fitScreens(data, layout), fitCache(), data.platform, screenPlan.ref, t);
+  S.fitDue = false;
   if (!reqs.length) return;
   S.fitBusy = true;
   S.fitTry = t;
@@ -1441,7 +1449,7 @@ function maybeFit(data, layout) {
     try { (JSON.parse(S.lastLayout || '{}').cards || []).forEach(function (c) { onIt[c.id] = true; }); } catch (e) {}
     if (ok && reqs.some(function (q) { return q.spots.some(function (sp) { return !got[sp.key].failed; }) && (layout.cards || []).some(function (c) { return onIt[c.id] && screenPlan.ref(c) === q.ref; }); }))
       S.refreshAsk = S.refreshAsk || 'fitted';
-  }).catch(function (e) { S.fitTry = now() + FIT_BACKOFF - FIT_GAP; log('fit: ' + e.message); }).then(function () {
+  }).catch(function (e) { S.fitTry = now() + FIT_BACKOFF - FIT_GAP; S.fitDue = S.fitDue || due; log('fit: ' + e.message); }).then(function () {
     S.fitBusy = false;
     render();
   });
@@ -1493,6 +1501,7 @@ function maybePlan(data, cands) {
     if (!plan) { log('composer: no usable plan'); if (S.refreshAsk) render(); return; }
     st.plan = plan;
     st.sig = sig;
+    S.fitDue = true;   // the cards it picked get their words, for this screen and the next ones, in one go
     // The first scores (none before, or after a reset) go up now. Otherwise they wait for the next
     // refresh, ready: the screen you're looking at doesn't reshuffle under you.
     if (first || !S.lastLayout) S.refreshAsk = S.refreshAsk || 'asked';

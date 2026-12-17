@@ -1060,7 +1060,7 @@ static const char *num(const char *p, int *v) {
 #define WX_R 15   // the condition discs' radius
 #define HOUR_ROW 28   // an hour's row, standing tall (src/pkjs/measure.js)
 
-// In one row: the next three to five hours across it, each its time over its temperature at the
+// In one row: the next four or five hours across it, each its time over its temperature at the
 // left and its sky at the right, the disc's round side tucked in between the two lines. Columns
 // as wide as the narrowest line of the band allows (src/pkjs/measure.js).
 #define HOUR_COL 33
@@ -1080,9 +1080,22 @@ static int hour_r(int cw, int h, int tw, bool desc) {
   }
   return 4;
 }
-// Words for an hour as the strip shows them: the temperature with or without its °.
-static void hour_words(const char *label, int temp, bool deg, char *lb, int ll, char *t, int tl) {
-  snprintf(lb, ll, "%s", label);
+// The hour before one written "7p" (or "19"), written the same way: "6p" ("18").
+static void hour_before(const char *next, char *out, int ol) {
+  int n = 0;
+  const char *p = next;
+  while (*p >= '0' && *p <= '9') n = n * 10 + (*p++ - '0');
+  if (*p == 'a' || *p == 'p') {
+    int h = (n % 12 + (*p == 'p' ? 12 : 0) + 23) % 24;
+    snprintf(out, ol, "%d%c", h % 12 ? h % 12 : 12, h < 12 ? 'a' : 'p');
+  } else snprintf(out, ol, "%d", (n + 23) % 24);
+}
+// Words for an hour as the strip shows them: now as its hour (the one before the next), the
+// temperature with or without its °.
+static void hour_words(const Card *c, int k, const char *label, int temp, bool deg, char *lb, int ll, char *t, int tl) {
+  char next[12], spec[24];
+  if (k == 0 && !strcmp(label, "Now") && item_at(c->items, 1, next, sizeof next, spec, sizeof spec) && next[0] >= '0' && next[0] <= '9') hour_before(next, lb, ll);
+  else snprintf(lb, ll, "%s", label);
   snprintf(t, tl, deg ? "%d\u00b0" : "%d", temp);
 }
 static void draw_hours_row(GContext *ctx, GRect rc, const Card *c, int n, int top, int bottom, GColor fg, GColor tc) {
@@ -1099,8 +1112,8 @@ static void draw_hours_row(GContext *ctx, GRect rc, const Card *c, int n, int to
   if (most > 5) most = 5;
   if (most > n) most = n;
   if (most < 1) return;
-  // As many hours as leave the sky big, with degrees if they do too; down to three when the times
-  // are wide ("10p") and the row narrow.
+  // Five hours if they leave the sky big, with degrees if they do too; else four, the sky as big
+  // as they leave it.
   static const bool DEG[2] = { true, false };
   int cols = most, cw = w / cols, opt = 1, R = 0, tw = 0;
   bool found = false;
@@ -1114,7 +1127,7 @@ static void draw_hours_row(GContext *ctx, GRect rc, const Card *c, int n, int to
         item_at(c->items, k, label, sizeof label, spec, sizeof spec);
         int temp = 0;
         num(spec, &temp);
-        hour_words(label, temp, DEG[o], lb, sizeof lb, t, sizeof t);
+        hour_words(c, k, label, temp, DEG[o], lb, sizeof lb, t, sizeof t);
         int a = strcmp(lb, "Now") ? text_w(lb) : 0, b = text_w(t);
         if (a > mw) mw = a;
         if (b > mw) mw = b;
@@ -1124,7 +1137,7 @@ static void draw_hours_row(GContext *ctx, GRect rc, const Card *c, int n, int to
       if (rr > bestR) { bestR = rr; bestO = o; bestW = mw; }
       if (rr >= HOUR_R_MIN) { found = true; R = rr; opt = o; tw = mw; }
     }
-    if (!found && cols <= 3) { found = true; R = bestR; opt = bestO; tw = bestW; }
+    if (!found && cols <= 4) { found = true; R = bestR; opt = bestO; tw = bestW; }
   }
   cols++;
   cw = w / cols;
@@ -1135,10 +1148,10 @@ static void draw_hours_row(GContext *ctx, GRect rc, const Card *c, int n, int to
     const char *p = num(spec, &temp);
     p = num(p, &cond);
     num(p, &moon);
-    hour_words(label, temp, DEG[opt], lb, sizeof lb, t, sizeof t);
+    hour_words(c, k, label, temp, DEG[opt], lb, sizeof lb, t, sizeof t);
     int x = l + k * cw;
     wx_draw_small(ctx, cond, moon, GPoint(x + cw - 2 - R, top + (h - 1) / 2), R);
-    // The words flush against the sky; now goes without saying where "Now" will not fit.
+    // The words flush against the sky ("Now", with no hour after it to name it by, where it fits).
     if (strcmp(lb, "Now") || text_w(lb) <= tw) text(ctx, lb, FONT_KEY_GOTHIC_14_BOLD, GRect(x - 4, top - dy, tw + 4, 18), GTextAlignmentRight, tc);
     text(ctx, t, FONT_KEY_GOTHIC_14_BOLD, GRect(x - 4, bottom - lh - dy, tw + 4, 18), GTextAlignmentRight, fg);
   }
