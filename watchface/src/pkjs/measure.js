@@ -194,6 +194,38 @@ function card(c, size, col, row, platform) {
   try { return card0(c, size, col, row, platform); } finally { inset = rinset = 0; }
 }
 var HOUR_ROW = 28, HOUR_COL = 33;
+// ui.c's hour_r and draw_hours_row: the biggest sky that clears an hour's words (tw wide, the
+// time's 'p' tail too when desc) in a column cw wide and h tall, and how many hours a strip w wide
+// shows: as many (at most five, at least three) as keep the skies HOUR_R_MIN or bigger.
+var HOUR_R_MIN = 9, HOUR_R_MAX = 11, F14B = 'GOTHIC_14_BOLD', LH14 = 10;
+function hourR(cw, h, tw, desc) {
+  for (var r = HOUR_R_MAX; r > 4; r--) {
+    if (2 * r + 1 > h) continue;
+    var dx = 2 * (cw - 2 - r - tw), dy = h - 1 - 2 * (LH14 - 1), dd = Math.abs(h - 1 - 2 * (LH14 + 2));
+    if (dx < 0 || dx * dx + dy * dy <= 4 * r * r) continue;
+    if (desc && dx * dx + dd * dd <= 4 * r * r) continue;
+    return r;
+  }
+  return 4;
+}
+function stripHours(items, w, h) {
+  var most = Math.min(5, Math.floor(w / HOUR_COL), items.length);
+  if (most < 1) return 0;
+  for (var cols = most; cols >= 1; cols--) {
+    for (var deg = 1; deg >= 0; deg--) {
+      var mw = 0, desc = false;
+      for (var k = 0; k < cols; k++) {
+        var lb = items[k][0], t = (parseInt(items[k][1], 10) || 0) + (deg ? '°' : '');
+        var a = lb === 'Now' ? 0 : width(lb, F14B);
+        mw = Math.max(mw, a, width(t, F14B));
+        if (a && /p$/.test(lb)) desc = true;
+      }
+      if (hourR(Math.floor(w / cols), h, mw, desc) >= HOUR_R_MIN) return cols;
+    }
+    if (cols <= 3) return cols;
+  }
+  return most;
+}
 var TALL_NEED = DISC_R * 2 + 6 + 17 + 6 + 2 * 16;   // ui.c's draw_hourly, standing: an hour a row
 function card0(c, size, col, row, platform) {
   var g = geometry(platform);
@@ -209,12 +241,11 @@ function card0(c, size, col, row, platform) {
 
   if (kind === KIND.MAP || kind === KIND.NAV) return result(parts, size === SIZE.L || full ? 1 : size === SIZE.M ? 0.85 : 0.4);
   if (kind === KIND.HOURLY) {
-    // One row: the next hours across it, as many 33px columns as its narrowest line holds, at most
-    // five (ui.c's draw_hours_row: each its time over its temperature beside a big sky, four where
-    // five would shrink the skies). Four is the forecast; three is most of it.
+    // One row: the next hours across it, each its time over its temperature beside a big sky, as
+    // many as leave the skies big (ui.c's draw_hours_row). Four is the forecast; three is most of it.
     if (size === SIZE.S) {
-      var band = content(g, rc, top, bottom - top, PAD), fit = Math.min(5, Math.floor(band.w / HOUR_COL));
-      return result([part('hours', 'hours', 4, Math.min(fit, items.length), 'hidden')]);
+      var band = content(g, rc, top, bottom - top, PAD);
+      return result([part('hours', 'hours', 4, stripHours(items, band.w, bottom - top), 'hidden')]);
     }
     if (size === SIZE.T) return result([part('hours', 'hours', 3, 0, 'hidden')], 0.3);
     if (size === SIZE.V3 || size === SIZE.V4) return result([part('hours', 'hours', Math.min(items.length, 3), Math.min(4, Math.floor((bottom - top) / HOUR_ROW)), 'hidden')]);
