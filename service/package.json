@@ -1,0 +1,14 @@
+{
+  "name": "watch-hub",
+  "private": true,
+  "type": "module",
+  "description": "Hosted service for the AdaptiveInfo, Billy and Pebble Maps watch apps: one sign-in, prepaid at-cost credits, server-held API keys",
+  "scripts": {
+    "test": "node --no-warnings --test test/*.test.js",
+    "dev": "npx wrangler@4 dev",
+    "migrate:local": "npx wrangler@4 d1 migrations apply watch-hub --local",
+    "migrate:remote": "npx wrangler@4 d1 migrations apply watch-hub --remote",
+    "deploy": "npx wrangler@4 deploy"
+  },
+  "engines": { "node": ">=22.13" }
+}

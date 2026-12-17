@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/app.js" defer></script>
+</head>
+<body data-page="login" data-title="Sign in">
+<header class="top">
+  <a class="brand" href="/"><i></i><span data-name></span></a>
+  <nav><a href="/" data-nav="home">Home</a><a href="/pricing" data-nav="pricing">Pricing</a><a href="/account" data-nav="account">Account</a></nav>
+</header>
+<main>
+<h1>Sign in</h1>
+<div class="notice bad" id="linkMsg" hidden></div>
+<div class="card" id="gisCard" hidden>
+  <h2>With Google</h2>
+  <p class="hint">Use the same Google account as in Billy Companion.</p>
+  <div id="gisButton"></div>
+  <p class="msg" id="gisMsg"></p>
+</div>
+<div class="card">
+  <h2>From your phone</h2>
+  <p>Open <b>Billy Companion → <span data-name></span> → Manage account</b>. It opens this site already signed in.</p>
+  <p class="hint">The link works once and only for five minutes.</p>
+</div>
+</main>
+<footer><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><span>Not for profit. Credit at cost.</span></footer>
+</body>
+</html>

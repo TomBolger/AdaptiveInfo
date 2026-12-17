@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Your account</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/app.js" defer></script>
+</head>
+<body data-page="account" data-title="Your account">
+<header class="top">
+  <a class="brand" href="/"><i></i><span data-name></span></a>
+  <nav><a href="/" data-nav="home">Home</a><a href="/pricing" data-nav="pricing">Pricing</a><a href="/account" data-nav="account">Account</a></nav>
+</header>
+<main>
+<h1>Your account</h1>
+<div id="signedOut" hidden class="card"><p>You're not signed in.</p><div class="btns"><a class="button" href="/login">Sign in</a></div></div>
+<div id="signedIn" hidden>
+  <div class="notice" id="paidMsg" hidden></div>
+  <div class="notice bad" id="flagMsg" hidden></div>
+
+  <div class="card">
+    <h3>Balance</h3>
+    <div class="big" id="balance">–</div>
+    <p class="hint" id="who"></p>
+    <p class="hint" id="today"></p>
+  </div>
+
+  <div class="card">
+    <h2>Add credit</h2>
+    <p class="hint">Pay what you want, from <span id="minTopup">$5</span>. Stripe keeps its card fee; you get the rest.</p>
+    <div class="row"><label for="amount">Amount (US$)</label><input type="number" id="amount" min="5" step="1" value="10" inputmode="decimal"></div>
+    <p class="hint" id="feeEst"></p>
+    <div class="btns"><button id="topup">Pay with card</button></div>
+    <p class="msg" id="topupMsg"></p>
+  </div>
+
+  <div class="card">
+    <h2>Automatic top-up</h2>
+    <p class="hint">When your balance falls below a level, add credit with your saved card, up to a monthly limit.</p>
+    <div class="row"><label for="autoOn">Top up automatically</label><input type="checkbox" id="autoOn"></div>
+    <div class="row"><label for="autoX">Add this much each time (US$)</label><input type="number" id="autoX" min="5" step="1"></div>
+    <div class="row"><label for="autoT">When the balance is below (US$)</label><input type="number" id="autoT" min="0" step="0.5"></div>
+    <div class="row"><label for="autoY">Never more than this per month (US$)</label><input type="number" id="autoY" min="5" step="1"></div>
+    <p class="hint" id="autoUsed"></p>
+    <div class="btns"><button id="autoSave">Save</button></div>
+    <p class="msg" id="autoMsg"></p>
+  </div>
+
+  <div class="card">
+    <h2>Last 30 days</h2>
+    <h3>By app</h3><div id="byApp" class="scroll"></div>
+    <h3>By service</h3><div id="byService" class="scroll"></div>
+  </div>
+
+  <div class="card">
+    <h2>Payments</h2>
+    <div id="payments" class="scroll"></div>
+  </div>
+
+  <div class="card">
+    <h2>Linked apps</h2>
+    <p class="hint">Billy Companion links your apps. Remove one to cut it off right away.</p>
+    <div id="devices"></div>
+    <p class="msg" id="devMsg"></p>
+  </div>
+
+  <div class="card">
+    <h2>Refund</h2>
+    <p class="hint">Ask for your unused balance back. It's handled by hand, usually within a few days.</p>
+    <textarea id="refundNote" maxlength="500" placeholder="Anything we should know (optional)"></textarea>
+    <div class="btns"><button class="ghost" id="refund">Ask for a refund</button></div>
+    <p class="msg" id="refundMsg"></p>
+  </div>
+
+  <div class="card">
+    <h2>Delete account</h2>
+    <p class="hint">Removes your Google ID, email, sign-ins, linked apps and saved card. Any balance left is lost unless you ask for a refund first.
+      Charges and payments stay in our books without your name.</p>
+    <div class="row"><label for="delConfirm">Type <b>delete</b> to confirm</label><input type="text" id="delConfirm" autocomplete="off" style="max-width:140px"></div>
+    <div class="btns"><button class="danger" id="delete" disabled>Delete my account</button></div>
+    <p class="msg" id="delMsg"></p>
+  </div>
+
+  <div class="btns"><button class="ghost" id="signout">Sign out</button><a href="/admin" id="adminLink" hidden>Admin</a></div>
+</div>
+</main>
+<footer><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><span>Not for profit. Credit at cost.</span></footer>
+</body>
+</html>

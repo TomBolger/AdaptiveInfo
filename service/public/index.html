@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/app.js" defer></script>
+</head>
+<body data-page="home" data-title="Home">
+<header class="top">
+  <a class="brand" href="/"><i></i><span data-name></span></a>
+  <nav><a href="/" data-nav="home">Home</a><a href="/pricing" data-nav="pricing">Pricing</a><a href="/account" data-nav="account">Account</a></nav>
+</header>
+<main>
+<h1>One sign-in for your Pebble apps</h1>
+<p class="lead"><span data-name></span> lets you use AdaptiveInfo, Billy and Pebble Maps without making your own Google API keys.
+Sign in once, add some credit, and pay what Google charges. Nothing added.</p>
+
+<div class="apps">
+  <div class="card"><span class="ico" style="background:#0aa0e0">◷</span><h2>AdaptiveInfo</h2>
+    <p class="hint">A watchface that shows what matters right now: weather, your next event, travel time, deliveries.</p></div>
+  <div class="card"><span class="ico" style="background:#aa00aa">✦</span><h2>Billy</h2>
+    <p class="hint">An assistant on your wrist. Ask a question, get a short answer on the watch.</p></div>
+  <div class="card"><span class="ico" style="background:#00aa55">➤</span><h2>Pebble Maps</h2>
+    <p class="hint">Find places, get directions with spoken turns, and see the map on your watch.</p></div>
+</div>
+
+<div class="card">
+  <h2>How it works</h2>
+  <ol class="path">
+    <li>Install <b>Billy Companion</b> on your Android phone.</li>
+    <li>Open <b data-name></b> in Companion and sign in with Google. That is your account here.</li>
+    <li>Add credit, from $5. Companion links your watch apps over Bluetooth: no keys to copy.</li>
+  </ol>
+  <p class="hint">On an iPhone? The apps keep working with your own API keys, as before.</p>
+</div>
+
+<div class="card">
+  <h2>Your private things stay on your devices</h2>
+  <p>Your email, calendar and other personal data never come to our server. They go:</p>
+  <ol class="path">
+    <li>from Google to <b>your own Gemini account</b>, signed in on your phone,</li>
+    <li>to <b>Billy Companion</b> on your phone,</li>
+    <li>over <b>Bluetooth</b> to your watch,</li>
+    <li>and to the watchface's code on your phone, which puts it on the screen.</li>
+  </ol>
+  <h3>What our server sees</h3>
+  <ul>
+    <li>A token for each linked app, so we know whose credit to use.</li>
+    <li>How many requests you make and what they cost, for your balance.</li>
+    <li>Map requests (places, routes, map pictures, spoken directions). These include locations: we pass them to Google and don't keep or log them.</li>
+    <li>AI requests about public things like weather and places. For your private items, only labels such as "email, importance 4, due 3pm", never the text.</li>
+  </ul>
+  <p class="hint">We never read your Gmail, Drive or Photos, and we don't ask Google for access to them.</p>
+</div>
+
+<div class="card">
+  <h2>Not for profit</h2>
+  <ul>
+    <li>You pay what Google charges us, nothing added. <a href="/pricing">See the prices.</a></li>
+    <li>Your credit never expires. Ask for your unused balance back at any time.</li>
+    <li>Optional automatic top-up, with a monthly limit you choose.</li>
+  </ul>
+  <div class="btns"><a class="button" href="/account">Your account</a><a class="button ghost" href="/pricing">Pricing</a></div>
+</div>
+</main>
+<footer><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><span>Not for profit. Credit at cost.</span></footer>
+</body>
+</html>

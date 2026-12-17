@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/app.js" defer></script>
+</head>
+<body data-page="privacy" data-title="Privacy">
+<header class="top">
+  <a class="brand" href="/"><i></i><span data-name></span></a>
+  <nav><a href="/" data-nav="home">Home</a><a href="/pricing" data-nav="pricing">Pricing</a><a href="/account" data-nav="account">Account</a></nav>
+</header>
+<main>
+<div class="draft">Draft – needs review before launch</div>
+<h1>Privacy</h1>
+<p class="lead">Short version: your personal data stays on your phone and watch. We keep only what we need to run your balance.</p>
+
+<div class="card"><h2>Who runs this</h2>
+<p>[Operator name and contact address – to fill in.] The service is run by one person, not for profit.</p></div>
+
+<div class="card"><h2>What we keep</h2>
+<ul>
+  <li><b>Your Google account ID and email address</b>, from Sign in with Google. We use the email only for billing and to reply to you.</li>
+  <li><b>Your balance and a list of charges</b>: when, which app, which service, and the cost. Not what you asked.</li>
+  <li><b>Your linked apps</b>: their names and when they were last used. Sign-in tokens are stored only as one-way hashes.</li>
+  <li><b>Payments</b>: amount, Stripe's fee, and Stripe's IDs for you and your saved card. Stripe handles the card itself; we never see the card number.</li>
+  <li><b>Refund requests</b> you send, with any note you add.</li>
+</ul></div>
+
+<div class="card"><h2>What passes through but is not kept</h2>
+<ul>
+  <li><b>Map requests</b> (places, routes, map pictures, spoken directions) include locations. We forward them to Google and send the answer back. We don't store or log them.</li>
+  <li><b>AI requests</b> are about public things (weather, places) or carry only labels for your private items. We forward them to Google's Gemini API and don't store or log them.</li>
+</ul>
+<p>Google processes these requests under its own API terms and privacy policy.</p></div>
+
+<div class="card"><h2>What never comes here</h2>
+<p>Your email, calendar, files, photos and notes. Those go from Google to your own Gemini account on your phone, then over Bluetooth to your watch. We don't ask Google for access to Gmail, Drive or Photos.</p></div>
+
+<div class="card"><h2>Cookies</h2>
+<p>One cookie keeps you signed in to this website. No tracking or advertising cookies, no analytics.</p></div>
+
+<div class="card"><h2>Deleting your account</h2>
+<p>Delete your account from the account page at any time. We remove your Google ID, email, sign-ins, linked apps and saved card. We keep the list of charges and payments without your name, because accounting rules require it. Ask for a refund of your balance <i>before</i> you delete.</p></div>
+
+<div class="card"><h2>Changes</h2><p>If this policy changes, the new version will be here with its date. [Date – to fill in.]</p></div>
+</main>
+<footer><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><span>Not for profit. Credit at cost.</span></footer>
+</body>
+</html>
