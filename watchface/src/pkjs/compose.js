@@ -5,6 +5,7 @@ var life = require('./life');
 var P = require('./protocol');
 var packer = require('./pack');
 var composer = require('./composer');
+var fit = require('./fit');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
 var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
@@ -887,7 +888,14 @@ function arrange(d, built) {
     cards = cards.map(function (c) { return c.scored && c.tier > 1 ? Object.assign({}, c, { prio: read.tierPrio(Math.min(10, c.prio), c.tier) }) : c; });
   }
   cards = byCategory(packer.distinct(cards), 2);
-  cards.forEach(function (c) { c.temp = life.temporary(c); });
+  cards.forEach(function (c) {
+    c.temp = life.temporary(c);
+    // Words your AI may write again for the room the card gets (fit.js), and those it wrote.
+    if (d.fitOn && (composer.own(c) || c.rate === 'composer')) {
+      c.fittable = true;
+      c.fit = fit.forCard(d.fitCache, composer.ref(c), c, d.platform || 'gabbro', d.now);
+    }
+  });
   d.pool = cards;   // what the screen was made from: index.js updates values on the watch from it
   var rail = (plan && composer.railColor(plan)) || P.CTX_COLOR[d.ctx] || COLOR.cerulean;
   if (!cards.length) return { ctx: d.ctx, railColor: rail, calm: false, cards: [] };

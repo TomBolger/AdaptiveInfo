@@ -16,6 +16,7 @@ var composer = require('./compose');
 var screenPlan = require('./composer');
 var packer = require('./pack');
 var agent = require('./agent');
+var fit = require('./fit');
 var route = require('./route');
 var directions = require('./directions');
 var places = require('./places');
@@ -1145,10 +1146,13 @@ function render(force) {
   data.prev = S.prevPos;
   data.platform = platform();
   data.plan = S.plan2 && S.plan2.plan;
+  data.fitOn = agent.ready() && s.composer !== false;
+  data.fitCache = fitCache();
   S.lastData = data;
   var cands = composer.build(data);
   var layout = dismissedFilter(composer.arrange(data, cands), ctx);
   maybePlan(data, cands);
+  maybeFit(data, layout);
   layout.driveOff = !!S.driveWanted;   // the shake menu offers "Driving mode?"
   var why = refreshWhy(layout, data, force);
   if (why === 'hold') return;
@@ -1194,7 +1198,7 @@ function refreshWhy(layout, data, force) {
   }
   // The agent is scoring the cards: wait for it a little, so the screen changes once. Never when you
   // asked (a dismiss, new cards): the rules have the next cards ready, the agent's scores come later.
-  if (st.busy && force !== true) {
+  if ((st.busy || S.fitBusy) && force !== true) {
     var limit = why === 'asked' ? 45000 : why === 'urgent' ? 8000 : 30000, since = st.busySince || t;
     if (t - since < limit) {
       S.refreshAsk = why;
@@ -1322,6 +1326,54 @@ function screenNow() {
       return { title: c.name || c.title, size: screenPlan.GRID_NAME[c.size] || '2x1' };
     });
   } catch (e) { return []; }
+}
+
+// ---- words for the room (fit.js) -------------------------------------------------------------------
+// The screen about to go up, and each screen a dismiss would bring: the cards on them your AI may
+// word, whose words don't fit the room they got, are written again for it, in one call, ahead of
+// time. A refresh waits for them a little; a dismiss doesn't (the words follow, a moment later).
+var FIT = 'ai.fit';
+function fitCache() { return S.fits || (S.fits = store.getJson(FIT, {}) || {}); }
+function fitScreens(data, layout) {
+  var pool = {};
+  (data.pool || []).forEach(function (c) { pool[c.id] = c; });
+  // The card as the rules made it, where it was placed (not the short form sent to the watch).
+  function placed(cards) { return (cards || []).map(function (c) { return pool[c.id] ? Object.assign({}, pool[c.id], { size: c.size, col: c.col, row: c.row }) : c; }); }
+  var screens = [placed(layout.cards)];
+  (layout.cards || []).forEach(function (c) {
+    if (c.kind === P.KIND.NAV || !pool[c.id]) return;
+    var d = Object.assign({}, data, { read: read.mark(data.read || [], [pool[c.id]], data.now, data.here), prev: packer.positions(layout.cards) });
+    var l = composer.arrange(d, composer.build(d));
+    var by = {};
+    (d.pool || []).forEach(function (x) { by[x.id] = x; });
+    screens.push((l.cards || []).map(function (x) { return by[x.id] ? Object.assign({}, by[x.id], { size: x.size, col: x.col, row: x.row }) : x; }));
+  });
+  return screens;
+}
+function maybeFit(data, layout) {
+  if (!data.fitOn || S.fitBusy || !layout.cards || !layout.cards.length || layout.ctx === CTX.DRIVE) return;
+  var t = now();
+  if (t - (S.fitTry || 0) < 20000 || agent.budgetLeft() <= 5) return;
+  var reqs = fit.needs(fitScreens(data, layout), fitCache(), data.platform, screenPlan.ref, t);
+  if (!reqs.length) return;
+  S.fitBusy = true;
+  S.fitTry = t;
+  stats.ai(t, 'fit');
+  agent.ask(fit.system(), fit.prompt(reqs), { quick: true, maxTokens: 1500 }).then(function (json) {
+    var got = fit.clean(json, reqs, data.platform, now(), screenPlan.madeUp, screenPlan.factsOf);
+    S.fits = fit.merge(fitCache(), got, now());
+    store.setJson(FIT, S.fits);
+    var ok = reqs.filter(function (q) { return q.spots.some(function (sp) { return !got[sp.key].failed; }); }).length;
+    log('fit: ' + ok + ' of ' + reqs.length + ' cards worded for their room');
+    // Cards on the watch now that got their words: up now (the same cards, better words).
+    var onIt = {};
+    try { (JSON.parse(S.lastLayout || '{}').cards || []).forEach(function (c) { onIt[c.id] = true; }); } catch (e) {}
+    if (ok && reqs.some(function (q) { return q.spots.some(function (sp) { return !got[sp.key].failed; }) && (layout.cards || []).some(function (c) { return onIt[c.id] && screenPlan.ref(c) === q.ref; }); }))
+      S.refreshAsk = S.refreshAsk || 'fitted';
+  }).catch(function (e) { log('fit: ' + e.message); }).then(function () {
+    S.fitBusy = false;
+    render();
+  });
 }
 
 function maybePlan(data, cands) {
@@ -1879,4 +1931,4 @@ if (typeof Pebble !== 'undefined') {
   });
 }
 
-module.exports = { _S: S, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState };
+module.exports = { _S: S, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState, _maybeFit: maybeFit, _fitScreens: fitScreens };

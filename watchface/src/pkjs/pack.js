@@ -8,6 +8,7 @@
 // A screen-filling card (driving, a full map) takes the whole screen.
 var P = require('./protocol');
 var measure = require('./measure');
+var viz = require('./viz');
 var SIZE = P.SIZE, KIND = P.KIND;
 
 var UNITS = measure.UNITS;
@@ -67,9 +68,6 @@ function forms(c, z) {
     var kept = parts.slice(0, n).join('');
     out.push({ d: Object.assign({}, c, base, { body: kept.replace(/\s*[·,;]\s*$/, '').trim() }), info: 0.6 + 0.4 * kept.length / body.length });
   }
-  // In one row, its headline alone says what it is (open it on the phone for the rest): enough to
-  // be on the screen, never as good as its line.
-  if (z === SIZE.S && body && c.title && c.kind !== KIND.HOURLY) out.push({ d: Object.assign({}, c, base, { body: '' }), info: 0.66 });
   // An hour-by-hour forecast in one row is only its first line: the hours are left off.
   if (c.kind === KIND.HOURLY) out.forEach(function (f) { f.info *= 0.7; });
   return tall.concat(out);
@@ -94,7 +92,73 @@ function sizesFor(c) {
 // ---- measuring, remembered --------------------------------------------------------------------
 var memo = {}, memoN = 0;
 function key(c, z, col, row, platform) {
-  return [platform, z, col, row, c.kind, c.title, c.body, c.items, c.line, c.glance && c.glance.value, c.glance && c.glance.label].join('\u0001');
+  var f = fitsFor(c, z, col, row).map(function (w) { return w.title + '\u0002' + w.body; }).join('\u0003');
+  return [platform, z, col, row, c.kind, c.title, c.body, c.items, c.line, c.glance && c.glance.value, c.glance && c.glance.label,
+          c.fittable ? 1 : 0, f || (failedAt(c, z, col, row) ? 'failed' : '')].join('\u0001');
+}
+
+// ---- words written for the room ------------------------------------------------------------------
+// A card your AI may word (c.fittable) can be placed where its words don't fit yet: once the
+// screen is planned, the AI writes it again for the room it got (fit.js), and that text, kept in
+// c.fit by spot, is what shows. Until then the packer counts on it, by how much of the card such a
+// room can hold. Only text rooms (a row, two, three across); a cell or a column keeps its own forms.
+var FIT_SIZES = [SIZE.S, SIZE.M, SIZE.L];
+var FIT_OK = 0.97;   // reads whole, nothing gliding by
+function spotKey(z, col, row) { return z + ':' + (col || 0) + ':' + (row || 0); }
+function fitted(c, z, col, row) { var f = c.fit && c.fit[spotKey(z, col, row)]; return f && !f.failed ? f : null; }
+function failedAt(c, z, col, row) { var f = c.fit && c.fit[spotKey(z, col, row)]; return !!(f && f.failed); }
+// Words written for this card at this size: for this spot first, then for its other spots (a row
+// lower on a round face is a little wider or narrower; they're measured here like any form).
+function fitsFor(c, z, col, row) {
+  var here = fitted(c, z, col, row), out = here ? [here] : [], seen = {}, pre = z + ':';
+  if (here) seen[here.title + '\u0002' + here.body] = true;
+  Object.keys(c.fit || {}).sort().forEach(function (k) {
+    var w = c.fit[k];
+    if (k.indexOf(pre) !== 0 || !w || w.failed || seen[w.title + '\u0002' + w.body]) return;
+    seen[w.title + '\u0002' + w.body] = true;
+    out.push(w);
+  });
+  return out;
+}
+// The forms at this spot: the card's own, and the words written for it at this size.
+function formsAt(c, z, col, row) {
+  return forms(c, z).concat(fitsFor(c, z, col, row).map(function (w) {
+    return { d: Object.assign({}, c, { title: w.title || c.title, body: w.body, items: '' }), info: 1, fitted: true };
+  }));
+}
+// How many characters show whole at this spot, for a card like c (its picture in the margin
+// included): its title, and its words under it.
+var roomMemo = {};
+function room(c, z, col, row, platform) {
+  platform = platform || 'gabbro';
+  var probe = Object.assign({}, c, { kind: KIND.TEXT, items: '', line: '', glance: null, title: 'x', body: 'x' });
+  var k = [platform, z, col, row, viz.margin(probe, z), viz.right(probe, z)].join(':');
+  if (roomMemo[k]) return roomMemo[k];
+  function longest(field, partName) {
+    var lo = 0, hi = SAMPLE.length;
+    while (lo < hi) {
+      var n = Math.ceil((lo + hi) / 2), o = {};
+      o[field] = SAMPLE.slice(0, n).trim();
+      var q = measure.card(Object.assign({}, probe, o), z, col, row, platform).parts.filter(function (x) { return x.name === partName; })[0];
+      if (q && q.fate === 'fit' && !q.cramped) lo = n; else hi = n - 1;
+    }
+    return lo;
+  }
+  return (roomMemo[k] = { title: longest('title', 'title'), body: longest('body', 'body') });
+}
+// What a room the AI writes for is worth to the card: all of it when its words would fit anyway,
+// less the more of it has to go.
+function fitGuess(c, z, col, row, platform) {
+  var r = room(c, z, col, row, platform), need = String(c.title || '').length + String(c.body || '').length;
+  return 0.95 * (0.66 + 0.34 * Math.min(1, (r.title + r.body) / Math.max(1, need)));
+}
+// A placed card whose words don't fit where it is, and which the AI could write again for it:
+// the spot and its room; else null.
+function fitNeed(c, platform) {
+  if (!c.fittable || FIT_SIZES.indexOf(c.size) < 0 || fitted(c, c.size, c.col, c.row) || failedAt(c, c.size, c.col, c.row)) return null;
+  var real = bestReal(c, c.size, c.col || 0, c.row || 0, platform);
+  if (real.s >= FIT_OK) return null;
+  return { z: c.size, col: c.col || 0, row: c.row || 0, key: spotKey(c.size, c.col, c.row), room: room(c, c.size, c.col || 0, c.row || 0, platform) };
 }
 // The form that reads best at size z at this spot, and how much of the card reads there (0..1).
 function bestAt(c, z, col, row, platform) {
@@ -104,8 +168,17 @@ function bestAt(c, z, col, row, platform) {
   memoN++;
   // Remembered by the words alone: which form, and how well it reads (never the card itself,
   // which another card with the same words would get back).
+  var best = bestReal(c, z, col, row, platform);
+  // Words the AI will write for this room (fitNeed): counted on, shown as the best it has till then.
+  if (c.fittable && FIT_SIZES.indexOf(z) >= 0 && !fitted(c, z, col, row) && !failedAt(c, z, col, row) && best.s < FIT_OK) {
+    var g = fitGuess(c, z, col, row, platform);
+    if (g > best.s) best = { i: best.i, s: g, guess: true };
+  }
+  return (memo[k] = best);
+}
+function bestReal(c, z, col, row, platform) {
   var best = { i: -1, s: 0 };
-  forms(c, z).forEach(function (f, i) {
+  formsAt(c, z, col, row).forEach(function (f, i) {
     if (f.info <= best.s) return;
     var m = measure.card(f.d, z, col, row, platform), s = f.info * m.shown;
     // A one-cell value (or one standing under its picture) is only worth its cell when both halves read at a glance: "now" under a
@@ -115,7 +188,7 @@ function bestAt(c, z, col, row, platform) {
     });
     if (s > best.s + 1e-9) best = { i: i, s: s };
   });
-  return (memo[k] = best);
+  return best;
 }
 function shownAt(c, z, col, row, platform) { return bestAt(c, z, col, row, platform).s; }
 function spots(z) {
@@ -146,7 +219,7 @@ var READABLE = 0.62;   // below this a card mostly can't be read where it is: a 
 var SAYS = 0.68;       // its words, not only its headline (0.66)
 var MAX_CARDS = 8;
 var UNIT = 2000, EMPTY_CELL = 200, EMPTY_TOP = 150;   // rule 1 > rule 2 > the rest
-var QUALITY = 10, SHAPE = 1.5, PINNED = 150, GROW_TOP = 1, OVERSIZE = 2, INVERT = 6, STAY = 3;
+var QUALITY = 10, SHAPE = 1.5, PINNED = 150, GROW_TOP = 1, OVERSIZE = 2, INVERT = 4, STAY = 3;   // reading order: per point of usefulness between the two
 // A whole screen of one thing (not the driving view, a mode) is worth this many cards of its
 // usefulness: it must beat what the screen would hold instead.
 var FULL_WORTH = 2;
@@ -242,7 +315,7 @@ function pack(cards, opts) {
     // Rule 4: the more useful card reads first.
     for (var i = 0; i < used.length; i++) for (var j = 0; j < used.length; j++) {
       var a = used[i], b = used[j];
-      if (a && b && list[i].prio > list[j].prio && (b.row < a.row || b.row === a.row && b.col < a.col)) s -= INVERT;
+      if (a && b && list[i].prio > list[j].prio && (b.row < a.row || b.row === a.row && b.col < a.col)) s -= INVERT * (list[i].prio - list[j].prio + 0.5);
     }
     if (s > best.s) best = { s: s, at: used.map(function (x) { return x && { col: x.col, row: x.row, z: x.z }; }) };
   }
@@ -310,11 +383,11 @@ function positions(cards) {
 function shortForm(c, platform) {
   if (c.size === SIZE.FULL || !UNITS[c.size]) return c;
   var b = bestAt(c, c.size, c.col || 0, c.row || 0, typeof platform === 'string' ? platform : 'gabbro');
-  var f = forms(c, c.size), d = (f[b.i] || f[0] || { d: c }).d;
+  var f = formsAt(c, c.size, c.col || 0, c.row || 0), d = (f[b.i] || f[0] || { d: c }).d;
   return d === c ? c : Object.assign({}, d, { size: c.size, col: c.col, row: c.row });
 }
 
-module.exports = { pack: pack, distinct: distinct, positions: positions, fit: fit, shownAt: shownAt, dress: dress, forms: forms, splitParts: splitParts, sizesFor: sizesFor,
+module.exports = { fitNeed: fitNeed, room: room, spotKey: spotKey, FIT_OK: FIT_OK, pack: pack, distinct: distinct, positions: positions, fit: fit, shownAt: shownAt, dress: dress, forms: forms, splitParts: splitParts, sizesFor: sizesFor,
                    shortForm: shortForm, glance: glance, UNITS: UNITS, ORDER: ORDER, READABLE: READABLE };
 
 // ---- budgets: how many characters each form holds -------------------------------------------------

@@ -154,7 +154,7 @@ test('a temporary card is third in line: the long-lived ones below the first two
   const placed = K.pack([text(1, 8, 'Rain from 3pm then clearing by evening'),
                          text(2, 8, 'Standup 10am · Design review 1pm'),
                          text(4, 7, 'Gym closes at 9pm tonight'), text(5, 6, 'Library open till 8pm'),
-                         Object.assign(text(3, 2, 'Try the cider at Brick West'), { temp: true })]);
+                         Object.assign(text(3, 2, 'Cider at Brick West'), { temp: true })]);
   assert.ok(placed.some(c => c.id === 3), 'the idea is on');
   assert.ok(placed.some(c => c.id === 1) && placed.some(c => c.id === 2), 'the two that matter most stay');
 });
@@ -169,14 +169,33 @@ test('arranged with room left at the top: the clock grows into it', () => {
 });
 
 // From a watch: a map card that matters most, beside facts the agent gathered with long words.
-test('the most useful card is never left off for a less useful one, and the rest fill in as headlines', () => {
-  const know = (id, prio, title, body) => ({ id, prio, kind: P.KIND.TEXT, size: S.L, title, body, group: 'g' + id });
-  const placed = K.pack([{ id: 5, prio: 10, kind: P.KIND.MAP, size: S.M, minSize: S.M, title: 'Zoe Pickup · leave 4:59', body: '10 min · clear', group: 'travel' },
-                         know(60, 7.9, 'Rubber Chicken Game Tonight', 'Doors 4:30 PM, arrive 5 PM. LC seating sec 102-123. Halftime dance signup at the booth.'),
-                         know(61, 7.2, 'Rubber Chicken Event', 'Operation: Take Chuck home at Numerica Veterans Arena. Doors open 4:30'),
-                         know(63, 5.8, 'PebbleRemote Granted Access', 'PebbleRemote was granted access to Tesla Account on Tue, Dec 15, 2026.'),
-                         know(65, 4.4, 'GitHub Build Failures', 'Build workflows failed on two repositories (APK job) this morning.')], { platform: 'gabbro' });
-  assert.equal(placed[0].id, 5, 'the trip first');
-  assert.ok(placed.length >= 3, 'more than two cards: ' + placed.map(c => c.title));
+const watchCards = (fittable) => {
+  const know = (id, prio, title, body) => ({ id, prio, kind: P.KIND.TEXT, size: S.L, title, body, group: 'g' + id, fittable });
+  return [{ id: 5, prio: 10, kind: P.KIND.MAP, size: S.M, minSize: S.M, title: 'Zoe Pickup · leave 4:59', body: '10 min · clear', group: 'travel' },
+          know(60, 7.9, 'Rubber Chicken Game Tonight', 'Doors 4:30 PM, arrive 5 PM. LC seating sec 102-123. Halftime dance signup at the booth.'),
+          know(61, 7.2, 'Rubber Chicken Event', 'Operation: Take Chuck home at Numerica Veterans Arena. Doors open 4:30'),
+          know(63, 5.8, 'PebbleRemote Granted Access', 'PebbleRemote was granted access to Tesla Account on Tue, Dec 15, 2026.'),
+          know(65, 4.4, 'GitHub Build Failures', 'Build workflows failed on two repositories (APK job) this morning.')];
+};
+
+test('the most useful card is never left off for a less useful one; no card is a headline alone', () => {
+  const placed = K.pack(watchCards(false), { platform: 'gabbro' });
+  assert.ok(placed.some(c => c.id === 5), 'the trip is on');
   assert.equal(emptyRows(cellsOf(placed)), 0);
+  placed.filter(c => c.id !== 5).forEach(c => assert.ok(String(K.shortForm(c, 'gabbro').body).length > 0, c.title + ' says something'));
+});
+
+test('cards the AI can word go where it can write them for the room, and say which rooms need words', () => {
+  const placed = K.pack(watchCards(true), { platform: 'gabbro' });
+  assert.equal(placed[0].id, 5);
+  assert.ok(placed.length >= 3, 'more cards: ' + placed.map(c => c.title));
+  const need = placed.map(c => K.fitNeed(c, 'gabbro')).filter(Boolean);
+  assert.ok(need.length >= 1, 'words to write');
+  need.forEach(n => assert.ok(n.room.title > 10 && n.room.body > 10, JSON.stringify(n)));
+  // Written for the room, they show, whole.
+  const c = placed.find(x => K.fitNeed(x, 'gabbro'));
+  const n = K.fitNeed(c, 'gabbro');
+  c.fit = { [n.key]: { title: c.title.slice(0, n.room.title), body: 'Doors 4:30 · sec 102'.slice(0, n.room.body) } };
+  assert.equal(K.fitNeed(c, 'gabbro'), null);
+  assert.equal(K.shortForm(c, 'gabbro').body, 'Doors 4:30 · sec 102'.slice(0, n.room.body));
 });
