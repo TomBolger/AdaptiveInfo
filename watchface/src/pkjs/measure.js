@@ -211,8 +211,7 @@ function card0(c, size, col, row, platform) {
   if (kind === KIND.HOURLY) {
     // One row: the next hours across it, as many 33px columns as its narrowest line holds, at most
     // five (ui.c's draw_hours_row: each its time over its temperature beside a big sky, four where
-    // five would shrink the skies). Four is the
-    // forecast; three is most of it.
+    // five would shrink the skies). Four is the forecast; three is most of it.
     if (size === SIZE.S) {
       var band = content(g, rc, top, bottom - top, PAD), fit = Math.min(5, Math.floor(band.w / HOUR_COL));
       return result([part('hours', 'hours', 4, Math.min(fit, items.length), 'hidden')]);

@@ -85,6 +85,10 @@ test('Health says asleep but you ask for cards: you are up, and cards come; a qu
   idx._S.lastLayout = JSON.stringify({ ctx: P.CTX.SLEEP, cards: [] });
   idx._S.shown = { at: Date.now() - 60000, ctx: P.CTX.SLEEP, sig: '', keys: [] };
   idx._S.warm = false;   // (the first test's return to the face is long over)
+  require('../src/pkjs/store').set({ idleCards: 'both' });   // (the settings test turned idle cards off and hid the weather)
+  localStorage.removeItem('ai.hidden');
+  const t0 = Date.now();
+  idx._S.weather = { temp: 50, wx: 0, text: 'Clear', icon: 1, high: 55, low: 40, at: t0, hours: [0, 1, 2, 3, 4].map((k) => ({ t: t0 + k * 3600e3, temp: 50 + k, wx: 0 })) };   // (no network here)
   sent.length = 0;
   on.appmessage({ payload: { evt: P.EVT.REFRESH } });
   assert.notStrictEqual(idx._S.decision.ctx, P.CTX.SLEEP, 'asking for cards wakes the face');
