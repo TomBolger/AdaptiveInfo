@@ -172,3 +172,17 @@ the Status log once added). Commands:
   google.js sends to `<hub>/p/{places,routes,maps,tts}/...` with `Authorization: Bearer <token>`, no
   key anywhere; own key wins. 402 CREDITS → "Credits ran out". tests/hub.test.js; npm test 55/55.
   Billy still has to send the HUB link (P4–P5).
+- 2026-12-17 23:05Z: Billy `hosted` 0e8e5da: `hub/Hub.kt` (prefs `billy_hub`; default URL
+  https://watch-hub.tombolger.workers.dev; device tokens for billy/face/maps; signIn via ID token from
+  Credential Manager with the web client ID read from GET /v1/config; refreshBalance with the billy
+  device token on GET /v1/me; accountLink → POST /v1/web-link; signOut revokes devices). Watch Hub card in
+  MainActivity. FaceLink HELLO_BACK adds `hub:{url,token}` (absent = signed out/off → face should
+  unlink). PebbleMapsLink.sendHub on each Pebble Maps RELAY_PREFS until delivered (signature in prefs
+  `billy_hub_maps`). GeminiClient.gateway → `<hub>/p/gemini/v1beta/models/M:generateContent` with Bearer
+  when no own key; PlacesLookup likewise. Hosted privacy in CompanionAgent: hides Calendar/Tasks/
+  Workspace tools + get_notifications, reply_to_notification, get_billy_user_profile, find_photo; no
+  profile context; ask_my_gemini / open_google_photos_search answers returned directly
+  (Passed.private, history placeholder). Known gap: conversation history from before switching to
+  hosted could hold private text (short-lived store) — consider clearing history on sign-in.
+  Sign-in needs Tom's Web client ID in GOOGLE_CLIENT_IDS (same Google Cloud project as Billy's Android
+  client, so Credential Manager can issue it).
