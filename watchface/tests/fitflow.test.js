@@ -58,3 +58,41 @@ test('one call writes words for the screen and for the screens a dismiss would b
   idx._maybeFit(d2, again);
   assert.strictEqual(asked.length, 1, 'nothing more to write');
 });
+
+test('a failed call waits ten minutes; the screens a dismiss would bring alone wait fifteen', async () => {
+  const keep = agent.ask, realNow = Date.now;
+  let calls = 0, t = Date.now();
+  Date.now = () => t;
+  try {
+    idx._S.fits = {}; idx._S.fitTry = 0; idx._S.fitBusy = false;
+    agent.ask = () => { calls++; return Promise.reject(new Error('Gemini: HTTP 500')); };
+    const d = Object.assign(data(), { fitCache: {} });
+    const layout = C.arrange(d, C.build(d));
+    idx._maybeFit(d, layout);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(calls, 1);
+    t += 5 * 60000;
+    idx._maybeFit(d, layout);
+    assert.strictEqual(calls, 1, 'not again five minutes after a failure');
+    t += 6 * 60000;
+    idx._maybeFit(d, layout);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(calls, 2, 'tried again after ten');
+    // Words for the screen up now: only the dismiss screens' cards are left to word.
+    agent.ask = keep;
+    t += 11 * 60000;
+    const onlyNow = fit.needs(idx._fitScreens(d, layout, true), {}, 'gabbro', require('../src/pkjs/composer').ref, t);
+    const got = {};
+    onlyNow.forEach((q) => q.spots.forEach((sp) => { got[sp.key] = { at: t, title: '', words: 'Due Friday' }; }));
+    idx._S.fits = got;
+    const before = asked.length;
+    assert.ok(fit.needs(idx._fitScreens(d, layout), got, 'gabbro', require('../src/pkjs/composer').ref, t).length > 0, 'the dismiss screens still need words');
+    idx._S.fitTry = t - 3 * 60000;
+    idx._maybeFit(d, layout);
+    assert.strictEqual(asked.length, before, 'the screen up now has its words: the rest waits');
+    t += 13 * 60000;
+    idx._maybeFit(d, layout);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(asked.length, before + 1, 'and are worded fifteen minutes on');
+  } finally { agent.ask = keep; Date.now = realNow; idx._S.fitBusy = false; }
+});

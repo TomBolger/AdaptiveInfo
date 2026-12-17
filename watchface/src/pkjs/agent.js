@@ -27,12 +27,39 @@ function budgetLeft() {
   return (store.get().agentDailyLimit || 120) - u.n;
 }
 
+// Each request sent on your key: the daily budget and the per-hour counts (stats.js) count the same
+// thing, retries included.
 function spend() {
   var u = store.getJson(USAGE_KEY, { day: '', n: 0 });
   if (u.day !== today()) u = { day: today(), n: 0 };
   u.n++;
   store.setJson(USAGE_KEY, u);
+  stats.ai(Date.now(), 'key');
   return u.n;
+}
+
+// A key the company won't take right now (out of prepaid credit, no billing, over a rate limit) is
+// left alone for a while: every pass, plan and menu asking again only makes more refused calls. Out
+// of credit waits an hour (or until you change the key); a rate limit a few minutes. Remembered by
+// key, so a new key is asked at once.
+var PAUSE_KEY = 'ai.agent.pause', BILLING_PAUSE = 60 * 60000, RATE_PAUSE = 3 * 60000;
+var BILLING = /credits? (are |is )?(depleted|exhausted|used up)|credit balance|billing|insufficient.?quota|exceeded your current quota|payment|prepa(id|yment)|spend(ing)? limit|usage limit/i;
+var RATE = /rate.?limit|RESOURCE_EXHAUSTED|too many requests|HTTP 429|quota/i;
+function hashOf(t) { var h = 0; t = String(t || ''); for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+function keySig() { var p = provider(); return p ? p + ':' + hashOf(store.get()[KEYS[p]]) : ''; }
+function paused() {
+  var z = store.getJson(PAUSE_KEY, null);
+  return z && z.until > Date.now() && z.sig === keySig() ? z : null;
+}
+function notePause(e) {
+  var m = String(e && e.message || ''), billing = BILLING.test(m), ms = billing ? BILLING_PAUSE : RATE.test(m) ? RATE_PAUSE : 0;
+  if (!ms) return;
+  store.setJson(PAUSE_KEY, { until: Date.now() + ms, sig: keySig(), billing: billing, why: m.slice(0, 160) });
+}
+function unpause() { store.setJson(PAUSE_KEY, null); }
+function pauseError(z) {
+  var d = new Date(z.until), hm = d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+  return new Error((z.billing ? 'AI on your key is paused until ' + hm + ': ' : 'AI on your key waits until ' + hm + ' (rate limit): ') + z.why);
 }
 
 function usage() {
@@ -153,8 +180,11 @@ function geminiParts(text) {
   }
   var parts = [];
   Object.defineProperty(parts, 'finish', { value: '', writable: true, enumerable: false });   // why it stopped, not a part
+  Object.defineProperty(parts, 'usage', { value: null, writable: true, enumerable: false });  // tokens, from the last chunk
   chunks.forEach(function (ch) {
     if (ch && ch.error) throw new Error('Gemini: ' + String(ch.error.message || ch.error.status || 'error').slice(0, 120));
+    var u = ch && ch.usageMetadata;
+    if (u) parts.usage = { in: u.promptTokenCount || 0, out: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), think: u.thoughtsTokenCount || 0 };
     var cand = ch && ch.candidates && ch.candidates[0], c = cand && cand.content;
     if (cand && cand.finishReason) parts.finish = cand.finishReason;
     ((c && c.parts) || []).forEach(function (p) {
@@ -169,6 +199,19 @@ function geminiParts(text) {
   return parts;
 }
 
+// How hard a Gemini model thinks: low, as Claude and ChatGPT are asked (effort low). Left to itself a
+// Gemini 3 model thinks hard on every call, and its thinking is billed as output: most of what a
+// short JSON answer cost. 2.5 models take a token budget instead. A model that refuses the setting
+// is asked without it from then on.
+var noLevel = {};
+function thinkingConfig(model, opts) {
+  var tc = { includeThoughts: true };
+  if (noLevel[model]) return tc;
+  if (/^gemini-2\.5/.test(model)) tc.thinkingBudget = opts.think === 'high' ? 4096 : 1024;
+  else tc.thinkingLevel = opts.think || 'low';
+  return tc;
+}
+
 function gemini(system, contents, declarations, opts) {
   var s = store.get(), model = geminiModel();
   var body = {
@@ -180,7 +223,7 @@ function gemini(system, contents, declarations, opts) {
   // A Gemini model that thinks counts its thinking against maxOutputTokens: the limits here are for
   // the answer, so thinking gets its own room on top, or the answer is cut off mid-list.
   if (thinks(model)) {
-    body.generationConfig.thinkingConfig = { includeThoughts: true };
+    body.generationConfig.thinkingConfig = thinkingConfig(model, opts);
     body.generationConfig.maxOutputTokens += THINKING_ROOM;
   }
   var tools = [];
@@ -197,10 +240,15 @@ function gemini(system, contents, declarations, opts) {
         try { j = JSON.parse(r.text); } catch (e) {}
         if (Array.isArray(j)) j = j[0];
         var msg = j && j.error && (j.error.message || j.error.status);
+        var tc = body.generationConfig.thinkingConfig;
+        if (r.status === 400 && tc && (tc.thinkingLevel || tc.thinkingBudget) && /think/i.test(String(msg || ''))) {
+          noLevel[model] = true;   // refused, not billed: once more without it
+          return gemini(system, contents, declarations, Object.assign({}, opts, { uncounted: true }));
+        }
         throw new Error('Gemini: ' + (msg ? String(msg).slice(0, 120) : 'HTTP ' + r.status));
       }
       var parts = geminiParts(r.text);
-      return { role: 'model', parts: parts, finish: parts.finish };
+      return { role: 'model', parts: parts, finish: parts.finish, usage: parts.usage };
     });
 }
 
@@ -265,7 +313,9 @@ function claude(system, contents, declarations, opts) {
         if (b.type === 'text') parts.push({ text: b.text });
         else if (b.type === 'tool_use') parts.push({ functionCall: { id: b.id, name: b.name, args: b.input || {} } });
       });
-      return { role: 'model', parts: parts, raw: { provider: 'claude', content: r.content } };
+      var u = r.usage || {};
+      return { role: 'model', parts: parts, raw: { provider: 'claude', content: r.content },
+               usage: { in: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), out: u.output_tokens || 0, think: 0 } };
     });
   }
   return send(0);
@@ -320,7 +370,9 @@ function openai(system, contents, declarations, opts) {
         parts.push({ functionCall: { id: o.call_id, name: o.name, args: args } });
       }
     });
-    return { role: 'model', parts: parts, raw: { provider: 'openai', output: r.output || [] } };
+    var u = r.usage || {};
+    return { role: 'model', parts: parts, raw: { provider: 'openai', output: r.output || [] },
+             usage: { in: u.input_tokens || 0, out: u.output_tokens || 0, think: (u.output_tokens_details && u.output_tokens_details.reasoning_tokens) || 0 } };
   });
 }
 
@@ -333,17 +385,26 @@ var IMPL = { gemini: gemini, claude: claude, openai: openai };
 // opts.uncounted: not against the daily budget (the layout lab's debug build only).
 // opts.quick: the fast model you chose for the shake menu (Claude and ChatGPT; Gemini's usual model is
 // already quick), retried once on your main model if the quick one fails.
+// opts.purpose: what it's for ('screen', 'fit', 'gather', 'list', 'menu', 'chat'), for the token counts.
 function turn(system, contents, declarations, opts) {
   var p = provider();
   opts = opts || {};
   if (!p) return Promise.reject(new Error('no AI key'));
   if (!opts.uncounted && budgetLeft() <= 0) return Promise.reject(new Error('daily agent limit reached'));
-  stats.ai(Date.now(), 'key');
+  var z = paused();
+  if (z && !opts.uncounted) return Promise.reject(pauseError(z));
+  if (opts.uncounted) stats.ai(Date.now(), 'lab');
   var s = store.get(), quickModel = p === 'claude' ? s.claudeQuickModel : p === 'openai' ? s.openaiQuickModel : '';
-  if (!opts.quick || !quickModel) return IMPL[p](system, contents, declarations, Object.assign({}, opts, { quick: false }));
-  return IMPL[p](system, contents, declarations, opts).catch(function (e) {
-    if (/limit reached/.test(e.message)) throw e;
-    return IMPL[p](system, contents, declarations, Object.assign({}, opts, { quick: false }));
+  function run(o) {
+    return IMPL[p](system, contents, declarations, o).then(function (c) {
+      stats.tokens(Date.now(), opts.uncounted ? 'lab' : opts.purpose || 'other', c.usage);
+      return c;
+    }, function (e) { notePause(e); throw e; });
+  }
+  if (!opts.quick || !quickModel) return run(Object.assign({}, opts, { quick: false }));
+  return run(opts).catch(function (e) {
+    if (/limit reached/.test(e.message) || paused()) throw e;   // the main model would be refused too
+    return run(Object.assign({}, opts, { quick: false }));
   });
 }
 
@@ -399,4 +460,4 @@ function models(who) {
   return p.then(function (list) { modelCache[who] = { at: Date.now(), list: list.slice(0, 60) }; return modelCache[who].list; });
 }
 
-module.exports = { geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, test: test, usage: usage, budgetLeft: budgetLeft, validate: validate, extractJson: extractJson };
+module.exports = { geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, test: test, usage: usage, budgetLeft: budgetLeft, paused: paused, unpause: unpause, validate: validate, extractJson: extractJson };

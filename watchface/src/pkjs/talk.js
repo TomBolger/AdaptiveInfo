@@ -174,7 +174,7 @@ function prepare() {
   if (!agent.ready()) p.promise = Promise.resolve(rules);
   else {
     p.promise = deadline(agent.turn(TREE_SYSTEM, [{ role: 'user', parts: [{ text: describe(sc) }] }], [],
-                                    { quick: true, timeoutMs: 15000, maxTokens: 900 }), TREE_DEADLINE_MS)
+                                    { quick: true, timeoutMs: 15000, maxTokens: 900, purpose: 'menu' }), TREE_DEADLINE_MS)
       .then(function (c) {
         var obj = agent.extractJson(agent.textOf(c.parts));
         if (!obj || !(obj.q || obj.do || obj.say)) throw new Error('no questions in the answer');
@@ -357,7 +357,7 @@ function chat(text, opts) {
   if (contents[0].role !== 'user') contents.shift();
   var system = chatSystem(env.screen()), did = [];
   function step(n) {
-    return agent.turn(system, contents, TOOLS, { quick: !!opts.quick, maxTokens: 900 }).then(function (c) {
+    return agent.turn(system, contents, TOOLS, { quick: !!opts.quick, maxTokens: 900, purpose: 'chat' }).then(function (c) {
       contents.push({ role: c.role, parts: c.parts });
       var calls = (c.parts || []).filter(function (p) { return p.functionCall; });
       if (!calls.length || n >= 4) return agent.textOf(c.parts).trim() || (did.length ? did.join(' ') : 'Done.');

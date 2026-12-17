@@ -256,6 +256,17 @@ function fits(pass, about, src) {
 }
 var PACE = { often: 0.67, normal: 1, light: 2 };
 var RETRY_MIN = 10, MOVED_MIN = 10, STUCK_MS = 6 * 60000;
+// An unchanged answer counts as nothing new for up to SAME_FOR (then a list is made again, so times
+// like "tomorrow" are read afresh); an answer under SHORT characters is a "nothing" or a "can't".
+var SAME_FOR = 3 * 3600000, SHORT = 240;
+// What a pass read (or Gemini said) is what made the list we have, not long ago.
+function sameAs(k, pass, h, now) {
+  var was = (k.inputs || {})[pass.key];
+  return !!(was && was.h === h && now - was.at < SAME_FOR && !(k.failed || {})[pass.key]);
+}
+// One plain sentence with no number in it: "Nothing new in your Gmail." (a time or a date means a thing).
+function onlyWords(t) { t = String(t || '').trim(); return !/\d/.test(t) && !/\n/.test(t) && (t.match(/[.!?](\s|$)/g) || []).length <= 1; }
+function hashOf(t) { var h = 0; t = String(t || ''); for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 
 function passOf(key) { return PASSES.filter(function (p) { return p.key === key; })[0] || null; }
 function pace() { return PACE[store.get().gatherPace] || 1; }
@@ -436,7 +447,7 @@ function merge(prev, o, now, pass, by) {
     return a.until != null && b.until != null && Math.abs(a.until - b.until) <= 3 * 3600000;
   }).sort(function (a, b) { return b.importance - a.importance || a.until - b.until; }).slice(0, 40);
   notes = newest(notes, function (m) { return m.text; }, 0.55);
-  return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now, last: prev.last || {}, failed: prev.failed || {} },
+  return { kb: { rev: 'g' + now, items: list, notes: notes.slice(-30), retired: retired, at: now, last: prev.last || {}, failed: prev.failed || {}, inputs: prev.inputs || {} },
            saved: saved, dropped: dropped };
 }
 
@@ -491,7 +502,7 @@ var GOOGLE_SYSTEM = 'You pick what someone should see on their smartwatch face i
   'with "time" (when to be there) and "place" (the place or address exactly as written). Something days away matters from the day ' +
   'before ("from"). "source" is gmail, calendar or tasks. Reply with only this JSON: ' + SHAPE + '. At most 12 items and 3 notes.';
 
-function googleAsk(pass, now, have) {
+function googleAsk(pass, now, have, meta) {
   gst.step = pass.key === 'mail' ? 'reading your Gmail' : 'reading your Google Calendar and Tasks';
   var reading = pass.key === 'mail'
     ? google.mail().then(function (m) { return 'GMAIL (recent, newest first): ' + JSON.stringify(m); })
@@ -501,13 +512,17 @@ function googleAsk(pass, now, have) {
                '\n\nTASKS (due soon): ' + (r[1] instanceof Error ? 'could not be read' : JSON.stringify(r[1]));
       });
   return reading.then(function (data) {
+    // The same mail or calendar as last time it made a list: nothing to ask.
+    var h = hashOf(data);
+    if (sameAs(store.getJson(GEM_KB, EMPTY), pass, h, now)) return { same: true };
+    meta.inHash = h;
     var known = (have.items || []).filter(function (it) { return it.pass === pass.key; }).slice(0, 12).map(function (it) { return it.about + ' (' + it.title + ')'; });
     var q = 'It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ').\n' +
             (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep the same "about" for the same thing; mark finished ones "done": true.\n' : '') +
             standing() + '\n' + data;
     if (agent.ready()) {
       gst.step = 'making a list from your ' + (pass.key === 'mail' ? 'mail' : 'calendar and tasks');
-      return agent.ask(GOOGLE_SYSTEM, q, { maxTokens: 2500 });
+      return agent.ask(GOOGLE_SYSTEM, q, { maxTokens: 2500, purpose: 'gather' });
     }
     gst.step = 'asking your Gemini account to make a list';
     return mygemini.ask(GOOGLE_SYSTEM + '\n\n' + q, { full: true }).then(function (r) { return extract(r.text); });
@@ -517,15 +532,17 @@ function googleAsk(pass, now, have) {
 // One pass: ask, make the list, save it. Resolves true when it saved something.
 function runPass(pass, who, now, snapshot) {
   var kbNow = store.getJson(GEM_KB, EMPTY), seen = null, by = who === 'gemini' ? 'Gemini' : agent.name() || 'your AI';
-  var asking;
+  var asking, meta = {};
   if (viaGoogle(pass)) {
     by = 'Google';
-    asking = googleAsk(pass, now, kbNow);
+    asking = googleAsk(pass, now, kbNow, meta);
   } else if (who === 'api') {
     gst.step = 'asking ' + by + ' about ' + pass.name.toLowerCase();
-    asking = agent.ask(API_SYSTEM, apiQuestion(now, snapshot, kbNow, pass), { search: pass.key === 'life', maxTokens: 2500 });
+    asking = agent.ask(API_SYSTEM, apiQuestion(now, snapshot, kbNow, pass), { search: pass.key === 'life', maxTokens: 2500, purpose: 'gather' });
   } else {
-    var prose = agent.ready(), q = question(now, snapshot, kbNow, pass, prose);
+    // Your key makes the list from Gemini's plain answer; with no key, or your key out of credit for
+    // now, Gemini is asked for the list itself.
+    var prose = agent.ready() && !agent.paused(), q = question(now, snapshot, kbNow, pass, prose);
     var ask = function () {   // a connection that drops mid-answer gets one more try straight away
       return mygemini.ask(q, { full: true }).catch(function (e) { if (/dropped|too long/.test(e.message)) return mygemini.ask(q, { full: true }); throw e; });
     };
@@ -540,10 +557,17 @@ function runPass(pass, who, now, snapshot) {
       if (r.held) seen.held = true;
       if (!prose) return extract(r.text);
       if (!String(r.text || '').trim()) return null;
+      // Some answers need no list-making call: word for word what it said last time, a short "nothing
+      // new" (what's known stays until its window closes), or a short "I can't open Gmail".
+      var h = hashOf(String(r.text).replace(/\s+/g, ' ').trim()), bare = seen.len < SHORT && onlyWords(r.text);
+      if (!r.held && sameAs(kbNow, pass, h, now)) return { same: true };
+      if (!r.held && bare && seen.nothing && !seen.refused) return { same: true, nothing: true };
+      if (!r.held && bare && seen.refused) return null;
+      meta.inHash = h;
       store.setJson(GEM_HELD, { pass: pass.key, at: held ? held.at : now, text: String(r.text).slice(0, 6000) });
       gst.step = 'making a list of what Gemini found about ' + pass.name.toLowerCase();
       return agent.ask(STRUCTURE, 'Now: ' + localIso(now) + ' (' + new Date(now).toString().slice(0, 15) + ').\n\nWhat it found:\n' +
-                       String(r.text).slice(0, 6000), { maxTokens: 2500 }).then(function (o) {
+                       String(r.text).slice(0, 6000), { maxTokens: 2500, purpose: 'list' }).then(function (o) {
         if (o) store.setJson(GEM_HELD, null);
         return o;
       });
@@ -551,9 +575,19 @@ function runPass(pass, who, now, snapshot) {
   }
   return asking.then(function (o) {
     if (!o) { var err = new Error((who === 'api' ? by : 'Gemini') + '\'s answer had no list I could read'); err.seen = seen; throw err; }
+    if (o.same) {   // nothing new: what's known stays, the pass's pace starts again
+      var k0 = store.getJson(GEM_KB, EMPTY);
+      k0.last = k0.last || {}; k0.failed = k0.failed || {};
+      k0.last[pass.key] = now;
+      delete k0.failed[pass.key];
+      store.setJson(GEM_KB, k0);
+      logGem({ by: by, pass: pass.key, at: Date.now(), saved: 0, dropped: 0, items: (k0.items || []).length, same: true, nothing: !!o.nothing, seen: seen });
+      return { saved: 0, same: true };
+    }
     var m = merge(store.getJson(GEM_KB, EMPTY), o, Date.now(), pass.key, by);
     m.kb.last[pass.key] = now;
     delete m.kb.failed[pass.key];
+    if (meta.inHash) { m.kb.inputs = m.kb.inputs || {}; m.kb.inputs[pass.key] = { h: meta.inHash, at: now }; }
     store.setJson(GEM_KB, m.kb);
     logGem({ by: by, pass: pass.key, at: Date.now(), saved: m.saved, dropped: m.dropped, items: m.kb.items.length, prose: who !== 'api' && by !== 'Google', seen: seen });
     return { saved: m.saved };
@@ -603,7 +637,7 @@ function pullGemini(screen, snapshot, force) {
       gst.n = i + 1; gst.pass = pass.key;
       return runPass(pass, who, now, snapshot).then(function (r) {
         if (r.error) errors.push(pass.name + ': ' + r.error);
-        else { changed = true; saved += r.saved; if (gst.onChange) gst.onChange(); }
+        else if (!r.same) { changed = true; saved += r.saved; if (gst.onChange) gst.onChange(); }
       });
     });
   });

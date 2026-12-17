@@ -646,6 +646,8 @@ function render(st) {
   if (st.drive) lines.push('Driving: ' + (st.drive.to ? 'to ' + esc(st.drive.to) + (st.drive.routed ? ' (' + esc(st.drive.source) + ')' : ', finding a route') : 'no destination') +
     (st.drive.next ? ' · next: ' + esc(st.drive.next) : '') + ' · GPS ' + esc(st.drive.gps) + ' · map: ' + esc(st.drive.map) + (st.drive.error ? ' · ' + esc(st.drive.error) : ''));
   lines.push('AI: ' + (st.agent.provider || 'no key yet') + ' · calls today: ' + st.agent.used + (st.agent.error ? ' · last error: ' + esc(st.agent.error) : ''));
+  if (st.agent.paused) lines.push('<b>AI on your key is paused</b> until ' + new Date(st.agent.paused.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+    ' (' + esc(st.agent.paused.why) + ')' + (st.agent.paused.billing ? '. It tries again then; once you have added credit, saving your key again starts it at once.' : '.'));
   el('now').innerHTML = lines.join('<br>');
   renderGem(st);
   renderRatings(st);
@@ -687,7 +689,24 @@ function usageText(u) {
   out.push('<b>Last hour:</b> the screen was redrawn ' + (h.frames || 0) + ' times; the watch heard ' + (h.msgsIn || 0) + ' messages from the phone' +
     (sent ? ' (' + esc(sent) + ')' : '') + ' and checked in ' + (h.hb || 0) + ' times' + (h.starts ? '; the face started ' + h.starts + ' times' : '') + '.');
   if (asks.length) out.push('AI questions: ' + asks.join(', ') + '.');
+  var tl = tokenLine(d.tok);
+  if (tl) out.push('<b>AI on your key, last 24 h:</b> ' + tl);
   return out.join('<br>');
+}
+// Calls and tokens on your key by what they were for (agent.js counts them from each answer).
+var TOK_NAMES = { screen: 'screen plans', fit: 'card words', gather: 'Gather', list: 'Gather lists', menu: 'shake menu', chat: 'chat', other: 'other', lab: 'lab' };
+function kTok(n) { return n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
+function tokenLine(tok) {
+  if (!tok) return '';
+  var ks = Object.keys(tok).filter(function (k) { return tok[k].calls; }).sort(function (a, b) { return (tok[b].in + tok[b].out) - (tok[a].in + tok[a].out); });
+  if (!ks.length) return '';
+  var all = { calls: 0, in: 0, out: 0 };
+  var parts = ks.map(function (k) {
+    var x = tok[k];
+    all.calls += x.calls; all.in += x.in; all.out += x.out;
+    return esc(TOK_NAMES[k] || k) + ' ' + x.calls + ' (' + kTok(x.in) + ' in, ' + kTok(x.out) + ' out' + (x.think ? ', ' + kTok(x.think) + ' thinking' : '') + ')';
+  });
+  return all.calls + ' answers, ' + kTok(all.in) + ' tokens in and ' + kTok(all.out) + ' out: ' + parts.join('; ') + '.';
 }
 function renderPower(st) {
   var p = st.power || {}, name = p.profile || 'normal';

@@ -35,17 +35,28 @@ function heartbeat(t, p) {
 }
 function sent(t, group) { var b = bucket(t), g = group || 'other'; b.sent[g] = (b.sent[g] || 0) + 1; save(); }
 function ai(t, who) { var b = bucket(t); b.ai[who] = (b.ai[who] || 0) + 1; save(); }
+// Tokens each answer used, by what it was for: { calls, in, out (answer and thinking), think }.
+function tokens(t, what, u) {
+  if (!u) return;
+  var b = bucket(t), tok = b.tok || (b.tok = {}), x = tok[what] || (tok[what] = { calls: 0, in: 0, out: 0, think: 0 });
+  x.calls++; x.in += u.in || 0; x.out += u.out || 0; x.think += u.think || 0;
+  save();
+}
 function start(t) { bucket(t).starts++; save(true); }
 
 // The last `n` hours, added up, and how fast the battery fell while it wasn't charging.
 function summary(t, n) {
-  var s = st(), since = t - (n || 1) * HOUR, out = { hours: 0, hb: 0, frames: 0, msgsIn: 0, sent: {}, ai: {}, starts: 0 };
+  var s = st(), since = t - (n || 1) * HOUR, out = { hours: 0, hb: 0, frames: 0, msgsIn: 0, sent: {}, ai: {}, tok: {}, starts: 0 };
   s.hours.forEach(function (b) {
     if (b.h + HOUR <= since) return;
     out.hours++;
     ['hb', 'frames', 'msgsIn', 'starts'].forEach(function (k) { out[k] += b[k] || 0; });
     Object.keys(b.sent).forEach(function (k) { out.sent[k] = (out.sent[k] || 0) + b.sent[k]; });
     Object.keys(b.ai).forEach(function (k) { out.ai[k] = (out.ai[k] || 0) + b.ai[k]; });
+    Object.keys(b.tok || {}).forEach(function (k) {
+      var x = out.tok[k] || (out.tok[k] = { calls: 0, in: 0, out: 0, think: 0 });
+      ['calls', 'in', 'out', 'think'].forEach(function (f) { x[f] += b.tok[k][f] || 0; });
+    });
   });
   out.drain = drain(s.batt, t);
   return out;
@@ -63,5 +74,5 @@ function drain(list, t) {
   return { from: a.pct, to: z.pct, hours: Math.round(hrs * 10) / 10, perDay: Math.round((a.pct - z.pct) / hrs * 24) };
 }
 
-module.exports = { heartbeat: heartbeat, sent: sent, ai: ai, start: start, summary: summary, _drain: drain,
+module.exports = { heartbeat: heartbeat, sent: sent, ai: ai, tokens: tokens, start: start, summary: summary, _drain: drain,
                    _reset: function () { S = null; store.setJson(KEY, null); } };

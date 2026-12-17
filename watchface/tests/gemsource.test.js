@@ -255,3 +255,50 @@ test('inbox: another assistant\'s request goes to the face\'s assistant and the 
     assert.equal(posted[2].body.answers, undefined, 'sent once');
   } finally { net.postJson = keep; K.onAsk(null); }
 });
+
+test('no list-making call when Gemini says what it said last time, a bare "nothing new" or a bare "can\'t"; out of credit, Gemini makes the list', async () => {
+  reset();
+  store.set({ myGemini: true, geminiKey: 'k' });
+  const agent = require('../src/pkjs/agent');
+  const keep = { ask: agent.ask, paused: agent.paused };
+  let lists = 0;
+  agent.ask = () => { lists++; return Promise.resolve({ items: [{ about: 'idea:recipe', title: 'Miso salmon', source: 'chats', importance: 3 }] }); };
+  const t = Date.now();
+  const allDone = () => { const k = store.getJson('ai.gem.kb'); k.last = { mail: Date.now(), calendar: Date.now(), trips: Date.now(), life: Date.now() }; store.setJson('ai.gem.kb', k); };
+  try {
+    store.setJson('ai.gem.kb', { rev: 'g1', items: [], notes: [], at: t - 2 * H, last: { mail: t, calendar: t, trips: t, life: t } });
+    answer = '- Miso salmon tonight, from our chats';
+    assert.equal(await K.sync(null, null, true), true);
+    assert.equal(lists, 1);
+    allDone();
+    answer = '-  Miso salmon tonight,\nfrom our chats ';   // the same words, spaced differently
+    assert.equal(await K.sync(null, null, true), false, 'nothing new');
+    assert.equal(lists, 1, 'no second list-making call');
+    assert.equal(K.kb().items[0].about, 'idea:recipe', 'what it knew stays');
+    assert.equal(K.status().syncs[0].same, true);
+    allDone();
+    answer = 'Nothing new to suggest right now.';
+    assert.equal(await K.sync(null, null, true), false);
+    assert.equal(lists, 1);
+    assert.equal(K.kb().items.length, 1);
+    allDone();
+    answer = 'I can\u2019t open your saved info right now.';
+    await K.sync(null, null, true);
+    assert.equal(lists, 1);
+    assert.match(K.status().syncs[0].error, /no list I could read/);
+    // A short answer with a time in it is a thing, not a "nothing": its list is made.
+    store.setJson('ai.gem.kb', Object.assign(store.getJson('ai.gem.kb'), { failed: {} }));
+    allDone();
+    answer = 'No events, but dinner with Sam at 7pm (calendar).';
+    await K.sync(null, null, true);
+    assert.equal(lists, 2);
+    // Your key out of credit: Gemini is asked for the list itself, and nothing goes to the key.
+    agent.paused = () => ({ until: Date.now() + H, billing: true, why: 'credits depleted' });
+    allDone();
+    answer = '{"items":[{"about":"idea:watch-severance","title":"Severance S3","source":"chats","importance":3}]}';
+    asked = [];
+    assert.equal(await K.sync(null, null, true), true);
+    assert.match(asked[0], /Reply with only this JSON/);
+    assert.equal(lists, 2);
+  } finally { agent.ask = keep.ask; agent.paused = keep.paused; store.set({ geminiKey: '' }); }
+});

@@ -1338,9 +1338,9 @@ function isFeed(id) { return id >= composer.ID.FEED && id < composer.ID.FEED + 1
 
 // ---- the composer: your AI lays out the screen (composer.js) ------------------------------------
 // Asked again when what's on offer changes, after a dismiss or "Fetch new cards?", or after an
-// hour; never more than every 10 minutes otherwise. Between plans each render applies the last one
+// hour and a half; never more than every 15 minutes otherwise. Between plans each render applies the last one
 // to fresh values. No AI key, or the composer off in settings: the rules lay out the screen.
-var PLAN_GAP = 10 * 60000, PLAN_AGE = 60 * 60000;
+var PLAN_GAP = 15 * 60000, PLAN_AGE = 90 * 60000;
 function planState() { return S.plan2 || (S.plan2 = { plan: null, sig: '', busy: false, lastTry: 0, why: null }); }
 
 function screenNow() {
@@ -1355,14 +1355,18 @@ function screenNow() {
 // The screen about to go up, and each screen a dismiss would bring: the cards on them your AI may
 // word, whose words don't fit the room they got, are written again for it, in one call, ahead of
 // time. A refresh waits for them a little; a dismiss doesn't (the words follow, a moment later).
-var FIT = 'ai.fit';
+// Calls are spaced: the screen going up may ask every FIT_GAP, the screens a dismiss would bring
+// only every FIT_AHEAD (they change as the cards do, and most never go up); a failed call waits
+// FIT_BACKOFF.
+var FIT = 'ai.fit', FIT_GAP = 2 * 60000, FIT_AHEAD = 15 * 60000, FIT_BACKOFF = 10 * 60000;
 function fitCache() { return S.fits || (S.fits = store.getJson(FIT, {}) || {}); }
-function fitScreens(data, layout) {
+function fitScreens(data, layout, nowOnly) {
   var pool = {};
   (data.pool || []).forEach(function (c) { pool[c.id] = c; });
   // The card as the rules made it, where it was placed (not the short form sent to the watch).
   function placed(cards) { return (cards || []).map(function (c) { return pool[c.id] ? Object.assign({}, pool[c.id], { size: c.size, col: c.col, row: c.row }) : c; }); }
   var screens = [placed(layout.cards)];
+  if (nowOnly) return screens;
   (layout.cards || []).forEach(function (c) {
     if (c.kind === P.KIND.NAV || !pool[c.id]) return;
     var d = Object.assign({}, data, { read: read.mark(data.read || [], [pool[c.id]], data.now, data.here), prev: packer.positions(layout.cards) });
@@ -1375,14 +1379,17 @@ function fitScreens(data, layout) {
 }
 function maybeFit(data, layout) {
   if (!data.fitOn || S.fitBusy || !layout.cards || !layout.cards.length || layout.ctx === CTX.DRIVE) return;
-  var t = now();
-  if (t - (S.fitTry || 0) < 20000 || agent.budgetLeft() <= 5) return;
+  var t = now(), since = t - (S.fitTry || 0);
+  if (since < FIT_GAP || agent.budgetLeft() <= 5 || agent.paused()) return;
+  // The screen going up first; the dismiss screens join that call, or go alone now and then.
+  var urgent = fit.needs(fitScreens(data, layout, true), fitCache(), data.platform, screenPlan.ref, t);
+  if (!urgent.length && since < FIT_AHEAD) return;
   var reqs = fit.needs(fitScreens(data, layout), fitCache(), data.platform, screenPlan.ref, t);
   if (!reqs.length) return;
   S.fitBusy = true;
   S.fitTry = t;
   stats.ai(t, 'fit');
-  agent.ask(fit.system(), fit.prompt(reqs), { quick: true, maxTokens: 1500 }).then(function (json) {
+  agent.ask(fit.system(), fit.prompt(reqs), { quick: true, maxTokens: 1500, purpose: 'fit' }).then(function (json) {
     var got = fit.clean(json, reqs, data.platform, now(), screenPlan.madeUp, screenPlan.factsOf);
     S.fits = fit.merge(fitCache(), got, now());
     store.setJson(FIT, S.fits);
@@ -1393,7 +1400,7 @@ function maybeFit(data, layout) {
     try { (JSON.parse(S.lastLayout || '{}').cards || []).forEach(function (c) { onIt[c.id] = true; }); } catch (e) {}
     if (ok && reqs.some(function (q) { return q.spots.some(function (sp) { return !got[sp.key].failed; }) && (layout.cards || []).some(function (c) { return onIt[c.id] && screenPlan.ref(c) === q.ref; }); }))
       S.refreshAsk = S.refreshAsk || 'fitted';
-  }).catch(function (e) { log('fit: ' + e.message); }).then(function () {
+  }).catch(function (e) { S.fitTry = now() + FIT_BACKOFF - FIT_GAP; log('fit: ' + e.message); }).then(function () {
     S.fitBusy = false;
     render();
   });
@@ -1407,6 +1414,7 @@ function maybePlan(data, cands) {
   var stale = !st.plan || st.sig !== sig || t - st.plan.at > PLAN_AGE;
   if (!why && (!stale || t - st.lastTry < PLAN_GAP)) return;
   if (!why && agent.budgetLeft() <= 5) return;   // leave some for the shake menu
+  if (agent.paused()) return;                      // out of credit or rate-limited: the rules lay it out
   st.busy = true;
   st.busySince = t;
   st.lastTry = t;
@@ -1435,7 +1443,7 @@ function maybePlan(data, cands) {
   stats.ai(t, 'screen');
   // The watch's thinking dots only when you're waiting for this screen: you asked for new cards or
   // dismissed one, or there's no plan yet. A routine re-plan happens quietly.
-  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 4000 });
+  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input), { quick: true, maxTokens: 4000, purpose: 'screen' });
   var first = !st.plan;
   (first ? busy.track(ask) : ask).then(function (json) {
     st.busy = false;
@@ -1706,7 +1714,7 @@ function status() {
     ski: S.ski ? { ski: S.ski.ski, name: S.ski.name } : null,
     venues: S.venues.map(function (v) { return v.name; }),
     events: calendar.all().length,
-    agent: { id: agent.provider(), provider: agent.name(), using: agent.using(), used: agent.usage(), left: agent.budgetLeft(), error: S.agentError },
+    agent: { id: agent.provider(), provider: agent.name(), using: agent.using(), used: agent.usage(), left: agent.budgetLeft(), paused: agent.paused(), error: S.agentError },
     mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
     drive: drive.status(), gather: knowledge.status(),
     trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
@@ -1766,6 +1774,8 @@ if (typeof Pebble !== 'undefined') {
         case 'set': {
           var prev = JSON.parse(JSON.stringify(settings()));
           store.set(m.patch || {});
+          // A key saved again (credit added, or a new key): ask it now, not after the pause.
+          if (['geminiKey', 'claudeKey', 'openaiKey', 'agentProvider'].some(function (k) { return m.patch && k in m.patch; })) agent.unpause();
           applySettings(prev);
           e.respond(status());
           return;

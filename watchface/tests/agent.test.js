@@ -149,7 +149,7 @@ test('Gemini answers stream in: words joined, thoughts left out, calls and signa
   const j = await agent.ask('sys', 'make the list', { uncounted: true });
   assert.deepEqual(j, { items: [{ about: 'package:rei' }] });
   assert.match(sent.url, /gemini-3\.8-flash:streamGenerateContent\?alt=sse$/);
-  assert.deepEqual(sent.body.generationConfig.thinkingConfig, { includeThoughts: true });
+  assert.deepEqual(sent.body.generationConfig.thinkingConfig, { includeThoughts: true, thinkingLevel: 'low' }, 'it thinks little, as Claude and ChatGPT are asked to');
   assert.equal(sent.body.generationConfig.maxOutputTokens, 700 + 8192, 'thinking gets its own room on top of the answer');
   const cut = 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"items":[{"about":"pack' }] }, finishReason: 'MAX_TOKENS' }] });
   net.request = () => Promise.resolve({ status: 200, text: cut, headers: '' });
@@ -157,4 +157,67 @@ test('Gemini answers stream in: words joined, thoughts left out, calls and signa
   net.request = () => Promise.resolve({ status: 400, text: '[{"error":{"message":"API key not valid"}}]', headers: '' });
   await assert.rejects(agent.ask('sys', 'x', { uncounted: true }), /Gemini: API key not valid/);
   store.set({ geminiKey: '', agentProvider: 'auto', geminiModel: '' });
+});
+
+test('a key out of credit is left alone for an hour (no more refused calls), until the key is saved again', async () => {
+  store.set({ geminiKey: 'k-pause', claudeKey: '', openaiKey: '', agentProvider: 'gemini', geminiModel: 'gemini-3.8-flash', agentDailyLimit: 500 });
+  agent.unpause();
+  let calls = 0;
+  net.request = () => { calls++; return Promise.resolve({ status: 429, text: JSON.stringify({ error: { message: 'Your prepayment credits are depleted. Please go to AI Studio.' } }), headers: '' }); };
+  await assert.rejects(agent.ask('sys', 'q', {}), /prepayment credits are depleted/);
+  assert.equal(calls, 1);
+  const z = agent.paused();
+  assert.ok(z && z.billing && z.until - Date.now() > 55 * 60000, 'paused about an hour');
+  await assert.rejects(agent.ask('sys', 'q', {}), /paused until/);
+  assert.equal(calls, 1, 'nothing sent while paused');
+  store.set({ geminiKey: 'k-new' });
+  assert.equal(agent.paused(), null, 'a new key is asked at once');
+  store.set({ geminiKey: 'k-pause' });
+  assert.ok(agent.paused(), 'the old key stays paused');
+  agent.unpause();
+  assert.equal(agent.paused(), null);
+});
+
+test('a rate limit waits a few minutes; a model that refuses the thinking setting is asked without it', async () => {
+  store.set({ geminiKey: 'k-rate', agentProvider: 'gemini', geminiModel: 'gemini-3.8-flash' });
+  agent.unpause();
+  net.request = () => Promise.resolve({ status: 429, text: JSON.stringify({ error: { message: 'Resource has been exhausted (e.g. check quota).', status: 'RESOURCE_EXHAUSTED' } }), headers: '' });
+  await assert.rejects(agent.ask('sys', 'q', {}));
+  const z = agent.paused();
+  assert.ok(z && !z.billing && z.until - Date.now() <= 3 * 60000);
+  agent.unpause();
+  store.set({ geminiModel: 'gemini-3.9-odd' });
+  const bodies = [];
+  const ok = 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] }, finishReason: 'STOP' }],
+                                         usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 30, thoughtsTokenCount: 50 } });
+  net.request = (m, u, o) => {
+    const body = JSON.parse(o.body);
+    bodies.push(body);
+    if (body.generationConfig.thinkingConfig.thinkingLevel) return Promise.resolve({ status: 400, text: JSON.stringify({ error: { message: 'Thinking level is not supported for this model.' } }), headers: '' });
+    return Promise.resolve({ status: 200, text: ok, headers: '' });
+  };
+  const before = agent.usage();
+  assert.deepEqual(await agent.ask('sys', 'q', {}), { a: 1 });
+  assert.equal(bodies.length, 2);
+  assert.equal(agent.usage() - before, 1, 'the refused try is not counted twice');
+  assert.equal(agent.paused(), null);
+  await agent.ask('sys', 'q', {});
+  assert.equal(bodies.length, 3, 'asked without it from then on');
+});
+
+test('each answer\'s tokens are counted by what it was for', async () => {
+  const stats = require('../src/pkjs/stats');
+  stats._reset();
+  store.set({ geminiKey: 'k-tok', agentProvider: 'gemini', geminiModel: 'gemini-3.8-flash' });
+  agent.unpause();
+  const ok = 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] }, finishReason: 'STOP' }],
+                                         usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 40, thoughtsTokenCount: 200 } });
+  net.request = () => Promise.resolve({ status: 200, text: ok, headers: '' });
+  await agent.ask('sys', 'q', { purpose: 'screen' });
+  await agent.ask('sys', 'q', { purpose: 'screen' });
+  await agent.ask('sys', 'q', { purpose: 'fit' });
+  const d = stats.summary(Date.now(), 24);
+  assert.deepEqual(d.tok.screen, { calls: 2, in: 2000, out: 480, think: 400 });
+  assert.equal(d.tok.fit.calls, 1);
+  assert.equal(d.ai.key, 3, 'one per request sent');
 });
