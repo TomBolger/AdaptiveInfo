@@ -210,7 +210,8 @@ function card0(c, size, col, row, platform) {
   if (kind === KIND.MAP || kind === KIND.NAV) return result(parts, size === SIZE.L || full ? 1 : size === SIZE.M ? 0.85 : 0.4);
   if (kind === KIND.HOURLY) {
     // One row: the next hours across it, as many 33px columns as its narrowest line holds, at most
-    // five (ui.c's draw_hours_row: each a big sky over its time and temperature). Four is the
+    // five (ui.c's draw_hours_row: each its time over its temperature beside a big sky, four where
+    // five would shrink the skies). Four is the
     // forecast; three is most of it.
     if (size === SIZE.S) {
       var band = content(g, rc, top, bottom - top, PAD), fit = Math.min(5, Math.floor(band.w / HOUR_COL));
