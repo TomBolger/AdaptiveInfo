@@ -81,7 +81,7 @@ function sha256(ascii) {
 // The link to open in your browser. Resolves {url} or rejects when the relay has no Google sign-in.
 function start() {
   return net.getJson(base() + '/google/config', { timeoutMs: 15000 }).then(function (c) {
-    if (!c || !c.configured || !c.client_id) throw new Error('The relay has no Google sign-in set up yet.');
+    if (!c || !c.configured || !c.client_id) throw new Error('Sign-in isn\'t available yet: your relay has no Google sign-in client. Whoever runs the relay adds one once (the relay\'s README, "Google sign-in for the face"); until then, Your Gemini account below can read your Gmail and Calendar.');
     // The same link while one is pending: settings may close while you sign in, and open again.
     var p = store.getJson(PENDING, null);
     if (!p || Date.now() - p.at > PENDING_MS) {

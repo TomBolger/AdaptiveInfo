@@ -49,7 +49,7 @@ test('the sign-in link: the relay\'s client, PKCE S256 of a verifier kept on the
   assert.equal(G.status().state, 'waiting');
   routes['/google/config'] = () => ({ configured: false });
   store.setJson('google.pending', null);
-  await assert.rejects(G.start(), /no Google sign-in set up/);
+  await assert.rejects(G.start(), /your relay has no Google sign-in client/);
 });
 
 test('claiming: waits, then keeps the sign-in on the phone; status never shows a token', async () => {
