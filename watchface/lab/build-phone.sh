@@ -20,7 +20,7 @@ grep -q "  var input = {" $D/src/pkjs/index.js
 python3 - "$D/src/pkjs/index.js" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-hook = "  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(input)"
+hook = "  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt("
 assert hook in s
 diag = ("{ ctx: P.CTX_NAMES[S.decision.ctx], source: knowledge.source && knowledge.source(), "
         "picked: (input.cands || []).filter(function (c) { return /^idea\\./.test(c.rate || ''); }).map(function (c) { return c.title; }), "
