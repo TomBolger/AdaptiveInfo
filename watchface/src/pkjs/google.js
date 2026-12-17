@@ -1,4 +1,5 @@
-// Your Google account, signed in the way Billy does it: Google's own sign-in, then Gmail, Calendar and
+// Your Google account, with Google's official sign-in (OAuth, as Billy uses; Billy's Android app asks
+// Play services on the phone, which a watchface can't, so here it's the web flow), then Gmail, Calendar and
 // Tasks read through Google's APIs (read-only). No cookies, no asking a chat app to look.
 //
 // The OAuth client belongs to the relay (its Google Cloud project); the relay holds the client secret
