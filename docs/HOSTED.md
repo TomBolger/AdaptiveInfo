@@ -1,0 +1,161 @@
+# Hosted service: working notes (read this first after any break)
+
+Started 2026-12-17. Owner: Tom (single user today). This file is the source of truth for the hosted
+project across AdaptiveInfo, Billy, Pebble Maps (and later Tesla Remote). Update the **Status log** at
+the bottom after every meaningful step.
+
+## Mission
+
+Let people use AdaptiveInfo, Billy and Pebble Maps **without making or maintaining API keys**: they sign
+in to one hosted service, prepay credits, and the service holds the developer keys (Gemini API, Google
+Maps Platform, TTS...). It must be:
+
+- **Private:** email, calendar and other personal data never touch our servers. They go
+  Google → the user's own signed-in Gemini (gemini.google.com) → Billy Companion on the phone →
+  Bluetooth → the watch → the face's phone code. Our server sees only: device tokens, usage counts for
+  billing, maps requests (locations: forwarded, never logged), and AI requests whose content is public
+  (weather, places) or **labels only** for private items ("email item, importance 4, due 3pm").
+- **Free of Google certification:** no Gmail/Drive API data ever goes through our servers. Hosted users
+  get Gmail/Drive/Photos/Keep through their own Gemini account (Billy's GeminiAccountBridge), calendar
+  from the phone (Pebble phone-calendar plugin / Android calendar), not through our Google OAuth client.
+- **Not for profit:** prepaid, pay-what-you-want credits charged at provider cost; credits never expire;
+  optional auto top-up of X when low, never more than Y per calendar month; unused balance refundable
+  on request.
+- **Easy:** Billy Companion (Android) does all sign-ins on the phone: our service (Sign in with Google,
+  basic scopes only) and the user's Gemini account (existing in-app web sign-in). Companion hands device
+  tokens to the face and Pebble Maps over Bluetooth. No pasting.
+- **Never degrade what works:** bring-your-own-key (BYOK) and the face's existing cookie Gemini path keep
+  working. Hosted mode is opt-in. Every step keeps tests green and the user's installed builds working.
+
+## Decisions already made (do not relitigate)
+
+1. Private path = Gemini account via Billy Companion over Bluetooth (not via relay, not via our server).
+2. The user's Gemini writes private card text itself (several lengths); hosted AI sees labels only.
+   (Rejected: all AI on their Gemini account – slower and riskier for their Google account.)
+3. Billy hosted mode: Billy's own agent runs on the hosted Gemini API key; personal questions go to
+   `ask_my_gemini` and its answer goes **straight to the watch** (no hosted rewrite) in hosted mode.
+4. Billy's own Google OAuth tools (Calendar, Tasks, Gmail, Drive, Contacts) stay for Tom/BYOK. In hosted
+   mode they are off unless Google verification is done (Gmail/Drive restricted = verification + CASA).
+5. Tesla: keep the user's own Tesla setup (commands need their own key). Hosted Tesla data later, maybe.
+6. Android only for hosted (Billy Companion is Android-only). iPhone users stay on BYOK.
+7. Free public data (Open-Meteo, OSRM, Overpass, Photon...) stays direct from the phone for now. Flag:
+   Open-Meteo free tier is non-commercial; may need a paid plan/proxy as subscribers grow.
+8. Website + service live in `AdaptiveInfo/service/` (Cloudflare Worker `watch-hub`, D1). Working name
+   "Watch Hub" — one constant, rename later. The existing relay (`relay/`, adaptiveinfo-relay) is untouched.
+
+## Restore points (how to get back to 2026-12-17 state)
+
+| Repo | Live branch before this work | Backup branch (same commit) | Commit |
+|---|---|---|---|
+| TomBolger/AdaptiveInfo | main | backup/pre-hosted-2026-12-17 | 82e1b82 |
+| TomBolger/Billy | adaptiveinfo-0.8 | backup/pre-hosted-2026-12-17 | 82e229e |
+| TomBolger/PebbleMaps | mirror | backup/pre-hosted-2026-12-17 | c9d9c93 |
+| TomBolger/tesla-remote | billy-plugin | backup/pre-hosted-2026-12-17 | 1a52f3f |
+
+Relay worker live version before this work: `4c6376ec-886f-4ccf-bcea-6adb39817553`
+(`wrangler rollback 4c6376ec-...` from `relay/`). Billy `main` is STALE (July) — never base work on it.
+
+Work branches: Billy `hosted` (from adaptiveinfo-0.8), Pebble Maps `hosted` (from mirror), AdaptiveInfo
+`main` (changes behind settings / auto-detection, so nothing changes unless Companion answers or hosted
+mode is chosen). Only push NEW branches to Billy / Pebble Maps / Tesla Remote, never their main.
+
+## Architecture
+
+```
+            ┌──────────── phone ───────────────────────────────────────────┐
+ Google ◄──►│ Billy Companion (Android)                                     │
+ (their     │   GeminiAccountBridge (their gemini.google.com sign-in)       │
+ Gemini)    │   HubAccount (Sign in with Google → hub session)              │
+            │   FaceLink (PebbleKit, face UUID c145e3ed-…)  ──Bluetooth──┐  │
+            │                                                           ▼  │
+            │ Pebble app JS: AdaptiveInfo phone code ◄── watch forwards ─ watch
+            │   gemini via Companion (transport) / cookies (old) / none    │
+            │   hosted AI (labels only) + maps ──► Watch Hub proxy         │
+            └──────────────────────────────────────────────────────────────┘
+ Watch Hub (Cloudflare Worker + D1): accounts, device tokens, proxy (Gemini API, Routes, Places,
+ Static Maps, Geocoding, TTS), at-cost ledger, Stripe prepaid + auto top-up, website.
+```
+
+### Face ↔ Companion protocol (over the watch; like Pebble Maps cmd 32/33/34)
+
+Face messageKeys are numbered from 10000 in `watchface/package.json` order; **append** new keys at the
+end only (never reorder). New keys: `cxKind`, `cxId`, `cxPart`, `cxOf`, `cxText` (numbers recorded in
+the Status log once added). Commands:
+
+- `CMD_CX_OUT` (phone JS → watch): watch re-sends the same dict to the phone as `CMD_CX_UP`.
+  Companion (PebbleKit listener for the face UUID) hears `CMD_CX_UP`; the face's own phone JS ignores it.
+- `CMD_CX_DOWN` (Companion → watch): watch forwards to phone JS as `CMD_CX_IN`. Companion ignores
+  `CMD_CX_IN` (it also hears watch → phone traffic).
+- Kinds: 1 HELLO (face → Companion, "who's there"), 2 HELLO_BACK (caps JSON: version, gemini state,
+  hub token for the face if linked), 3 ASK (face → Companion: question text, chunked), 4 ANSWER
+  (Companion → face: answer text chunked, or `{"error":...}`), 5 ACK (got your question, working).
+- Chunks: `cxText` ≤ 400 bytes UTF-8-safe; `cxPart` 0..cxOf-1; reassemble by `cxId`; drop after 120 s.
+- The face only talks to Companion while the face is running (its phone JS only runs then anyway).
+
+### Private items and hosted AI
+
+- Every knowledge item carries `src` (mail/calendar/life/relay/...) → **private** unless it is public
+  data (weather, sky, places, traffic, news).
+- With hosted AI (no own key), the gather prompt asks Gemini for the final item JSON including
+  `lines`: card text at several lengths (≈16, 30, 60, 120 chars). Plan/fit prompts get private items as
+  labels (`about`, kind, importance, window, length options) and never the text; the face fills private
+  cards from `lines` using measure.js to pick the longest that fits.
+- With BYOK, behaviour is exactly as today (provider sees it directly; that's the user's own account).
+
+## Hub service spec (service/)
+
+- Cloudflare Worker `watch-hub` + D1 `watch-hub`. Static website from the same Worker (assets).
+- Auth: `POST /v1/auth/google {id_token}` (verify RS256 against Google JWKS; `aud` ∈ env
+  `GOOGLE_CLIENT_IDS`; basic scopes only) → account (by Google `sub`) + session token. Sessions and
+  device tokens are random 32-byte, stored **hashed** (SHA-256). `POST /v1/devices {app: face|billy|maps}`
+  (session) → device token. `GET /v1/me`, `DELETE /v1/devices/:id`, `POST /v1/web-link` → one-time URL
+  that logs the website in. Website can also log in with Google Identity Services when configured.
+- Proxy (device token in `Authorization: Bearer`): `/p/gemini/*` → generativelanguage.googleapis.com,
+  `/p/routes/*` → routes.googleapis.com, `/p/places/*` → places.googleapis.com, `/p/maps/*` →
+  maps.googleapis.com (staticmap, geocode), `/p/tts/*` → texttospeech.googleapis.com. Strict path
+  allowlist; strips client keys; injects server keys (Worker secrets); never logs bodies; returns the
+  upstream response untouched plus `x-hub-cost` and `x-hub-balance`. Out of credit → 402 in Google's
+  error shape `{error:{code:402,status:"CREDITS",message}}`. Per-account daily spend guard (env).
+- Pricing: `prices.js` with provider unit prices and the source URL + date for each; Gemini cost from
+  `usageMetadata` (incl. streaming), grounding per request; Maps by SKU chosen from the field mask
+  (charge the highest SKU the mask could trigger). Ledger in integer micro-dollars.
+- Billing: Stripe via fetch (no SDK). Pay-what-you-want top-up (min $5) through Checkout with
+  `setup_future_usage=off_session`; credit = amount − Stripe fee (shown). Auto top-up: when balance <
+  threshold, off-session PaymentIntent for X if this month's auto top-ups + X ≤ Y; claimed atomically so
+  it runs once. Webhooks verified (HMAC) and idempotent. Refund request button (manual handling v1).
+  Delete account. Credits never expire.
+- Website: home (what it is, three apps, the privacy path), pricing (live from prices.js), privacy and
+  terms drafts (marked "draft – needs review"), account (balance, top-up, auto top-up X/threshold/Y,
+  30-day usage by app and service, devices + revoke, refund request, delete), login, admin (env
+  `ADMIN_SUBS`). Dark look like the face's settings page.
+- Secrets (Tom sets with `wrangler secret put`, never in chat): GEMINI_API_KEY, MAPS_API_KEY,
+  TTS_API_KEY (may equal MAPS), STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Vars: GOOGLE_CLIENT_IDS,
+  ADMIN_SUBS, PUBLIC_URL.
+
+## Phases and checklist
+
+- [x] P0 Restore points; this file.
+- [ ] P1 Hub service + website (agent) → review → deploy (D1 create, secrets by Tom) → smoke test.
+- [ ] P2 Gemini over Bluetooth: Billy `FaceLink` + runner; face watch C forwarding; face phone JS
+      transport (`companion.js`), auto-detected, falls back to cookies. Tests. Billy debug build compiles.
+- [ ] P3 Private-safe AI: Gemini returns final items with `lines`; plan/fit see labels only in hosted
+      mode; face fills private cards from `lines`. Tests (no private text in hosted prompts).
+- [ ] P4 Hosted clients: face (AI + maps through hub), Billy (Gemini API through hub; ask_my_gemini
+      answers go straight to watch in hosted mode; Google OAuth tools off in hosted mode), Pebble Maps
+      (Google calls through hub). Tokens from Companion over Bluetooth. Settings UI in each.
+- [ ] P5 Companion "Watch Hub" section: sign in, balance, manage account (web link), link apps.
+- [ ] P6 AI usage setting in the face (after the usage check confirms the batching cut).
+- [ ] P7 End-to-end on Tom's phone; docs; ask Tom for: web client ID, Stripe account, keys as secrets.
+
+## Things Tom must do (collect; ask at the right time, never ask for secret values in chat)
+
+- Google Cloud: create a **Web application** OAuth client ID in Billy's project (for Sign in with
+  Google); tell us the client ID (not secret).
+- Stripe account (test mode first); set STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET as Worker secrets.
+- Set GEMINI_API_KEY / MAPS_API_KEY as Worker secrets (a separate, budget-capped Google Cloud project).
+- Legal: privacy policy/terms review; sales tax/VAT; stored-balance rules.
+
+## Status log
+
+- 2026-12-17 21:35Z: restore branches pushed in all four repos; relay version recorded; notes written.
+  Usage check of the 82e1b82 build scheduled 23:22Z (then P6).
