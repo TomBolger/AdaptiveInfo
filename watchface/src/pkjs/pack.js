@@ -174,6 +174,12 @@ function bestAt(c, z, col, row, platform) {
     var g = fitGuess(c, z, col, row, platform);
     if (g > best.s) best = { i: best.i, s: g, guess: true };
   }
+  // How many of its characters read here: all when it reads whole, as many as the room holds
+  // when its words are still to be written for it, else the share that shows.
+  var need = Math.max(1, String(c.title || '').length + String(c.body || c.items || '').length);
+  if (best.guess) { var r = room(c, z, col, row, platform); best.n = Math.min(need, r.title + r.body); }
+  else best.n = best.s >= FIT_OK ? need : best.s * need;
+  best.whole = !best.guess && best.s >= FIT_OK;
   return (memo[k] = best);
 }
 function bestReal(c, z, col, row, platform) {
@@ -220,6 +226,11 @@ var SAYS = 0.68;       // its words, not only its headline (0.66)
 var MAX_CARDS = 8;
 var UNIT = 2000, EMPTY_CELL = 200, EMPTY_TOP = 150;   // rule 1 > rule 2 > the rest
 var QUALITY = 10, SHAPE = 1.5, PINNED = 150, GROW_TOP = 1, OVERSIZE = 2, INVERT = 4, STAY = 3;   // reading order: per point of usefulness between the two
+// Rows on a round face differ in width: among the spots of one size, a card gets these for each
+// character of it that reads there, and for reading whole as it is (no words still to come). So
+// the short card takes the narrow row, and the long one the wide row. Two cards of the same size
+// only trade places against these, by SWAP per point of usefulness between them (not the first).
+var CHAR = 0.25, WHOLE = 2, SWAP = 1;
 // A whole screen of one thing (not the driving view, a mode) is worth this many cards of its
 // usefulness: it must beat what the screen would hold instead.
 var FULL_WORTH = 2;
@@ -257,12 +268,20 @@ function pack(cards, opts) {
     // A card that never reads well: its best spots only. One of the two that matter most: where it says what it has to say.
     var floor = c.fixed || c.pinSize != null ? -1 : Math.min(lead ? SAYS : READABLE, top - 0.03);
     var sh = c.shapes || {};
+    // Its characters that read at each spot, against its best spot of that size (rule 3: the
+    // size it takes is decided as before; this only picks the row).
+    var roomy = {};
+    all.forEach(function (o) {
+      var b = bestAt(c, o.z, o.col, o.row, platform);
+      o.r = CHAR * (b.n || 0) + (b.whole ? WHOLE : 0);
+      roomy[o.z] = Math.max(roomy[o.z] == null ? -Infinity : roomy[o.z], o.r);
+    });
     var ok = all.filter(function (o) { return o.s >= floor && !(sh[o.z] <= -10); });
     // A shape you pinned is its shape, wherever it fits.
     if (c.pinSize != null && ok.some(function (o) { return o.z === c.pinSize; })) ok = ok.filter(function (o) { return o.z === c.pinSize; });
     return ok.map(function (o) {
       o.extra = cells(o.z) - need;
-      o.v0 = QUALITY * o.s + SHAPE * (sh[o.z] || 0) + (c.pinSize != null && o.z === c.pinSize ? PINNED : 0);
+      o.v0 = QUALITY * o.s + SHAPE * (sh[o.z] || 0) + (c.pinSize != null && o.z === c.pinSize ? PINNED : 0) + o.r - roomy[o.z];
       var p = prev[c.id];
       if (p && p.col === o.col && p.row === o.row && p.size === o.z) o.v0 += STAY;
       return o;
@@ -315,7 +334,8 @@ function pack(cards, opts) {
     // Rule 4: the more useful card reads first.
     for (var i = 0; i < used.length; i++) for (var j = 0; j < used.length; j++) {
       var a = used[i], b = used[j];
-      if (a && b && list[i].prio > list[j].prio && (b.row < a.row || b.row === a.row && b.col < a.col)) s -= INVERT * (list[i].prio - list[j].prio + 0.5);
+      if (a && b && list[i].prio > list[j].prio && (b.row < a.row || b.row === a.row && b.col < a.col))
+        s -= a.z === b.z && i > 0 ? SWAP * (list[i].prio - list[j].prio) : INVERT * (list[i].prio - list[j].prio + 0.5);
     }
     if (s > best.s) best = { s: s, at: used.map(function (x) { return x && { col: x.col, row: x.row, z: x.z }; }) };
   }

@@ -199,3 +199,17 @@ test('cards the AI can word go where it can write them for the room, and say whi
   assert.equal(K.fitNeed(c, 'gabbro'), null);
   assert.equal(K.shortForm(c, 'gabbro').body, 'Doors 4:30 · sec 102'.slice(0, n.room.body));
 });
+
+test('on a round face the short card takes the narrow bottom row, and the long one the wider row above', () => {
+  const lead = { id: 1, prio: 10, kind: P.KIND.MAP, size: S.M, minSize: S.M, maxSize: S.M, title: 'Zoe Pickup · leave 4:57', body: '13 min · clear' };
+  const wx = { id: 2, prio: 10, kind: P.KIND.TEXT, size: S.S, maxSize: S.S, title: 'Cloudy 5pm', body: '33°, feels 28°', group: 'weather' };
+  const mail = { id: 3, prio: 9.5, kind: P.KIND.TEXT, size: S.S, maxSize: S.S, title: 'Trust transfer', body: 'Sheryl sent Leslie’s info', group: 'mail' };
+  const M = require('../src/pkjs/measure');
+  // The mail's words read whole in the third row and not in the bottom one; the weather's in both.
+  assert.ok(M.card(mail, S.S, 0, 2, 'gabbro').shown >= 0.97 && M.card(mail, S.S, 0, 3, 'gabbro').shown < 0.97, 'the case');
+  const placed = K.pack([lead, wx, mail], { platform: 'gabbro' });
+  const at = id => placed.find(c => c.id === id);
+  assert.strictEqual(at(1).row, 0);
+  assert.strictEqual(at(3).row, 2, JSON.stringify(placed.map(c => [c.id, c.size, c.row])));
+  assert.strictEqual(at(2).row, 3);
+});
