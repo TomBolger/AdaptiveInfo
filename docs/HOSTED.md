@@ -248,3 +248,13 @@ the Status log once added). Commands:
   Google only; data stays on the phone; WebView limited to myactivity + accounts; cache/storage wiped after
   each look; log keeps counts + chosen place only). Optional accessibility reader (Google Maps only) kept.
   Pebble Maps: early guidance buffered; "Home"/"Work" follow trips use the favorite of that name.
+
+### Billy Companion as the hub for every watch app (settings overhaul)
+- Billy Companion now has bottom tabs: **Setup** (Watch Hub with a per-app choice, your own keys, phone access, Google, your Gemini account, links to the apps), **Billy**, **Maps**, **AdaptiveInfo**.
+- Each app tab shows that app's own settings, kept in step both ways through the watch. Protocol: `docs/SETTINGS-SYNC.md` (app-owned schema, values, `hi`/`get`/`set`; no secrets ever; the app refuses keys outside its schema; changes wait in Billy until the app is open).
+  - Face: CX kind 6 (`watchface/src/pkjs/remotesettings.js`, 9 sections, 36 keys); the page's save path is now `saveSettings(patch)`, shared with Billy's changes.
+  - Pebble Maps (`hosted`): relay num 4 in 110-byte parts (`src/pkjs/remotesettings.js`); `applySettings()` is the old webviewclosed body, shared with Billy's changes.
+  - Billy watch app: the watch reports all its settings after any change (settings.c), Billy's phone code and Billy Companion record them; Companion sends changes as plain settings keys.
+- Ticking Pebble Maps or the watchface under Watch Hub in Setup also sets that app's own `apiSource` (hub/own).
+- Every app still works alone: no Billy means no new messages (face) or one tiny `hi` (Pebble Maps).
+- Wording: the "about 10 minutes" setup estimates are gone (Billy, Pebble Maps); Watch Hub is described as the easy, premium way.
