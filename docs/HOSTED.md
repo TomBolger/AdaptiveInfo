@@ -203,3 +203,7 @@ the Status log once added). Commands:
 - 2026-12-17 ~23:35Z: Usage check of 82e1b82: ~9 key calls/hour (list 4, fit 3, screen 2) vs ~23 before;
   gather rounds every ~30 min; cards rotate. ≈10.5k in / 8k out tokens per hour ≈ $0.04/hour at
   3.8 Flash paid rates (doubles 2027-01-01). P6 built: AI usage setting.
+- 2026-12-18: Google projects (Tom): **Billy** = OAuth (Android client "Billy" + Web client "Watch Hub",
+  1045220937559-7orkfjhab0agvi3skljv1b73a0j2om1c, origin watch-hub.tombolger.workers.dev);
+  **Bobby Fork** = Tom's own Gemini key + Billy's APIs (his personal spend); **Watch Hub** = new project
+  for the hub's Maps/Gemini keys. GOOGLE_CLIENT_IDS set in wrangler.toml, deployed (bb3bf7ee).
