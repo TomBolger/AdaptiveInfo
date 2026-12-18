@@ -76,7 +76,10 @@ export async function checkout(env, req, account, amountCents) {
 
 async function expandedIntent(env, id) {
   var r = await stripe(env, 'GET', '/payment_intents/' + encodeURIComponent(id), { expand: ['latest_charge.balance_transaction'] });
-  if (!r.ok) throw new RetryLater('Stripe: payment ' + r.status);
+  if (!r.ok) {
+    var err = r.body && r.body.error || {};
+    throw new RetryLater('Stripe: payment ' + r.status + (err.type ? ' ' + err.type : '') + (err.code ? ' ' + err.code : ''));
+  }
   return r.body;
 }
 
@@ -232,6 +235,7 @@ export async function handleEvent(env, event) {
 export async function webhook(req, env) {
   var raw = await req.text();
   if (!(await verifySignature(raw, req.headers.get('stripe-signature'), env.STRIPE_WEBHOOK_SECRET, clock.now()))) {
+    console.log('stripe webhook: bad signature');
     return new Response('bad signature', { status: 400 });
   }
   var event;
@@ -243,7 +247,10 @@ export async function webhook(req, env) {
     await handleEvent(env, event);
   } catch (e) {
     // Not recorded, so Stripe's retry handles it again (crediting is idempotent per payment).
-    return new Response('try again', { status: 500 });
+    // The reason (no secrets: status and error type/code only) shows in Stripe's delivery log.
+    var why = String(e && e.message || 'error').slice(0, 120);
+    console.log('stripe webhook: ' + event.type + ' failed: ' + why);
+    return new Response('try again: ' + why, { status: 500 });
   }
   await env.DB.prepare('INSERT OR IGNORE INTO stripe_events (id, type, at) VALUES (?, ?, ?)').bind(event.id, String(event.type).slice(0, 60), clock.now()).run();
   return new Response(JSON.stringify({ received: true }), { status: 200, headers: { 'content-type': 'application/json' } });
