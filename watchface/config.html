@@ -931,7 +931,7 @@ function renderBadges(st) {
   badge('b_tesla', ts.signedIn ? (ts.authError ? 'Sign in again' : ts.car || 'Linked') : ts.linked ? 'Sign in' : 'Off', ts.authError || ts.error ? 'bad' : ts.signedIn ? 'ok' : ts.linked ? 'warn' : '');
   badge('b_gather', run ? 'Checking in…' : g.source ? (g.items || []).length + ' things' : 'Off', run ? 'busy' : g.error ? 'bad' : '');
   var u = st.agent && st.agent.using;
-  badge('b_ai', u ? u.main : 'No key', u ? '' : 'bad');
+  badge('b_ai', u ? u.main : st.agent && st.agent.id === 'hub' ? 'Watch Hub' : 'No key', u || (st.agent && st.agent.id === 'hub') ? '' : 'bad');
   badge('b_gemini', GEM_STATES[gem.state] || gem.state, gem.state === 'working' ? 'ok' : gem.state === 'off' ? '' : 'bad');
   var keys = ['geminiKey', 'claudeKey', 'openaiKey', 'mapsKey', 'graphhopperKey'].filter(function (k) { return s[k]; }).length;
   badge('b_keys', keys ? keys + ' set' : 'None');
