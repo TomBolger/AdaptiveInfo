@@ -241,3 +241,10 @@ the Status log once added). Commands:
   "Disable Watch Hub to view API settings". Key status + guide + key box + check share one card;
   simplified Google Cloud pictures in steps 2-5; settings split into smaller cards; help folded.
   Render tool: scratchpad pm_render.js (openAll option). Tests 56/56, pbw built.
+- 2026-12-18 Mirror from phone (Billy `hosted` 52b33e0, Pebble Maps b5ae593). Fixed: 90 s "ours" window
+  blocked the next phone trip; first guidance lost while Pebble Maps opened. Destination for phone-started
+  trips: Billy reads the user's Google My Activity (Maps) in a hidden WebView with the Gemini web sign-in.
+  RULE CHANGE (user-approved): the Google web sign-in may now also go to myactivity.google.com (still
+  Google only; data stays on the phone; WebView limited to myactivity + accounts; cache/storage wiped after
+  each look; log keeps counts + chosen place only). Optional accessibility reader (Google Maps only) kept.
+  Pebble Maps: early guidance buffered; "Home"/"Work" follow trips use the favorite of that name.
