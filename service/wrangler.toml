@@ -23,7 +23,6 @@ migrations_dir = "migrations"
 # Comma list of Google OAuth client IDs whose ID tokens we accept (web client first: the website uses it).
 GOOGLE_CLIENT_IDS = "1045220937559-7orkfjhab0agvi3skljv1b73a0j2om1c.apps.googleusercontent.com"
 # Comma list of Google account `sub` values that may open /admin.
-ADMIN_SUBS = ""
 # The site's public address, no trailing slash, e.g. https://watch-hub.<you>.workers.dev
 PUBLIC_URL = "https://watch-hub.tombolger.workers.dev"
 # Limits (strings; read as numbers).

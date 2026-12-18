@@ -57,7 +57,7 @@ Nothing below has been run yet. Do it in this order, test mode first.
 
 3. **Vars** in `wrangler.toml` (not secret):
    - `GOOGLE_CLIENT_IDS` – comma list, web client first
-   - `ADMIN_SUBS` – comma list of Google `sub` values allowed on `/admin` (sign in once, then read your `sub`
+   - `ADMIN_SUBS` (a **secret**, kept out of this repo) – comma list of Google `sub` values allowed on `/admin` (sign in once, then read your `sub`
      from the `accounts` table: `npx wrangler@4 d1 execute watch-hub --remote --command "SELECT id, google_sub, email FROM accounts"`)
    - `PUBLIC_URL` – e.g. `https://watch-hub.<you>.workers.dev`, no trailing slash
    - `DAILY_LIMIT_USD` (default 5), `DEVICE_RATE_PER_MIN` (120), `MIN_TOPUP_CENTS` (500), `MAX_TOPUP_CENTS` (50000)
