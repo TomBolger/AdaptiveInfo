@@ -207,3 +207,9 @@ the Status log once added). Commands:
   1045220937559-7orkfjhab0agvi3skljv1b73a0j2om1c, origin watch-hub.tombolger.workers.dev);
   **Bobby Fork** = Tom's own Gemini key + Billy's APIs (his personal spend); **Watch Hub** = new project
   for the hub's Maps/Gemini keys. GOOGLE_CLIENT_IDS set in wrangler.toml, deployed (bb3bf7ee).
+- 2026-12-18: Hub secrets set (names only): GEMINI_API_KEY, MAPS_API_KEY (Watch Hub project),
+  STRIPE_SECRET_KEY (Stripe Sandbox, sk_test), STRIPE_WEBHOOK_SECRET. Webhook endpoint
+  we_1UnpOyPCsgVUGD0ExofKuXOq (test mode) → /stripe/webhook with the 5 README events; signing secret piped
+  straight into wrangler, never printed. /v1/config billing:true; unsigned webhook POST → 400.
+  Before launch: live-mode key + a second (live) webhook endpoint + its secret.
+  Next: Tom installs Billy dev-hosted APK, signs in, test top-up (4242…), ADMIN_SUBS = his sub.
