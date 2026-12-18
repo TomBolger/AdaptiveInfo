@@ -8,12 +8,16 @@
 // hub: Companion's Watch Hub link for this face, {url, token}. A hello without it means signed out
 // of Watch Hub (or turned off): the link goes. No hello at all (Companion not there) keeps it. It is
 // kept by agent.js, never here.
+// SETTINGS (both ways): the face's settings in Billy's own tab (remotesettings.js, docs/SETTINGS-SYNC.md).
+// The face says `hi` once Billy has answered a hello (first time this run, or back after being away),
+// and sends its values after you save its own settings page, only once Billy has been seen.
 
 var store = require('./store');
 var agent = require('./agent');
+var remote = require('./remotesettings');
 
 var CMD = { OUT: 40, IN: 43 };
-var KIND = { HELLO: 1, HELLO_BACK: 2, ASK: 3, ANSWER: 4, ACK: 5 };
+var KIND = { HELLO: 1, HELLO_BACK: 2, ASK: 3, ANSWER: 4, ACK: 5, SETTINGS: 6 };
 var PART = 400;
 var STATE = 'ai.companion';
 var FRESH = 20 * 60000;        // a hello answer is good for this long
@@ -21,6 +25,7 @@ var HELLO_WAIT = 12000;
 var ACK_WAIT = 20000;          // Companion says "working on it" within this
 var ANSWER_WAIT = 120000;      // Gemini reading your mail can take a minute or more
 var FORGET_PARTS = 120000;
+var SETTINGS_GAP = 200;        // between the parts of a settings message: the watch holds only 4 on the way through
 
 var send = null;               // (msg) => void, set by init (the face's sender queue)
 var nextId = 1 + Math.floor(Math.random() * 1000000);
@@ -28,6 +33,8 @@ var waiting = {};              // id -> {ack, done, fail, timer}
 var parts = {};                // id -> {of, got: [], at}
 var helloWaiters = [];
 var helloTimer = null;
+var saidHi = false;            // `hi` sent to Billy this run
+var toldVh = null;             // the values hash Billy was last sent
 
 function now() { return Date.now(); }
 function state() { return store.getJson(STATE, {}) || {}; }
@@ -65,6 +72,29 @@ function post(kind, id, obj) {
     send({ cmd: CMD.OUT, cxKind: kind, cxId: id, cxPart: i, cxOf: list.length, cxText: t });
   });
   return true;
+}
+
+// Settings messages can be long (the schema is a dozen parts): one part every SETTINGS_GAP ms.
+function postSettings(obj) {
+  if (!send) return false;
+  if (obj && obj.vh) toldVh = obj.vh;
+  var id = newId(), list = cut(JSON.stringify(obj), PART);
+  if (list.length > 255) return false;
+  list.forEach(function (t, i) {
+    var m = { cmd: CMD.OUT, cxKind: KIND.SETTINGS, cxId: id, cxPart: i, cxOf: list.length, cxText: t };
+    if (!i || !SETTINGS_GAP) send(m);
+    else { var tm = setTimeout(function () { send(m); }, i * SETTINGS_GAP); if (tm && tm.unref) tm.unref(); }
+  });
+  return true;
+}
+
+// You saved the face's own settings page: Billy hears the new values, if Billy has ever been here and
+// they changed since it was last told.
+function settingsSaved() {
+  if (!info()) return false;
+  var r = remote.settings();
+  if (r.vh === toldVh) return false;
+  return postSettings(r);
 }
 
 function newId() { nextId = (nextId % 2000000000) + 1; return nextId; }
@@ -161,12 +191,17 @@ function onMessage(p) {
   var o = whole(p);
   if (!o) return true;
   if (kind === KIND.HELLO_BACK) {
+    var wasHere = present();
     var st = state();
     st.hello = { at: now(), version: String(o.version || '').slice(0, 20), gemini: String(o.gemini || 'off'), allowed: o.allowed === true };
     save(st);
     agent.setHub(o.hub && typeof o.hub === 'object' ? o.hub : null);
     if (helloTimer) { clearTimeout(helloTimer); helloTimer = null; }
     flushHello();
+    if (!saidHi || !wasHere) { saidHi = true; postSettings(remote.hi()); }
+  } else if (kind === KIND.SETTINGS) {
+    var r = remote.handle(o);
+    if (r) postSettings(r);
   } else if (kind === KIND.ANSWER) {
     var w2 = waiting[p.cxId];
     if (w2 && w2.done) w2.done(o);
@@ -176,5 +211,6 @@ function onMessage(p) {
 
 module.exports = {
   init: init, hello: hello, refresh: refresh, ask: ask, gemini: gemini, present: present, status: status, onMessage: onMessage,
-  info: info, CMD: CMD, KIND: KIND, _cut: cut,
+  info: info, settingsSaved: settingsSaved, CMD: CMD, KIND: KIND, _cut: cut,
+  _gap: function (ms) { SETTINGS_GAP = ms; }, _forgetHi: function () { saidHi = false; toldVh = null; },
 };

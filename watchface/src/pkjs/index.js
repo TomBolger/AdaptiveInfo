@@ -23,6 +23,7 @@ var directions = require('./directions');
 var places = require('./places');
 var mygemini = require('./mygemini');
 var companion = require('./companion');
+var remotesettings = require('./remotesettings');
 var google = require('./google');
 var ratings = require('./ratings');
 var history = require('./history');
@@ -1053,6 +1054,7 @@ function act(a, cards) {
     patch[a.set] = val;
     store.set(patch);
     applySettings(prev);
+    companion.settingsSaved();   // Billy's tab shows it too (only if Billy has been here)
     return 'Set ' + a.set + ' to ' + val + '.';
   }
   if (a.newCards) { setTimeout(function () { onEvent(P.EVT.REFRESH, 0); }, 0); return 'Picking new cards.'; }
@@ -1847,6 +1849,17 @@ function applySettings(prev) {
   if (!s.demo) { S.lastLayout = ''; render(true); }
 }
 
+// Saving settings, from the face's own settings page or from Billy's tab (remotesettings.js): the same
+// steps either way, so a change takes effect the same.
+function saveSettings(patch) {
+  var prev = JSON.parse(JSON.stringify(settings()));
+  store.set(patch || {});
+  // A key saved again (credit added, or a new key): ask it now, not after the pause.
+  if (['geminiKey', 'claudeKey', 'openaiKey', 'agentProvider', 'apiSource'].some(function (k) { return patch && k in patch; })) agent.unpause();
+  applySettings(prev);
+}
+remotesettings.init(saveSettings);
+
 if (typeof Pebble !== 'undefined') {
   Pebble.addEventListener('ready', function () {
     log('ready');
@@ -1892,11 +1905,8 @@ if (typeof Pebble !== 'undefined') {
           e.respond(status());
           return;
         case 'set': {
-          var prev = JSON.parse(JSON.stringify(settings()));
-          store.set(m.patch || {});
-          // A key saved again (credit added, or a new key): ask it now, not after the pause.
-          if (['geminiKey', 'claudeKey', 'openaiKey', 'agentProvider', 'apiSource'].some(function (k) { return m.patch && k in m.patch; })) agent.unpause();
-          applySettings(prev);
+          saveSettings(m.patch || {});
+          companion.settingsSaved();   // and to Billy's tab, if Billy has been here
           e.respond(status());
           return;
         }
