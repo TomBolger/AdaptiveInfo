@@ -213,3 +213,7 @@ the Status log once added). Commands:
   straight into wrangler, never printed. /v1/config billing:true; unsigned webhook POST → 400.
   Before launch: live-mode key + a second (live) webhook endpoint + its secret.
   Next: Tom installs Billy dev-hosted APK, signs in, test top-up (4242…), ADMIN_SUBS = his sub.
+- 2026-12-18 ~04:40Z: First test top-ups ($20, $10) credited once each ($19.12 + $9.41 after fees), but up to
+  ~1 min late: Stripe sends "paid" before the fee (balance transaction) exists → hub 500 → Stripe retry
+  backoff. Fix (c0c3f58a): webhook waits up to 2×1.5 s for the fee, and `charge.updated` (added to the
+  endpoint) credits when the fee lands. Failed deliveries now say why in Stripe's log. Tests 56/56.

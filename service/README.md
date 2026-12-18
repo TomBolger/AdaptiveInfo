@@ -78,7 +78,7 @@ Nothing below has been run yet. Do it in this order, test mode first.
 6. **Stripe webhook**: Dashboard → Developers → Webhooks → Add endpoint
    `https://<PUBLIC_URL>/stripe/webhook`, events:
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `payment_intent.succeeded`,
-   `payment_intent.payment_failed`, `charge.refunded`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
+   `payment_intent.payment_failed`, `charge.refunded`, `charge.updated` (sent when the fee lands). Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
    The account's API version must be 2022-11-15 or later (the code reads `latest_charge`).
 
 7. **Smoke test**: open `/`, `/pricing`; sign in on `/login`; top up $5 with a Stripe test card; check

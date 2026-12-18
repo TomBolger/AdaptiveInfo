@@ -131,6 +131,35 @@ test('fee not settled yet -> 500 so Stripe retries; the retry credits', async ()
   assert.equal((await t.account(s.account.id)).balance_micros, 941 * 10000);
 });
 
+test('fee lands during the short wait -> credited on the first delivery', async () => {
+  var t = await setup();
+  var st = stripeMock(t);
+  var s = await t.signIn('sub-1');
+  st.pi('pi_w', s.account.id, 'topup', 1000, 59);
+  var full = st.intents.pi_w.latest_charge, gets = 0;
+  st.intents.pi_w.latest_charge = 'ch_w';
+  t.fetch.on(S + '/payment_intents/pi_w', () => { gets++; if (gets === 2) st.intents.pi_w.latest_charge = full; return jsonResponse(st.intents.pi_w); }, 'GET');
+  var ev = { id: 'evt_w', type: 'payment_intent.succeeded', data: { object: { id: 'pi_w', metadata: { account: String(s.account.id) } } } };
+  assert.equal((await send(t, ev)).status, 200);
+  assert.equal((await t.account(s.account.id)).balance_micros, 941 * 10000);
+});
+
+test('charge.updated (fee attached) credits once; other customers are ignored', async () => {
+  var t = await setup();
+  var st = stripeMock(t);
+  var s = await t.signIn('sub-1');
+  await t.db.prepare('UPDATE accounts SET stripe_customer = ? WHERE id = ?').bind('cus_1', s.account.id).run();
+  st.pi('pi_c', s.account.id, 'topup', 2000, 88);
+  var other = { id: 'evt_o', type: 'charge.updated', data: { object: { id: 'ch_o', status: 'succeeded', customer: 'cus_other', payment_intent: 'pi_c', balance_transaction: 'txn_o' } } };
+  assert.equal((await send(t, other)).status, 200);
+  assert.equal((await t.account(s.account.id)).balance_micros, 0);
+  var ev = { id: 'evt_c', type: 'charge.updated', data: { object: { id: 'ch_pi_c', status: 'succeeded', customer: 'cus_1', payment_intent: 'pi_c', balance_transaction: 'txn_pi_c' } } };
+  assert.equal((await send(t, ev)).status, 200);
+  assert.equal((await send(t, { id: 'evt_c2', type: 'payment_intent.succeeded', data: { object: { id: 'pi_c', metadata: { account: String(s.account.id) } } } })).status, 200);
+  assert.equal((await t.account(s.account.id)).balance_micros, (2000 - 88) * 10000);
+  assert.equal(ledger(t, 'topup').length, 1);
+});
+
 test('fee in another settlement currency is converted back', async () => {
   var t = await setup();
   var st = stripeMock(t);

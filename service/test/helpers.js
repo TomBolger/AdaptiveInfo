@@ -107,7 +107,7 @@ export async function setup(over) {
   var env = Object.assign({
     DB: d1(), GOOGLE_CLIENT_IDS: CLIENT_ID + ',android-client.apps.googleusercontent.com', ADMIN_SUBS: 'admin-sub', PUBLIC_URL: BASE,
     GEMINI_API_KEY: 'SERVER-GEMINI-KEY', MAPS_API_KEY: 'SERVER-MAPS-KEY', TTS_API_KEY: 'SERVER-TTS-KEY',
-    STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_test', DAILY_LIMIT_USD: '5', DEVICE_RATE_PER_MIN: '120',
+    STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_test', FEE_WAIT_MS: '0', DAILY_LIMIT_USD: '5', DEVICE_RATE_PER_MIN: '120',
     MIN_TOPUP_CENTS: '500', MAX_TOPUP_CENTS: '50000'
   }, over || {});
   var google = await googleSigner('k1');

@@ -6,6 +6,8 @@
 // Auto top-up: when a charge leaves the balance below the threshold, one atomic UPDATE claims X if
 // this month's auto top-ups + X <= Y; then an off-session PaymentIntent with an idempotency key.
 // Webhooks: signature checked (HMAC-SHA256), each event handled once.
+// Stripe sends "paid" a few seconds before the fee is known: the handler waits briefly for it, and
+// charge.updated (sent when the fee lands) credits it too; else Stripe's retry does.
 
 import { clock, monthKey, num, hex, same, publicUrl, SERVICE_NAME } from './util.js';
 import { MICROS_PER_CENT } from './ledger.js';
@@ -90,6 +92,18 @@ export function feeOf(pi) {
   var fee = Number(bt.fee) || 0;
   if (bt.currency && pi.currency && bt.currency !== pi.currency && bt.exchange_rate) fee = Math.round(fee / bt.exchange_rate);
   return fee;
+}
+
+// Fetch and credit a PaymentIntent by id, waiting briefly (FEE_WAIT_MS, 2 tries) for Stripe's fee.
+async function creditIntent(env, id) {
+  var done = await env.DB.prepare('SELECT 1 AS x FROM payments WHERE pi = ?').bind(id).first();
+  if (done) return false;
+  var wait = Math.max(0, num(env.FEE_WAIT_MS, 1500));
+  for (var i = 0; ; i++) {
+    try { return await creditPayment(env, await expandedIntent(env, id)); }
+    catch (e) { if (!(e instanceof RetryLater) || i >= 2) throw e; }
+    if (wait) await new Promise(function (r) { setTimeout(r, wait); });
+  }
 }
 
 // Credit a succeeded PaymentIntent (expanded), once. -> true if this call credited it.
@@ -214,11 +228,17 @@ export async function handleEvent(env, event) {
       if (accountId && obj.customer) {
         await env.DB.prepare('UPDATE accounts SET stripe_customer = COALESCE(stripe_customer, ?) WHERE id = ?').bind(obj.customer, accountId).run();
       }
-      await creditPayment(env, await expandedIntent(env, typeof obj.payment_intent === 'string' ? obj.payment_intent : obj.payment_intent.id));
+      await creditIntent(env, typeof obj.payment_intent === 'string' ? obj.payment_intent : obj.payment_intent.id);
       return;
     case 'payment_intent.succeeded':
       if (!obj.metadata || !obj.metadata.account) return;
-      await creditPayment(env, await expandedIntent(env, obj.id));
+      await creditIntent(env, obj.id);
+      return;
+    case 'charge.updated':
+      // Sent when the charge's balance transaction (the fee) is attached.
+      if (obj.status !== 'succeeded' || !obj.balance_transaction || typeof obj.payment_intent !== 'string') return;
+      if (typeof obj.customer !== 'string' || !(await env.DB.prepare('SELECT 1 AS x FROM accounts WHERE stripe_customer = ?').bind(obj.customer).first())) return;
+      await creditIntent(env, obj.payment_intent);
       return;
     case 'payment_intent.payment_failed':
       if (obj.metadata && obj.metadata.kind === 'auto' && obj.metadata.account) {
