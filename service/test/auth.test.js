@@ -182,3 +182,27 @@ test('sessions expire', async () => {
   var r = await t.call('GET', '/v1/me', { headers: { authorization: 'Bearer ' + s.session } });
   assert.equal(r.status, 401);
 });
+
+test('private testing (Stripe test key): only listed accounts sign in or use the proxy', async () => {
+  var t = await setup({ STRIPE_SECRET_KEY: 'sk_test_x', ADMIN_SUBS: 'sub-admin', TESTER_SUBS: 'sub-tester' });
+  assert.equal((await (await t.call('GET', '/v1/config')).json()).private_testing, true);
+  var tok = await t.google.sign(claimsFor('sub-stranger'));
+  var r = await t.call('POST', '/v1/auth/google', { body: { id_token: tok } });
+  assert.equal(r.status, 403);
+  assert.match((await r.json()).error.message, /private testing/);
+  assert.equal(t.db.raw.prepare('SELECT COUNT(*) AS n FROM accounts').get().n, 0);
+  assert.ok((await t.signIn('sub-admin')).session);
+  assert.ok((await t.signIn('sub-tester')).session);
+  // An account made before the limit (e.g. while open) loses its devices and sessions.
+  var t2 = await setup();
+  var u = await t2.user('sub-old');
+  t2.env.STRIPE_SECRET_KEY = 'rk_test_y';
+  var p = await t2.call('POST', '/p/gemini/v1beta/models/gemini-3.8-flash:generateContent', { headers: { authorization: 'Bearer ' + u.token }, body: {} });
+  assert.equal(p.status, 401);
+  assert.equal((await t2.call('GET', '/v1/me', { headers: { authorization: 'Bearer ' + u.session } })).status, 401);
+  t2.env.OPEN_SIGNUP = 'no';
+  t2.env.STRIPE_SECRET_KEY = 'sk_live_z';
+  assert.equal((await t2.call('GET', '/v1/me', { headers: { authorization: 'Bearer ' + u.session } })).status, 401);
+  delete t2.env.OPEN_SIGNUP;
+  assert.equal((await t2.call('GET', '/v1/me', { headers: { authorization: 'Bearer ' + u.session } })).status, 200);
+});

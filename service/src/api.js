@@ -1,6 +1,6 @@
 // The account API used by Billy Companion (Bearer session) and the website (cookie session).
 
-import { clock, json, fail, readJson, list, publicUrl, usd, monthKey, num, esc, SERVICE_NAME } from './util.js';
+import { clock, json, fail, readJson, list, privateTesting, mayUse, publicUrl, usd, monthKey, num, esc, SERVICE_NAME } from './util.js';
 import * as auth from './auth.js';
 import * as billing from './billing.js';
 import { usage, dailyLimitMicros, spentToday, MICROS_PER_CENT } from './ledger.js';
@@ -27,6 +27,7 @@ export function config(env) {
     name: SERVICE_NAME,
     google_client_id: webClientId(env),
     billing: billing.configured(env),
+    private_testing: privateTesting(env),
     min_topup_cents: billing.minTopup(env),
     max_topup_cents: billing.maxTopup(env),
     daily_limit_micros: dailyLimitMicros(env)
@@ -112,6 +113,7 @@ async function signIn(req, env) {
   var claims;
   try { claims = await auth.verifyGoogleIdToken(input.id_token, env); }
   catch (e) { return fail(401, 'Google sign-in was not accepted (' + e.message + ').'); }
+  if (!mayUse(env, claims.sub)) return fail(403, SERVICE_NAME + ' is in private testing. It opens to everyone soon.');
   var account = await auth.accountFor(env, claims);
   var token = await auth.newSession(env, account.id, web ? 'web' : 'app');
   if (web) return json({ ok: true }, 200, { 'set-cookie': auth.sessionCookie(token) });

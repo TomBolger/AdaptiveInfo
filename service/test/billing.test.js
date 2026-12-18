@@ -83,7 +83,7 @@ test('top-up: checkout session for the typed amount, card saved for later, custo
   assert.equal(p.get('payment_intent_data[setup_future_usage]'), 'off_session');
   assert.equal(p.get('payment_intent_data[metadata][account]'), String(s.account.id));
   assert.equal(p.get('success_url'), BASE + '/account?paid=1');
-  assert.equal(call.headers.get('authorization'), 'Bearer sk_test_x');
+  assert.equal(call.headers.get('authorization'), 'Bearer sk_live_x');
   await t.call('POST', '/v1/billing/checkout', { headers: h, body: { amount_cents: 500 } });
   assert.equal(t.fetch.calls.filter((c) => c.url === S + '/customers').length, 1);
   assert.equal((await t.account(s.account.id)).stripe_customer, 'cus_1');

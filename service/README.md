@@ -59,6 +59,10 @@ Nothing below has been run yet. Do it in this order, test mode first.
    - `GOOGLE_CLIENT_IDS` – comma list, web client first
    - `ADMIN_SUBS` (a **secret**, kept out of this repo) – comma list of Google `sub` values allowed on `/admin` (sign in once, then read your `sub`
      from the `accounts` table: `npx wrangler@4 d1 execute watch-hub --remote --command "SELECT id, google_sub, email FROM accounts"`)
+   - `TESTER_SUBS` (secret, optional) – more Google `sub`s allowed during private testing.
+   - **Private testing:** while `STRIPE_SECRET_KEY` is a test key (`sk_test_`/`rk_test_`) or missing, only
+     `ADMIN_SUBS` + `TESTER_SUBS` can sign in or use the proxy (test-card credit would buy real Google usage).
+     A live key opens it; `OPEN_SIGNUP = "no"` keeps it closed. `/v1/config` shows `private_testing`.
    - `PUBLIC_URL` – e.g. `https://watch-hub.<you>.workers.dev`, no trailing slash
    - `DAILY_LIMIT_USD` (default 5), `DEVICE_RATE_PER_MIN` (120), `MIN_TOPUP_CENTS` (500), `MAX_TOPUP_CENTS` (50000)
 

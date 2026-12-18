@@ -62,6 +62,18 @@ export function monthKey(ms) { return new Date(ms).toISOString().slice(0, 7); }
 
 export function num(v, dflt) { var n = Number(v); return v !== undefined && v !== null && v !== '' && isFinite(n) ? n : dflt; }
 
+// Private testing: while Stripe runs on test keys (or none), test-card credit would buy real Google
+// usage, so only the listed Google accounts (ADMIN_SUBS, TESTER_SUBS) may sign in or use the proxy.
+// Switching STRIPE_SECRET_KEY to a live key opens sign-in to everyone; OPEN_SIGNUP="no" keeps it closed.
+export function privateTesting(env) {
+  var k = String(env.STRIPE_SECRET_KEY || '');
+  return !k || /^(sk|rk)_test_/.test(k) || env.OPEN_SIGNUP === 'no';
+}
+export function mayUse(env, sub) {
+  if (!privateTesting(env)) return true;
+  return !!sub && list(env.ADMIN_SUBS).concat(list(env.TESTER_SUBS)).indexOf(String(sub)) >= 0;
+}
+
 export function list(v) { return String(v || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean); }
 
 // Micro-dollars (integer, 1,000,000 = $1) as "$1.234567" trimmed to cents where exact.

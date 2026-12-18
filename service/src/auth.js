@@ -7,7 +7,7 @@
 //
 // Only SHA-256 hashes of tokens are stored.
 
-import { clock, sha256hex, newToken, unb64url, list, cookie } from './util.js';
+import { clock, sha256hex, newToken, unb64url, list, cookie, mayUse } from './util.js';
 
 var JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 var ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
@@ -102,7 +102,7 @@ export async function session(req, env) {
     'SELECT s.id AS sid, s.kind AS skind, s.expires_at AS sexp, a.* FROM sessions s JOIN accounts a ON a.id = s.account_id ' +
     'WHERE s.hash = ? AND a.deleted_at IS NULL'
   ).bind(await sha256hex(token)).first();
-  if (!row || row.sexp < now) return null;
+  if (!row || row.sexp < now || !mayUse(env, row.google_sub)) return null;
   if (via === 'cookie' && row.skind !== 'web') return null;
   var sid = row.sid, kind = row.skind;
   delete row.sid; delete row.skind; delete row.sexp;
@@ -141,7 +141,7 @@ export async function device(req, env) {
   ).bind(now, minute, minute, await sha256hex(token)).first();
   if (!d) return null;
   var a = await env.DB.prepare('SELECT * FROM accounts WHERE id = ? AND deleted_at IS NULL').bind(d.account_id).first();
-  return a ? { device: d, account: a } : null;
+  return a && mayUse(env, a.google_sub) ? { device: d, account: a } : null;
 }
 
 export async function newWebLink(env, accountId) {

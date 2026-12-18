@@ -217,3 +217,8 @@ the Status log once added). Commands:
   ~1 min late: Stripe sends "paid" before the fee (balance transaction) exists → hub 500 → Stripe retry
   backoff. Fix (c0c3f58a): webhook waits up to 2×1.5 s for the fee, and `charge.updated` (added to the
   endpoint) credits when the fee lands. Failed deliveries now say why in Stripe's log. Tests 56/56.
+- 2026-12-18 ~05:50Z: ADMIN_SUBS moved to a secret (Tom's sub). **Private testing** (e77b7e5b): while Stripe uses
+  a test key, only ADMIN_SUBS/TESTER_SUBS can sign in, use devices or web sessions (test credit buys real
+  Google usage). Live key opens sign-up. Billy uses the hub only with no Gemini key of its own: Tom's Billy
+  still has his key, so his request went direct (no hub charge). Balance $47.35 from 4 test top-ups.
+  BEFORE LAUNCH: delete test-mode payments/credit (ledger, payments, balance) when switching to live keys.
