@@ -235,3 +235,9 @@ the Status log once added). Commands:
   - Billy `hosted` (1111a76): checkbox "Use Watch Hub for Billy even with my own keys" (clears chat
     history when turned on). Compiles, unit tests pass; CI builds dev-hosted APK.
   The face/Maps only get the hub link if Billy's "Use with …" boxes are ticked (sent on the next open).
+- 2026-12-18 Pebble Maps settings rework (`hosted` 9c17e40). Top card: "Bring Your Own APIs" /
+  "Use Watch Hub with Billy Companion" (pmsource, apiSource own|hub; old 'auto' resolves to hub when
+  linked with no key, else own). Hub mode hides the key card (body.pm-hubmode .pm-api) and shows
+  "Disable Watch Hub to view API settings". Key status + guide + key box + check share one card;
+  simplified Google Cloud pictures in steps 2-5; settings split into smaller cards; help folded.
+  Render tool: scratchpad pm_render.js (openAll option). Tests 56/56, pbw built.
