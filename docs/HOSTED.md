@@ -225,3 +225,13 @@ the Status log once added). Commands:
 - 2026-12-18 06:22Z: **First hosted usage works end to end.** Billy (no own key) → hub → Gemini 3.8 Flash: one
   question = 2 calls, 7,268 + 6,569 tokens (mostly Billy's prompt + tools in), charged $0.0078 + $0.0050 =
   $0.0127, consistent with $0.75/$3.75 per M. Balance 47.35 → 47.337264; spend_day tracked. P7 item done.
+- 2026-12-18 ~06:40Z: **One build, choose per app** (P4 done):
+  - Face (97fdc54): settings → AI and models → *Google services*: Auto / Watch Hub / My own keys
+    (`apiSource`). gmaps.js routes Routes, Places (search + photo), Geocoding and Static maps (trip
+    picture + drive tiles) via `/p/<service>/` with the device token; your key never goes to the hub.
+    The AI provider follows it (a Claude/ChatGPT picked by name still wins). Tests 283/283.
+  - Pebble Maps `hosted` (2c70062): same 3-way select in the key section (messageKey `apiSource`,
+    appended); status says "Using Watch Hub" / "not linked yet". Tests 56/56.
+  - Billy `hosted` (1111a76): checkbox "Use Watch Hub for Billy even with my own keys" (clears chat
+    history when turned on). Compiles, unit tests pass; CI builds dev-hosted APK.
+  The face/Maps only get the hub link if Billy's "Use with …" boxes are ticked (sent on the next open).
