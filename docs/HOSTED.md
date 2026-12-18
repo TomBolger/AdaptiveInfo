@@ -222,3 +222,6 @@ the Status log once added). Commands:
   Google usage). Live key opens sign-up. Billy uses the hub only with no Gemini key of its own: Tom's Billy
   still has his key, so his request went direct (no hub charge). Balance $47.35 from 4 test top-ups.
   BEFORE LAUNCH: delete test-mode payments/credit (ledger, payments, balance) when switching to live keys.
+- 2026-12-18 06:22Z: **First hosted usage works end to end.** Billy (no own key) → hub → Gemini 3.8 Flash: one
+  question = 2 calls, 7,268 + 6,569 tokens (mostly Billy's prompt + tools in), charged $0.0078 + $0.0050 =
+  $0.0127, consistent with $0.75/$3.75 per M. Balance 47.35 → 47.337264; spend_day tracked. P7 item done.
