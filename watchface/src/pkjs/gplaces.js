@@ -3,6 +3,7 @@
 // for the watch. The answer (not the photo) is kept for a week; the photo stays in memory.
 var net = require('./net');
 var store = require('./store');
+var gmaps = require('./gmaps');
 var mapimage = require('./mapimage');
 var photo = require('./photo');
 
@@ -13,13 +14,13 @@ var FIELDS = 'places.displayName,places.rating,places.userRatingCount,places.loc
 function cache() { return store.getJson(CACHE, {}) || {}; }
 
 function find(query, near) {
-  var key = store.get().mapsKey, k = String(query).toLowerCase().trim(), all = cache();
+  var key = gmaps.access(), k = String(query).toLowerCase().trim(), all = cache();
   if (all[k] && Date.now() - all[k].at < KEEP_MS) return Promise.resolve(all[k]);
   if (!key) return Promise.reject(new Error('no Maps key'));
   var body = { textQuery: query, maxResultCount: 1 };
   if (near) body.locationBias = { circle: { center: { latitude: near.lat, longitude: near.lon }, radius: 30000 } };
-  return net.request('POST', 'https://places.googleapis.com/v1/places:searchText', {
-    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': FIELDS },
+  return gmaps.request(key, 'places', 'POST', 'v1/places:searchText', {
+    headers: { 'Content-Type': 'application/json', 'X-Goog-FieldMask': FIELDS },
     body: JSON.stringify(body), timeoutMs: 15000
   }).then(function (r) {
     var p = r.places && r.places[0];
@@ -50,11 +51,11 @@ var pictures = {};   // photo name -> packed 4-bit picture (in memory only)
 
 // The place's photo as a packed picture of w x h for the watch.
 function picture(photoName, w, h) {
-  var key = store.get().mapsKey;
+  var key = gmaps.access();
   if (pictures[photoName]) return Promise.resolve(pictures[photoName]);
   if (!key) return Promise.reject(new Error('no Maps key'));
-  return net.getJson('https://places.googleapis.com/v1/' + photoName + '/media?maxWidthPx=' + (w * 2) +
-                     '&skipHttpRedirect=true&key=' + encodeURIComponent(key), { timeoutMs: 15000 }).then(function (r) {
+  return gmaps.request(key, 'places', 'GET', 'v1/' + photoName + '/media?maxWidthPx=' + (w * 2) + '&skipHttpRedirect=true',
+                       { timeoutMs: 15000 }).then(function (r) {
     if (!r.photoUri) throw new Error('no photo');
     return net.request('GET', sized(r.photoUri, w * 2, h * 2), { binary: true, timeoutMs: 20000 });
   }).then(function (bytes) {

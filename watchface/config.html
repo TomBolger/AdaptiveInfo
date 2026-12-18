@@ -238,6 +238,11 @@ select.pw { max-width: 48%; }
   <summary><span class="ico" style="background:#5856d6">🧠</span><span class="t">AI and models<small>Who scores the cards and chats with you</small></span><span class="badge" id="b_ai"></span></summary>
   <div class="body">
     <p class="hint" id="hubLine" style="display:none"></p>
+    <div class="stack" id="srcBox">
+      <div class="row"><label>Google services</label></div>
+      <div class="seg" id="srcSeg"><button data-s="auto">Auto</button><button data-s="hub">Watch Hub</button><button data-s="own">My own keys</button></div>
+      <p class="hint" id="srcHint"></p>
+    </div>
     <div class="stack" id="whoBox">
       <div class="row"><label for="agentProvider">Who</label><select id="agentProvider"></select></div>
       <p class="hint" id="whoHint"></p>
@@ -679,12 +684,27 @@ function render(st) {
 }
 // Watch Hub, the hosted AI, linked by Billy Companion: one line while it answers (the link itself
 // never comes to this page).
+// Google services (apiSource): Gemini and Google Maps through Watch Hub, or your own keys.
+var SRC_HINT = {
+  auto: 'Auto: your own Gemini and Maps keys when you have them; Watch Hub for whatever you have no key for.',
+  hub: 'Watch Hub: Gemini and Google Maps are paid from your Watch Hub credits, even if you have keys. Your keys are kept for when Watch Hub is not linked.',
+  own: 'My own keys: only your keys, billed to your Google account. Watch Hub is never used.'
+};
 function renderHub(st) {
-  var h = st.hub || {}, t = h.linked ? (h.active ? 'AI hosted by Watch Hub through Billy Companion' :
-    'Watch Hub is linked through Billy Companion; your own key answers while you have one.') : '';
+  var h = st.hub || {}, m = st.googleMaps || {}, src = (st.settings && st.settings.apiSource) || 'auto';
+  var t = h.linked ? (h.active ? 'AI hosted by Watch Hub through Billy Companion' :
+    'Watch Hub is linked through Billy Companion; your own key answers.') : '';
   el('hubLine').textContent = t;
   el('hubLine').style.display = t ? '' : 'none';
+  Array.prototype.forEach.call(el('srcSeg').children, function (b) { b.className = b.getAttribute('data-s') === src ? 'sel' : ''; });
+  var maps = m.using === 'hub' ? 'Google Maps: Watch Hub.' : m.using === 'own' ? 'Google Maps: your key.' : 'Google Maps: off (no key' + (src === 'own' ? '' : ', Watch Hub not linked') + ').';
+  var ai = st.agent && st.agent.id === 'hub' ? ' AI: Watch Hub.' : st.agent && st.agent.provider ? ' AI: ' + st.agent.provider + '.' : '';
+  var link = h.linked ? '' : src === 'own' ? '' : ' Sign in to Watch Hub in Billy Companion to link it.';
+  el('srcHint').textContent = (SRC_HINT[src] || '') + ' Now: ' + maps + ai + link;
 }
+Array.prototype.forEach.call(el('srcSeg').children, function (b) {
+  b.onclick = function () { send({ type: 'set', patch: { apiSource: b.getAttribute('data-s') } }); };
+});
 
 FIELDS.forEach(function (f) {
   var e = el(f);

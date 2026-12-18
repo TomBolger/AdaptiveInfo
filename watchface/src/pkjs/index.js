@@ -16,6 +16,7 @@ var composer = require('./compose');
 var screenPlan = require('./composer');
 var packer = require('./pack');
 var agent = require('./agent');
+var gmaps = require('./gmaps');
 var fit = require('./fit');
 var route = require('./route');
 var directions = require('./directions');
@@ -496,7 +497,7 @@ function ideaList(split) {
 // when you have a Maps key. The AI chose the place; this only fetches it.
 S.found = {};
 function lookUpPlaces(cards) {
-  if (!settings().mapsKey) return;
+  if (!gmaps.access()) return;
   (cards || []).forEach(function (c) {
     if (!c.place || S.found[c.place] !== undefined) return;
     S.found[c.place] = null;
@@ -580,7 +581,7 @@ function planTrip() {
     if (!mayTry('trip', 3)) return;
     return destination(t).then(function (dest) {
       if (geo.distance(dest.pos, S.pos) < 800) { S.trip = null; return; }   // already there (a campus, a car park)
-      return directions.drive(S.pos, dest.pos, t.leave, s.mapsKey).then(function (r) {
+      return directions.drive(S.pos, dest.pos, t.leave, gmaps.access()).then(function (r) {
         succeeded('trip');
         var same = S.trip && S.trip.to === t.to;
         S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, event: t.event, about: t.about || '', dest: dest, route: r, at: now(),
@@ -615,7 +616,7 @@ function routeSig(r) {
 function sameRoad(a, b) { return a === b || !!a && !!b && routeSig(a) !== '' && routeSig(a) === routeSig(b); }
 
 function tripPicture(trip) {
-  var key = settings().mapsKey;
+  var key = gmaps.access();
   if (!key) { trip.pic = null; return; }
   var area = tripArea();
   if (!area) return;   // the watch says where, the first time it shows the card
@@ -725,7 +726,7 @@ function startDrive() {
   S.driveTo = null;
   S.toldKey = null;
   drive.start({
-    dest: null, mapsKey: s.mapsKey, imperial: units.imperial(), style: darkFace() ? 'dark' : 'light', platform: platform(),
+    dest: null, mapsKey: gmaps.access(), imperial: units.imperial(), style: darkFace() ? 'dark' : 'light', platform: platform(),
     onFix: function (fix) { updatePosition(fix); },
     onGiveUp: function (d, why) {
       S.driveRejected.push({ lat: d.lat, lon: d.lon });
@@ -1822,7 +1823,8 @@ function status() {
     agent: { id: agent.provider(), provider: agent.name(), using: agent.using(), used: agent.usage(), left: agent.budgetLeft(), paused: agent.paused(), error: S.agentError },
     hub: agent.hubStatus(),   // linked or not, and its host: never the token
     wear: { resting: wearNow().resting, since: wearNow().since, why: wearNow().why, last: wearNow().last },
-    mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : settings().mapsKey ? 'none yet' : 'no Maps key',
+    mapPicture: S.trip && S.trip.pic ? 'yes' : S.picError ? 'failed: ' + S.picError : gmaps.access() ? 'none yet' : 'no Maps key',
+    googleMaps: gmaps.status(),
     drive: drive.status(), gather: knowledge.status(),
     trip: S.trip ? { to: S.trip.dest.name, leave: S.trip.leave, min: Math.round(S.trip.route.durationS / 60), source: S.trip.route.source } : null,
     version: '0.1.0'
@@ -1893,7 +1895,7 @@ if (typeof Pebble !== 'undefined') {
           var prev = JSON.parse(JSON.stringify(settings()));
           store.set(m.patch || {});
           // A key saved again (credit added, or a new key): ask it now, not after the pause.
-          if (['geminiKey', 'claudeKey', 'openaiKey', 'agentProvider'].some(function (k) { return m.patch && k in m.patch; })) agent.unpause();
+          if (['geminiKey', 'claudeKey', 'openaiKey', 'agentProvider', 'apiSource'].some(function (k) { return m.patch && k in m.patch; })) agent.unpause();
           applySettings(prev);
           e.respond(status());
           return;

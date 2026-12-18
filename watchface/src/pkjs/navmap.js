@@ -6,6 +6,7 @@ var geo = require('./mgeo');
 var net = require('./net');
 var mapimage = require('./mapimage');
 var staticmap = require('./staticmap');
+var gmaps = require('./gmaps');
 
 var SIZE = 640;
 var MAX_TILES = 3;
@@ -69,15 +70,14 @@ function tileUrl(o, c) {
     q.push('path=' + encodeURIComponent('color:' + p.color + '|weight:' + p.weight + '|enc:' + geo.encodePolyline(geo.thin(p.pts, budget))));
   });
   if (o.dest) q.push('markers=' + encodeURIComponent('size:small|color:0xff0055|' + o.dest[0].toFixed(5) + ',' + o.dest[1].toFixed(5)));
-  q.push('key=' + encodeURIComponent(o.mapsKey));
-  return 'https://maps.googleapis.com/maps/api/staticmap?' + q.join('&');
+  return gmaps.url(o.mapsKey, 'maps', 'maps/api/staticmap?' + q.join('&'));
 }
 
 function fetchTile(o, c) {
   var id = o.key + '@' + Math.round(c[0]) + ',' + Math.round(c[1]);
   if (inflight[id]) return inflight[id];
   var center = geo.unproject(c[0], c[1], o.zoom);
-  var p = net.request('GET', tileUrl(o, c), { binary: true, timeoutMs: 20000 }).then(function (bytes) {
+  var p = net.request('GET', tileUrl(o, c), { binary: true, timeoutMs: 20000, headers: gmaps.headers(o.mapsKey, 'maps', 'maps/api/staticmap') }).then(function (bytes) {
     delete inflight[id];
     var b = mapimage.toBase(mapimage.decodePNG(bytes));
     var pc = geo.project(center[0], center[1], o.zoom);   // the picture is centred on what we asked for

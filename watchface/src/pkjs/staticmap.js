@@ -3,6 +3,7 @@
 // the Web Mercator helpers from geo.js (unchanged).
 var net = require('./net');
 var mapimage = require('./mapimage');
+var gmaps = require('./gmaps');
 
 var TILE = 256;
 function rad(d) { return d * Math.PI / 180; }
@@ -91,8 +92,7 @@ function tripUrl(o) {
     'zoom=' + plan.zoom, 'size=' + plan.w + 'x' + plan.h, 'scale=1', 'format=png', 'maptype=roadmap'
   ];
   (STYLES[o.style] || STYLES.light).forEach(function (s) { q.push('style=' + encodeURIComponent(s)); });
-  q.push('key=' + encodeURIComponent(o.key));
-  return { url: 'https://maps.googleapis.com/maps/api/staticmap?' + q.join('&'), plan: plan };
+  return { url: gmaps.url(o.key, 'maps', 'maps/api/staticmap?' + q.join('&')), plan: plan };
 }
 
 // Nearest-neighbour shrink (map colours stay map colours).
@@ -120,7 +120,7 @@ function areaKey(area) {
 // o: { area, style, key, pts }
 function picture(o) {
   var t = tripUrl(o);
-  return net.request('GET', t.url, { binary: true, timeoutMs: 20000 }).then(function (bytes) {
+  return net.request('GET', t.url, { binary: true, timeoutMs: 20000, headers: gmaps.headers(o.key, 'maps', 'maps/api/staticmap') }).then(function (bytes) {
     var pic = mapimage.pack(shrink(mapimage.decodePNG(bytes), o.area.W, o.area.H), o.style);
     pic.id = areaKey(o.area);
     return pic;

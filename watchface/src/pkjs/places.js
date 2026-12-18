@@ -2,6 +2,7 @@
 // name or an address into coordinates. Google Geocoding with your own Maps key, else Photon (OSM).
 var net = require('./net');
 var store = require('./store');
+var gmaps = require('./gmaps');
 var geo = require('./geo');
 
 var CACHE = 'ai.geocode';
@@ -28,11 +29,10 @@ function geocode(query, near) {
   var cache = store.getJson(CACHE, {});
   var k = query.toLowerCase();
   if (cache[k]) return Promise.resolve(cache[k]);
-  var key = store.get().mapsKey;
+  var key = gmaps.access();
   var p;
   if (key) {
-    p = net.getJson('https://maps.googleapis.com/maps/api/geocode/json?address=' + encodeURIComponent(query) +
-                    '&key=' + encodeURIComponent(key), { timeoutMs: 15000 }).then(function (d) {
+    p = gmaps.request(key, 'maps', 'GET', 'maps/api/geocode/json?address=' + encodeURIComponent(query), { timeoutMs: 15000 }).then(function (d) {
       var r = d.results && d.results[0];
       if (!r) throw new Error('not found: ' + query);
       return { lat: r.geometry.location.lat, lon: r.geometry.location.lng };

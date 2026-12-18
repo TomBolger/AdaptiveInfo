@@ -3,6 +3,7 @@
 // traffic). Either way the result carries `raw`: the route in the Routes API's shape, with its
 // steps, for nav.buildRoute (OSRM's steps are converted to that shape below).
 var net = require('./net');
+var gmaps = require('./gmaps');
 
 // Google's encoded polyline format.
 function decode(str) {
@@ -33,10 +34,10 @@ function google(from, to, departMs, key) {
     units: 'METRIC'
   };
   if (departMs && departMs > Date.now() + 60000) body.departureTime = new Date(departMs).toISOString();
-  return net.postJson('https://routes.googleapis.com/directions/v2:computeRoutes', body, {
-    timeoutMs: 20000, retry: 1,
+  return gmaps.request(key, 'routes', 'POST', 'directions/v2:computeRoutes', {
+    timeoutMs: 20000, retry: 1, body: JSON.stringify(body),
     headers: {
-      'X-Goog-Api-Key': key,
+      'Content-Type': 'application/json',
       'X-Goog-FieldMask': 'routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,' +
                           'routes.travelAdvisory.speedReadingIntervals,routes.description,' +
                           'routes.legs.steps.navigationInstruction,routes.legs.steps.polyline.encodedPolyline,' +

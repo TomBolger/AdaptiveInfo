@@ -102,7 +102,8 @@ var KEYS = { gemini: 'geminiKey', claude: 'claudeKey', openai: 'openaiKey' };
 // Billy Companion signs you in to Watch Hub and hands the face a link (its address and a device
 // token) over the watch. The link lives here, under its own key: never in the settings (they go
 // to the settings page), never in a log. Your own key always wins; with none, Watch Hub answers,
-// and what it gets is public or a label (privacy.js).
+// and what it gets is public or a label (privacy.js). The Google services setting (apiSource) can
+// prefer Watch Hub even with a key, or never use it.
 var HUB_KEY = 'ai.hub', CREDITS_TEXT = 'Your Watch Hub credits ran out';
 function hubLink() {
   var h = store.getJson(HUB_KEY, null);
@@ -123,12 +124,16 @@ function hubStatus() {
   return h ? { linked: true, host: h.url.replace(/^https:\/\//, '').split('/')[0], active: provider() === 'hub' } : { linked: false };
 }
 
+// apiSource (Google services): 'hub' prefers Watch Hub over your own Gemini key (a Claude or ChatGPT
+// you picked by name still wins); 'own' never uses Watch Hub; 'auto' uses it only with no key.
 function provider() {
-  var s = store.get(), want = s.agentProvider;
-  if (want === 'hub' && hubLink()) return 'hub';
-  if (want && KEYS[want] && s[KEYS[want]]) return want;
+  var s = store.get(), want = s.agentProvider, src = s.apiSource, h = src === 'own' ? null : hubLink();
+  if (want === 'hub' && h) return 'hub';
+  var named = want && KEYS[want] && s[KEYS[want]];
+  if (src === 'hub' && h && !(named && want !== 'gemini')) return 'hub';
+  if (named) return want;
   for (var i = 0; i < ORDER.length; i++) if (s[KEYS[ORDER[i]]]) return ORDER[i];
-  return hubLink() ? 'hub' : null;
+  return h ? 'hub' : null;
 }
 // The AI is Watch Hub's: private things go to it as labels only (privacy.js).
 function hosted() { return provider() === 'hub'; }

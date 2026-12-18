@@ -54,6 +54,7 @@ var DEFAULTS = {
   composer: true,          // your AI lays out the screen (composer.js); off: the rules do
   relayOn: true,           // use the connector (relay) when one is set up; off: ask your Gemini account instead
   graphhopperKey: '',
+  apiSource: 'auto',       // Google services: auto (own keys, else Watch Hub) | hub (Watch Hub) | own (own keys only)
   mapsKey: '',             // Google Maps Platform (Routes + Geocoding): traffic on trip cards
   places: '',              // 'Name: address' per line
   profile: '',             // 'About you' for the planner and the AI, up to PROFILE_MAX characters
