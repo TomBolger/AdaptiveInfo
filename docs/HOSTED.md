@@ -286,4 +286,4 @@ the Status log once added). Commands:
   - The face's package.json now names Billy, and both apps set `"required": false`, which avoids the "needs a companion app" error for people without Billy (the default is true).
 - Billy now Acks every message from the face UUID. It used to Nack non-CX messages, and the Core app forwards that reply to the watch as a failed send.
 - After installing: the Core app may ask once to allow Billy Companion to talk to AdaptiveInfo (it asks per package).
-- Icons (agent, 1f5fe4e / Billy 468785f): the face's menu icon (two tall cards, two wide cards, the mandorla on the right) and Billy's tab icons (gear, goat, map pin, the face).
+- Icons: the face's menu icon is a real Round 2 render (two tall cards over two wide, cards blank) shrunk to 25x25. Billy's tabs use each app's own icon as is: Billy's goat and cog, Pebble Maps' menu icon, the face's. (The first, hand-drawn set was dropped at Tom's request.)
