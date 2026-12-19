@@ -292,6 +292,11 @@ select.pw { max-width: 48%; }
   <summary><span class="ico" style="background:#1a73e8">G</span><span class="t">Your Gemini account<small>Unofficial: reads your Gmail, Calendar, Keep and Maps</small></span><span class="badge" id="b_gemini"></span></summary>
   <div class="body">
     <div class="row"><label for="myGemini">Use my Gemini account</label><input type="checkbox" id="myGemini"></div>
+    <div class="row"><label for="aiAccountFirst">Write the cards with it first (free)</label><input type="checkbox" id="aiAccountFirst"></div>
+    <p class="hint">The face's background writing (choosing and wording cards, making lists of what it found) goes to your Gemini
+      account first, through Billy Companion or the cookies below, at no cost per call. Your API key or Watch Hub only answers
+      when the account can't, or after 200 in a day. Chatting from the shake menu still uses the API: it needs tools.</p>
+    <p class="hint" id="gemWeb"></p>
     <p class="hint" id="gemState">—</p>
     <p class="hint" id="gemCompanion"></p>
     <p class="hint">Your Gemini account knows what an API key can't: saved info, past chats, Gmail, Calendar, Keep and the places
@@ -621,7 +626,7 @@ var state = null;
 // Which build this page came with (lab/build-phone.sh stamps it).
 var BUILD = '__BUILD__';
 if (BUILD.indexOf('__') !== 0) document.getElementById('buildStamp').textContent = 'Build ' + BUILD;
-var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'relayUrl', 'relayShare', 'composer', 'relayOn'];
+var FIELDS = ['hourFormat', 'ampm', 'clockAlign', 'clockFont', 'hoursBold', 'minutesBold', 'leadingZero', 'statusIcons', 'restfulSleep', 'worldName', 'worldZone', 'worldOffset', 'btVibe', 'hourlyVibe', 'idleCards', 'anim', 'units', 'vibe', 'workStart', 'workEnd', 'geminiKey', 'agentProvider', 'openaiKey', 'claudeKey', 'agentDailyLimit', 'graphhopperKey', 'runLoopKm', 'demo', 'places', 'profile', 'mapsKey', 'myGemini', 'aiAccountFirst', 'myGeminiChats', 'myGeminiCookies', 'feed', 'signals', 'stepGoal', 'voiceOn', 'claudeQuickModel', 'openaiQuickModel', 'relayUrl', 'relayShare', 'composer', 'relayOn'];
 var CONTEXTS = [['desk', 'At your desk (meetings)'], ['run', 'Running'], ['walk', 'Walking'], ['drive', 'Driving (map)'], ['ski', 'Skiing (trail map, conditions)'], ['venue', 'Restaurants & bars'], ['sleep', 'Sleeping']];
 
 function el(id) { return document.getElementById(id); }
@@ -1304,6 +1309,8 @@ function renderGem(st) {
   if (g.state === 'working' && g.chats === 'delete') t += ' · ' + (g.deleted || 0) + ' chats deleted' + (g.toDelete ? ', ' + g.toDelete + ' waiting' : '') + (g.deleteError ? ' (' + g.deleteError + ')' : '');
   if (g.lastError) t += ' · ' + g.lastError;
   el('gemState').textContent = t;
+  var w = st.aiWeb || {};
+  el('gemWeb').textContent = w.n ? 'Today: ' + (w.ok || 0) + ' answers from your Gemini account' + (w.fail ? ', ' + w.fail + ' times it couldn\'t (the API answered instead)' : '') + '.' : '';
   el('myGeminiCookies').placeholder = st.myGeminiCookieSet ? 'Cookies saved. Paste again to replace them.' :
     "curl 'https://gemini.google.com/app' -H 'cookie: …'  or  __Secure-1PSID=…; __Secure-1PSIDTS=…";
 }

@@ -258,3 +258,9 @@ the Status log once added). Commands:
 - Ticking Pebble Maps or the watchface under Watch Hub in Setup also sets that app's own `apiSource` (hub/own).
 - Every app still works alone: no Billy means no new messages (face) or one tiny `hi` (Pebble Maps).
 - Wording: the "about 10 minutes" setup estimates are gone (Billy, Pebble Maps); Watch Hub is described as the easy, premium way.
+
+### Face: your Gemini account first for the background writing (cost)
+- Tom: the face was costing $20+/month in API calls. The face's background writing (screen plan, card wording, Gather's lists) is plain text in, JSON out, so it now goes to your own Gemini account first (Billy's sign-in, or pasted cookies), free per call; your key or Watch Hub is the fallback (account fails, answers without JSON, rests 10 min after a failure, or after 200 in a day). Setting `aiAccountFirst` (on by default), in config.html and Billy's AdaptiveInfo tab.
+- The chat and the shake menu stay on the API (they need function calling and speed).
+- Privacy: the account is the person's own Google, so it gets the full prompt; on Watch Hub the fallback sends only the labels version (`opts.private` + `opts.onHub` in agent.ask), and with no labels version nothing goes to the hub. Tested in tests/aiweb.test.js.
+- Risk noted to Tom: unofficial use of the consumer Gemini site; the daily cap keeps it gentle.

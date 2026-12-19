@@ -1208,7 +1208,7 @@ function render(force) {
   data.prev = S.prevPos;
   data.platform = platform();
   data.plan = S.plan2 && S.plan2.plan;
-  data.fitOn = agent.ready() && s.composer !== false;
+  data.fitOn = (agent.ready() || agent.webFirst('fit')) && s.composer !== false;
   data.fitCache = fitCache();
   S.lastData = data;
   var cands = composer.build(data);
@@ -1462,9 +1462,10 @@ function fillPrivate(screens, data, t) {
 }
 function maybeFit(data, layout) {
   if (!data.fitOn || S.fitBusy || !layout.cards || !layout.cards.length || layout.ctx === CTX.DRIVE || resting()) return;
-  var t = now(), since = t - (S.fitTry || 0), hosted = agent.hosted();
+  // Your Gemini account (free, and your own) words every card in full; Watch Hub's AI only public ones.
+  var t = now(), since = t - (S.fitTry || 0), web = agent.webFirst('fit'), onHub = agent.hosted(), hosted = onHub && !web;
   if (hosted) fillPrivate(fitScreens(data, layout, true), data, t);   // the screen going up: every time, it costs nothing
-  if (since < FIT_GAP || agent.budgetLeft() <= 5 || agent.paused()) return;
+  if (since < FIT_GAP || (!web && (agent.budgetLeft() <= 5 || agent.paused()))) return;
   var due = S.fitDue || S.refreshAsk === 'asked' || S.refreshAsk === 'woke';
   if (!due && since < fitIdle()) return;
   var screens = fitScreens(data, layout);
@@ -1476,7 +1477,10 @@ function maybeFit(data, layout) {
   S.fitBusy = true;
   S.fitTry = t;
   stats.ai(t, 'fit');
-  agent.ask(fit.system(), fit.prompt(reqs), { quick: true, maxTokens: 1500, purpose: 'fit' }).then(function (json) {
+  agent.ask(fit.system(), fit.prompt(reqs), {
+    quick: true, maxTokens: 1500, purpose: 'fit', private: web && onHub,
+    onHub: function () { reqs = privacy.forHub('fit', reqs); return reqs.length ? fit.prompt(reqs) : null; }
+  }).then(function (json) {
     var got = fit.clean(json, reqs, data.platform, now(), screenPlan.madeUp, screenPlan.factsOf);
     S.fits = fit.merge(fitCache(), got, now());
     store.setJson(FIT, S.fits);
@@ -1489,13 +1493,15 @@ function maybeFit(data, layout) {
       S.refreshAsk = S.refreshAsk || 'fitted';
   }).catch(function (e) { S.fitTry = now() + FIT_BACKOFF - FIT_GAP; S.fitDue = S.fitDue || due; log('fit: ' + e.message); }).then(function () {
     S.fitBusy = false;
+    // On Watch Hub, private cards your Gemini account couldn't word get their words on the phone.
+    if (web && onHub) fillPrivate(screens, data, now());
     render();
   });
 }
 
 function maybePlan(data, cands) {
   var st = planState(), s = settings();
-  if (!agent.ready() || s.composer === false) { st.plan = null; return; }
+  if (!(agent.ready() || agent.webFirst('screen')) || s.composer === false) { st.plan = null; return; }
   if (data.ctx === CTX.DRIVE || data.ctx === CTX.SLEEP || !cands.length || st.busy || resting()) return;
   var sig = screenPlan.signature(data.ctx, cands), t = now(), why = st.why, woke = !!st.wake;
   var stale = !st.plan || st.sig !== sig || t - st.plan.at > PLAN_AGE;
@@ -1530,10 +1536,15 @@ function maybePlan(data, cands) {
   };
   stats.ai(t, 'screen');
   // On Watch Hub's AI: private cards as labels, nothing known about you (privacy.js).
-  var hub = agent.hosted() ? privacy.forHub('screen', input) : null;
+  // Your Gemini account first (free, and your own: it gets everything); if it can't, Watch Hub gets the labels version.
+  var web = agent.webFirst('screen');
+  var hub = !web && agent.hosted() ? privacy.forHub('screen', input) : null;
   // The watch's thinking dots only when you're waiting for this screen: you asked for new cards or
   // dismissed one, or there's no plan yet. A routine re-plan happens quietly.
-  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(hub ? hub.input : input), { quick: true, maxTokens: 4000, purpose: 'screen' });
+  var ask = agent.ask(screenPlan.system(platform()), screenPlan.prompt(hub ? hub.input : input), {
+    quick: true, maxTokens: 4000, purpose: 'screen', private: web && agent.hosted(),
+    onHub: function () { hub = privacy.forHub('screen', input); return screenPlan.prompt(hub.input); }
+  });
   var first = !st.plan;
   (first ? busy.track(ask) : ask).then(function (json) {
     st.busy = false;
@@ -1814,7 +1825,7 @@ function status() {
   var shown = JSON.parse(JSON.stringify(s));
   shown.myGeminiCookies = '';   // the sign-in never goes back to the page
   return {
-    settings: shown, power: power.resolve(s), usage: { hour: stats.summary(now(), 1), day: stats.summary(now(), 24) }, profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), companion: companion.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardCats: cardCats(), history: history.forSettings(15), platform: platform(), tesla: teslaStatus(),
+    settings: shown, power: power.resolve(s), usage: { hour: stats.summary(now(), 1), day: stats.summary(now(), 24) }, profiles: power.PROFILES, choices: power.CHOICES, myGemini: mygemini.status(), aiWeb: agent.webUsage(), companion: companion.status(), myGeminiCookieSet: !!s.myGeminiCookies, cardCats: cardCats(), history: history.forSettings(15), platform: platform(), tesla: teslaStatus(),
     ctx: P.CTX_NAMES[S.decision.ctx], reason: S.decision.reason,
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon, acc: S.pos.acc } : null,
     speed: S.speed, cadence: S.cadence, steps: S.steps,

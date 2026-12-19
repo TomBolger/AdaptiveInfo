@@ -60,6 +60,7 @@ var DEFAULTS = {
   profile: '',             // 'About you' for the planner and the AI, up to PROFILE_MAX characters
   ratings: {},             // your score for each type of card, -10..+10 (ratings.js); 0 when absent
   myGemini: false,         // link to your own Gemini account (unofficial, see mygemini.js)
+  aiAccountFirst: true,    // the face's background writing asks your Gemini account first (free); the API is the fallback
   myGeminiChats: 'delete', // the chats its questions start: 'delete' after each answer, 'temporary', or 'keep'
   myGeminiCookies: '',     // pasted gemini.google.com cookies; never shown back in settings
   runLoopKm: 5,

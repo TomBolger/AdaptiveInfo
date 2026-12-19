@@ -469,14 +469,81 @@ function turn(system, contents, declarations, opts) {
   });
 }
 
-// Any JSON answer under a system prompt; counts against the daily budget.
-// Resolves the answer's JSON, or null. An answer cut off at the token limit says so instead.
-function ask(system, prompt, opts) {
+// ---- Your Gemini account first (free) ----------------------------------------------------------
+// The face's background writing (the screen plan, card wording, Gather's lists) is plain text in and
+// JSON out, so your own Gemini account can do it (through Billy Companion's sign-in, or pasted cookies;
+// mygemini.js) at no cost per call. Your API key or Watch Hub is only the fallback: when the account
+// can't answer, answers without usable JSON, or has had a busy day. The chat keeps the API: it needs
+// function calling. It's your own Google account, so private details may go to it in full; Watch Hub
+// still only ever gets labels (opts.onHub builds that version of the prompt when it's needed).
+var WEB_PURPOSES = { screen: true, fit: true, gather: true, list: true };
+var WEB_DAY_KEY = 'ai.agent.web', WEB_PAUSE_KEY = 'ai.agent.webpause';
+var WEB_DAILY = 200;              // gentle on the consumer site: past this, the rest of the day uses the API
+var WEB_PAUSE = 10 * 60000;       // after the account fails, the API answers for a while
+function account() { return require('./mygemini'); }   // required late: mygemini -> companion -> agent
+function webUsage() {
+  var u = store.getJson(WEB_DAY_KEY, { day: '', n: 0, ok: 0, fail: 0 });
+  return u.day === today() ? u : { day: today(), n: 0, ok: 0, fail: 0 };
+}
+function webFirst(purpose) {
+  if (store.get().aiAccountFirst === false) return false;
+  if (purpose && !WEB_PURPOSES[purpose]) return false;
+  var z = store.getJson(WEB_PAUSE_KEY, 0);
+  if (z && z > Date.now()) return false;
+  if (webUsage().n >= WEB_DAILY) return false;
+  var m = account();
+  return m.enabled() && m.status().state === 'working';
+}
+function webAsk(system, prompt, opts) {
+  var u = webUsage(); u.n++; store.setJson(WEB_DAY_KEY, u);
+  var timeout = opts.webTimeoutMs || 90000, timer;
+  var late = new Promise(function (_, reject) { timer = setTimeout(function () { reject(new Error('Your Gemini account took too long.')); }, timeout); });
+  return Promise.race([account().ask(system + '\n\n' + prompt, { full: true }), late]).then(function (r) {
+    clearTimeout(timer);
+    var j = extractJson(r && r.text);
+    if (!j) throw new Error('Your Gemini account answered without the JSON asked for.');
+    var v = webUsage(); v.ok++; store.setJson(WEB_DAY_KEY, v);
+    stats.tokens(Date.now(), 'account', {});
+    return j;
+  }, function (e) {
+    clearTimeout(timer);
+    var v = webUsage(); v.fail++; store.setJson(WEB_DAY_KEY, v);
+    store.setJson(WEB_PAUSE_KEY, Date.now() + WEB_PAUSE);
+    throw e;
+  });
+}
+// Ready to write: an API (your key or Watch Hub), or your Gemini account for this purpose.
+function canAsk(purpose) { return ready() || webFirst(purpose); }
+
+function apiAsk(system, prompt, opts) {
   return turn(system, [{ role: 'user', parts: [{ text: prompt }] }], [], opts).then(function (c) {
     var j = extractJson(textOf(c.parts));
     if (!j && /MAX_TOKENS/.test(c.finish || '')) throw new Error('The answer was cut off at its length limit.');
     return j;
   });
+}
+
+// Any JSON answer under a system prompt. Your Gemini account first for the background purposes
+// (above); the API counts against the daily budget. Resolves the answer's JSON, or null. An answer
+// cut off at the token limit says so instead.
+// opts.onHub(): the labels-only prompt for Watch Hub's AI, when the prompt given holds private details
+// meant for your Gemini account. Without it, a private prompt never falls back to Watch Hub.
+// opts.private: the prompt holds private details (set by callers that built it for your account).
+function ask(system, prompt, opts) {
+  opts = opts || {};
+  function fallback(e) {
+    if (!ready()) return Promise.reject(e || new Error('no AI key'));
+    if (hosted() && opts.private) {
+      if (!opts.onHub) return Promise.reject(e || new Error('Not sent to Watch Hub: it holds private details.'));
+      var pub = opts.onHub();
+      if (!pub) return Promise.reject(e || new Error('Nothing here can go to Watch Hub.'));
+      return apiAsk(system, pub, opts);
+    }
+    return apiAsk(system, prompt, opts);
+  }
+  if (!opts.uncounted && webFirst(opts.purpose)) return webAsk(system, prompt, opts).catch(fallback);
+  if (hosted() && opts.private) return fallback(null);
+  return apiAsk(system, prompt, opts);
 }
 
 function call(prompt, opts) {
@@ -526,4 +593,4 @@ function models(who) {
   return p.then(function (list) { modelCache[who] = { at: Date.now(), list: list.slice(0, 60) }; return modelCache[who].list; });
 }
 
-module.exports = { hosted: hosted, hubLink: hubLink, setHub: setHub, hubStatus: hubStatus, CREDITS_TEXT: CREDITS_TEXT, geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, test: test, usage: usage, budgetLeft: budgetLeft, paused: paused, unpause: unpause, validate: validate, extractJson: extractJson };
+module.exports = { webFirst: webFirst, canAsk: canAsk, webUsage: webUsage, hosted: hosted, hubLink: hubLink, setHub: setHub, hubStatus: hubStatus, CREDITS_TEXT: CREDITS_TEXT, geminiParts: geminiParts, using: using, pickGemini: pickGemini, geminiModel: geminiModel, models: models, ask: ask, turn: turn, textOf: textOf, provider: provider, ready: ready, name: name, NAMES: NAMES, test: test, usage: usage, budgetLeft: budgetLeft, paused: paused, unpause: unpause, validate: validate, extractJson: extractJson };

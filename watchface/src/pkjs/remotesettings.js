@@ -56,7 +56,8 @@ var SCHEMA = { title: 'AdaptiveInfo', sections: [
     { key: 'agentDailyLimit', type: 'number', label: 'Max AI calls per day', min: 0, max: 500, step: 1 }
   ] },
   { title: 'Your Gemini account', items: [
-    { key: 'myGemini', type: 'toggle', label: 'Use my Gemini account' },
+    { key: 'myGemini', type: 'toggle', label: 'Use my Gemini account (pasted cookies)', help: 'Not needed when Billy shares your Gemini with the face' },
+    { key: 'aiAccountFirst', type: 'toggle', label: 'Write the cards with it first (free)', help: 'Your API key or Watch Hub only when it can\'t' },
     { key: 'myGeminiChats', type: 'choice', label: 'Its chats in your Gemini history', if: { key: 'myGemini', eq: true },
       options: [['delete', 'Delete after each answer'], ['temporary', 'Temporary chats'], ['keep', 'Keep them']] }
   ] },
