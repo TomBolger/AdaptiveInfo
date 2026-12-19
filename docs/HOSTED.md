@@ -264,3 +264,15 @@ the Status log once added). Commands:
 - The chat and the shake menu stay on the API (they need function calling and speed).
 - Privacy: the account is the person's own Google, so it gets the full prompt; on Watch Hub the fallback sends only the labels version (`opts.private` + `opts.onHub` in agent.ask), and with no labels version nothing goes to the hub. Tested in tests/aiweb.test.js.
 - Risk noted to Tom: unofficial use of the consumer Gemini site; the daily cap keeps it gentle.
+
+### Pebble Maps: map places from OpenStreetMap (cost)
+- Why: one day of Watch Hub use cost $2.43 at list price, almost all of it map dots. Each map view made a Nearby Pro + Text Pro call per kind (≈$0.26), and the dots were never kept between app opens.
+- New `src/pkjs/osm.js` (PebbleMaps `hosted`, 9e0d8aa + 7025036):
+  - One Overpass query per map area, stored on the phone for 3 days.
+  - Opening hours parsed for "Open now".
+  - Backoff from 2 to 32 min, one request at a time.
+  - Mirror switch after a server fails (overpass-api.de, then private.coffee, then kumi.systems).
+- Setting `poiSource` (Automatic / OpenStreetMap / Google), synced to Billy. Automatic means OSM with Watch Hub and Google with your own key.
+- Tapping an OSM dot runs one Google Text Search by name nearby (≤250 m) for details, and falls back to the OSM tags. OSM attribution is in the footer and help.
+- Not verified: live Overpass answers. overpass-api.de can't be reached from the sandbox, and both mirrors returned server error pages. 90 Pebble Maps tests pass.
+- Expect fewer restaurant/café dots with "Open now" on, since many OSM places have no hours.
