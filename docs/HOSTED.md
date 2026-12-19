@@ -274,5 +274,16 @@ the Status log once added). Commands:
   - Mirror switch after a server fails (overpass-api.de, then private.coffee, then kumi.systems).
 - Setting `poiSource` (Automatic / OpenStreetMap / Google), synced to Billy. Automatic means OSM with Watch Hub and Google with your own key.
 - Tapping an OSM dot runs one Google Text Search by name nearby (≤250 m) for details, and falls back to the OSM tags. OSM attribution is in the footer and help.
-- Not verified: live Overpass answers. overpass-api.de can't be reached from the sandbox, and both mirrors returned server error pages. 90 Pebble Maps tests pass.
-- Expect fewer restaurant/café dots with "Open now" on, since many OSM places have no hours.
+- **Replaced (b03853c): Overpass gave no dots on the phone.** overpass-api.de refuses unnamed clients (406 since June 2026; a phone web view can't set User-Agent) and blocks cloud IPs, Cloudflare included (521). The mirrors (private.coffee, kumi) had lost their databases.
+  - Dots now come from OpenFreeMap vector tiles (tiles.openfreemap.org: free, no key, no limits, CORS, CDN-cached): the "poi" layer of z14 tiles, read by the new `src/pkjs/mvt.js`.
+  - The tile address comes from the TileJSON at /planet, kept for a day; a 404 looks it up again.
+  - Checked live from the sandbox: Capitol Hill gave 100 restaurants, 71 coffee, 69 bars and 50 other places (68 KB stored).
+  - Tiles carry no opening hours, so "Open now" keeps OSM dots. MAX_RADIUS is 1.5 km (at most 3x3 tiles); no download below zoom 14.
+  - Watch Hub has no OSM route; one was tried and reverted.
+
+### Billy never heard the face (fixed 0b523a0 + Billy e49fa83)
+- The Core app (libpebble3 `PebbleKit2.kt`) passes a watch app's AppMessages only to the Android packages listed in its appinfo `companionApp.android.apps`. Pebble Maps listed Billy; the face didn't. So no HELLO ever reached Billy: no settings tab, and no Gemini through Billy (web-first AI never ran).
+  - The face's package.json now names Billy, and both apps set `"required": false`, which avoids the "needs a companion app" error for people without Billy (the default is true).
+- Billy now Acks every message from the face UUID. It used to Nack non-CX messages, and the Core app forwards that reply to the watch as a failed send.
+- After installing: the Core app may ask once to allow Billy Companion to talk to AdaptiveInfo (it asks per package).
+- Icons (agent, 1f5fe4e / Billy 468785f): the face's menu icon (two tall cards, two wide cards, the mandorla on the right) and Billy's tab icons (gear, goat, map pin, the face).
