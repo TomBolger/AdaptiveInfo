@@ -50,3 +50,21 @@ test('formatting', () => {
   const noon = new Date(2026, 5, 1, 12, 0).getTime();   // not the real clock: near midnight it's "tomorrow"
   assert.strictEqual(C.fmt.until(noon + 12 * 60000 + 1000, noon), 'in 12 min');
 });
+
+test('ski: the whole trail map takes three rows on top; the row left is a closure, else the weather', () => {
+  const scenes = [...Array(demo.count).keys()].map(i => demo.scene(i, Date.now()));
+  for (const name of ['Ski', 'Ski (stopped)']) {
+    const sc = scenes.find(s => s.name === name);
+    sc.data.idleCards = 'none';
+    const cards = C.compose(sc.data).cards;
+    const map = cards.find(c => c.kind === P.KIND.MAP);
+    assert.ok(map, name + ': the map is on');
+    assert.strictEqual(map.value, -4, 'an area map: all of it, fitted in the card');
+    assert.strictEqual(map.size, P.SIZE.L);
+    assert.strictEqual(map.row, 0);
+    assert.strictEqual(cards.length, 2);
+    const other = cards.find(c => c !== map);
+    if (name === 'Ski') assert.strictEqual(other.kind, P.KIND.METRICS, 'the weather and new snow');
+    else assert.match(other.title, /closed/, 'a closure beats the weather');
+  }
+});

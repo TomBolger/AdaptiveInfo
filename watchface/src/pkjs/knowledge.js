@@ -241,7 +241,16 @@ var PASSES = [
       'drop-offs, appointments, and the trips I usually make at this time of day. For each: the place (its name and address as ' +
       'saved in Maps or on the event), when I need to be there, and when I should leave from where I am now, with traffic as it ' +
       'usually is then. List each as an item with about "trip:<short-name>", "time" when I need to be there, "leave" when to leave.' },
-  { key: 'life', name: 'Interests and ideas', every: 90, ask: 'From what you know about me (my saved info, our past chats, my recent Google searches if you can see ' +
+  // Only on a ski day (skiArea), by web search: what changes the day on the mountain.
+  { key: 'mountain', name: 'Mountain news', every: 45, ski: true, search: true, ask: function (snap) {
+      return 'Search the web for today\'s conditions at ' + (snap && snap.ski || 'this ski area') + ': lifts closed, on hold or opening late, ' +
+        'terrain closed, wind holds, avalanche control, road or parking problems getting there or home, and the resort\'s news for ' +
+        'today. Each as an item with about "mountain:<short-name>" (e.g. mountain:chair-6-wind-hold), importance 5 for a closure ' +
+        'or hold that changes my day, 3 for other news, and "until" when it stops being true. Each title says the news ' +
+        'on its own in under 26 characters (e.g. "Chair 6 on wind hold"). Leave out snow totals and ' +
+        'the forecast. The source is "search" or the website you read.';
+    } },
+  { key: 'life', name: 'Interests and ideas', every: 90, search: true, ask: 'From what you know about me (my saved info, our past chats, my recent Google searches if you can see ' +
       'them, and @Google Maps: the places I go): what I have been into, buying, planning or asking about lately, and the places I go ' +
       'regularly and when. Then ideas for the next few hours that fit me and this moment, each an item with about ' +
       '"idea:<topic>-<short-name>", where topic is one of recipe, drink, watch, read, listen, play, learn, project, outing, place, ' +
@@ -250,14 +259,15 @@ var PASSES = [
       'project I am working on; something to do near me; where I am, what it is known for. Only today. Name places, never street ' +
       'addresses; be specific (names, dishes, titles, times); never generic advice anyone could get (take a walk, drink water).' }
 ];
-var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive|phone|web/i;
+var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive|phone|web|site|news|\.(com|org|net)\b/i;
 // Each question gives only what it asked about, from where it asked: the email question's items come
 // from email, the calendar question's from the calendar, tasks or Keep, and the interests question's
 // are ideas (from chats, saved info, searches, Maps). An item outside that, like a pickup "from the
 // calendar" out of the interests question, was put together from what Gemini remembers, not found.
-var FIT = { mail: /gmail|email|mail/i, calendar: /calendar|tasks?|keep/i, life: /chat|saved|search|youtube|maps|photos|web|drive|memory|interest/i };
+var FIT = { mail: /gmail|email|mail/i, calendar: /calendar|tasks?|keep/i, mountain: /search|web|site|\.(com|org|net)|resort|news/i, life: /chat|saved|search|youtube|maps|photos|web|drive|memory|interest/i };
 function fits(pass, about, src) {
   if (pass === 'life' && !/^idea:/.test(about)) return false;
+  if (pass === 'mountain' && !/^mountain:/.test(about)) return false;
   return !FIT[pass] || FIT[pass].test(String(src || ''));
 }
 var PACE = { often: 0.67, normal: 1, light: 2 };
@@ -293,7 +303,11 @@ function asker() {
   return byKey() ? 'api' : null;
 }
 // Email and Calendar need your Gemini account, or your Google sign-in (read straight from Google).
-function passesFor(who) { return PASSES.filter(function (p) { return who === 'gemini' || !p.gemini || (p.google && googleOn()); }); }
+// The ski area you're at (Gather's snapshot.ski), for the mountain pass; '' anywhere else.
+var skiArea = '';
+function passesFor(who) {
+  return PASSES.filter(function (p) { return (!p.ski || !!skiArea) && (who === 'gemini' || !p.gemini || (p.google && googleOn())); });
+}
 // Who reads a pass: Google's APIs when you're signed in and it's an Email or Calendar pass (never on
 // Watch Hub's AI: what Google's API reads would go to it).
 function viaGoogle(pass) { return !!(pass.google && googleOn()); }
@@ -323,7 +337,7 @@ function heldFor(key, now) {
 // When each pass last went and goes next, for settings.
 function schedule(k, now) {
   var who = asker(), syncs = store.getJson(GEM_SYNCS, []);
-  return PASSES.map(function (p) {
+  return PASSES.filter(function (p) { return !p.ski || !!skiArea; }).map(function (p) {   // the mountain pass only on a ski day
     var last = (k.last || {})[p.key] || 0, mine = syncs.filter(function (s) { return s.pass === p.key; })[0] || null;
     var on = !!who && passesFor(who).indexOf(p) >= 0;
     return { key: p.key, name: p.name, every: everyMin(p, k, now), last: last || null, next: on ? Math.max(now, last + everyMin(p, k, now) * 60000) : null,
@@ -387,7 +401,7 @@ function question(now, snapshot, have, pass, prose) {
   var known = (have.items || []).filter(function (it) { return (it.pass || 'mail') === pass.key; }).slice(0, 12)
     .map(function (it) { return it.about + ' (' + it.title + ')'; });
   var taste = pass.key === 'life' ? ideas.tasteLines(store.get().ratings || {}).join(' ') : '';
-  return pass.ask + ' It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ')' + (where ? '; I am ' + where + near : '') +
+  return (typeof pass.ask === 'function' ? pass.ask(snapshot) : pass.ask) + ' It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ')' + (where ? '; I am ' + where + near : '') +
     '. ' + (taste ? taste + ' ' : '') + 'This is for my smartwatch. Only list what you actually found just now, with where you found it in "source" ' +
     '(gmail, calendar, tasks, keep, maps, chats, saved info, search): never guess, never fill a gap with something likely, never make ' +
     'up a name, address, time or number. If you found nothing, reply with an empty list. Facts only, no advice; never account numbers, ' +
@@ -588,7 +602,7 @@ function runPass(pass, who, now, snapshot, batch) {
     asking = googleAsk(pass, now, kbNow, meta);
   } else if (who === 'api') {
     gst.step = 'asking ' + by + ' about ' + pass.name.toLowerCase();
-    asking = agent.ask(API_SYSTEM, apiQuestion(now, snapshot, kbNow, pass), { search: pass.key === 'life', maxTokens: 2500, purpose: 'gather' });
+    asking = agent.ask(API_SYSTEM, apiQuestion(now, snapshot, kbNow, pass), { search: !!pass.search, maxTokens: 2500, purpose: 'gather' });
   } else {
     // Your key makes the list from Gemini's plain answer; with no key, or your key out of credit for
     // now, Gemini is asked for the list itself. On Watch Hub's AI, Gemini makes the list from its
@@ -718,6 +732,7 @@ function pullGemini(screen, snapshot, force) {
     return Promise.resolve(false);
   }
   if (snapshot && snapshot.asleep && !force) return Promise.resolve(false);
+  skiArea = snapshot && snapshot.ski ? String(snapshot.ski).slice(0, 60) : '';
   var have = store.getJson(GEM_KB, EMPTY);
   var where = snapshot ? (snapshot.place || '') + '|' + (snapshot.situation || '') : '';
   var moved = !!(gst.situation && where && where !== gst.situation);

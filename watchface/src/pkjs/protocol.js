@@ -24,7 +24,7 @@ var WIDGET = { none: 0, weather: 1, forecast: 2, battery: 3, date: 4, steps: 5, 
 // Map polyline styles
 var MS = {
   ROAD_MINOR: 0, ROAD_MAJOR: 1, HIGHWAY: 2, PATH: 3, PISTE_EASY: 4, PISTE_MID: 5, PISTE_HARD: 6,
-  PISTE_EXPERT: 7, LIFT: 8, ROUTE: 9, TRAIL: 10, WATER: 11, TRAFFIC_OK: 12, TRAFFIC_SLOW: 13, TRAFFIC_JAM: 14
+  PISTE_EXPERT: 7, LIFT: 8, ROUTE: 9, TRAIL: 10, WATER: 11, TRAFFIC_OK: 12, TRAFFIC_SLOW: 13, TRAFFIC_JAM: 14, HERE: 15
 };
 
 // Turn-by-turn (as in the author's PebbleMaps; keep in sync with src/c/common.h)

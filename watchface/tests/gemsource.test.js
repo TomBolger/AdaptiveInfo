@@ -344,3 +344,19 @@ test('no list-making call when Gemini says what it said last time, a bare "nothi
     assert.equal(lists, 2);
   } finally { agent.ask = keep.ask; agent.paused = keep.paused; store.set({ geminiKey: '' }); }
 });
+
+test('on a ski day, a mountain pass asks the web about lifts and news there; nowhere else', async () => {
+  reset();
+  store.set({ myGemini: true, gatherPace: 'normal' });
+  answer = '{"items":[{"about":"mountain:chair-6-wind-hold","title":"Chair 6 on wind hold","source":"crystalmountainresort.com","importance":5},' +
+    '{"about":"package:rei","title":"REI","source":"crystalmountainresort.com"}],"notes":[]}';
+  await K.sync(null, { place: 'Home', situation: 'Home' }, 'all');
+  assert.ok(!asked.some((q) => /lifts closed/.test(q)), 'not at home');
+  assert.ok(!K.status().passes.some((p) => p.key === 'mountain'));
+  asked = [];
+  await K.sync(null, { place: 'Crystal Mountain', situation: 'ski', ski: 'Crystal Mountain' }, 'all');
+  const q = asked.find((x) => /lifts closed/.test(x));
+  assert.ok(q && /Crystal Mountain/.test(q), 'asks about this ski area');
+  assert.ok(K.kb().items.some((i) => i.about === 'mountain:chair-6-wind-hold'), 'a closure from the resort\'s site is kept');
+  assert.ok(K.status().passes.some((p) => p.key === 'mountain'));
+});

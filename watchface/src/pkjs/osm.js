@@ -25,17 +25,23 @@ function skiCheck(pos) {
   });
 }
 
+// The whole ski area you're in (its landuse=winter_sports outline), else what's within `radius`.
+// Runs and lifts more than FAR from you are left off: one card can't draw a whole region readably.
+var FAR = 6000;
 function skiMap(pos, radius) {
-  var r = radius || 2500;
-  var query = '[out:json][timeout:25];(way["piste:type"="downhill"](around:' + r + ',' + ll(pos) + ');' +
-    'way[aerialway](around:' + r + ',' + ll(pos) + '););out geom tags qt;';
+  var r = radius || 2500, at = ll(pos);
+  var query = '[out:json][timeout:25];is_in(' + at + ')->.a;area.a[landuse=winter_sports]->.r;(' +
+    'way["piste:type"="downhill"](area.r);way[aerialway](area.r);' +
+    'way["piste:type"="downhill"](around:' + r + ',' + at + ');way[aerialway](around:' + r + ',' + at + '););out geom tags qt;';
   return q(query, 30000).then(function (d) {
-    var pistes = [], lifts = [];
+    var pistes = [], lifts = [], seen = {};
     (d.elements || []).forEach(function (e) {
-      if (!e.geometry) return;
+      if (!e.geometry || seen[e.id]) return;
+      seen[e.id] = true;
       var pts = e.geometry.map(function (g) { return { lat: g.lat, lon: g.lon }; });
+      if (!pts.some(function (p) { return geo.distance(p, pos) <= FAR; })) return;
       var t = e.tags || {};
-      if (t.aerialway) lifts.push({ name: t.name || t.aerialway, kind: t.aerialway, pts: pts });
+      if (t.aerialway) { if (t.aerialway !== 'station' && t.aerialway !== 'pylon') lifts.push({ name: t.name || t.aerialway, kind: t.aerialway, pts: pts }); }
       else pistes.push({ name: t.name || '', difficulty: t['piste:difficulty'] || 'intermediate', pts: pts });
     });
     return { pistes: pistes, lifts: lifts, center: pos, radius: r, at: Date.now() };

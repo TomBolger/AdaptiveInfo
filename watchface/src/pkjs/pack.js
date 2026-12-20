@@ -62,6 +62,8 @@ function forms(c, z) {
   var base = z === SIZE.S ? { kind: KIND.TEXT, items: '' } : {};
   var out = [];
   if (z === SIZE.S && c.line && c.line !== c.body) out.push({ d: Object.assign({}, c, base, { body: c.line }), info: 0.9 });
+  // A headline that is the news on its own ("Chair 6 on wind hold"): its title alone in one row.
+  if (z === SIZE.S && c.headline && c.title && c.body) out.push({ d: Object.assign({}, c, base, { body: '' }), info: 0.8 });
   // A card that is only a value and its label says them in its line.
   var body = String(c.body || '') || (c.kind === KIND.TEXT || !c.kind ? String(c.line || '') || (g ? (g.value + ' ' + (g.label || '')).trim() : '') : '');
   out.push({ d: Object.assign({}, c, base, { body: body }), info: 1 });

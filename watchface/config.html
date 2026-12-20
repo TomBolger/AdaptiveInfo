@@ -1303,7 +1303,9 @@ function renderGem(st) {
   el('gemCompanion').textContent =
     c.state === 'not_allowed' ? 'Billy Companion is on this phone: turn on "Share with the watchface" in its Your Gemini account card to use its sign-in instead of cookies.' :
     c.state === 'not_signed_in' || c.state === 'needs_attention' ? 'Billy Companion is on this phone, but its Gemini sign-in needs you: open Billy Companion, Your Gemini account.' :
-    c.state === 'off' ? 'Billy Companion is on this phone with its Gemini link turned off.' : '';
+    c.state === 'off' ? 'Billy Companion is on this phone with its Gemini link turned off.' :
+    c.state === 'absent' || c.state === 'stale' ? 'Billy Companion hasn\'t answered the face' + (c.state === 'stale' ? ' lately' : '') +
+      '. If Billy Companion is installed: in the Pebble app, open AdaptiveInfo, Permissions, and allow "Exchange messages with" Billy Companion.' : '';
   if (g.state === 'working' && g.lastOk) t += ' · last answer ' + new Date(g.lastOk).toLocaleTimeString().slice(0, 5) + (g.via === 'companion' ? '' : ' · model ' + (g.model || 'default'));
   if (g.state === 'working' && g.keptAlive) t += ' · sign-in refreshed ' + new Date(g.keptAlive).toLocaleTimeString().slice(0, 5);
   if (g.state === 'working' && g.chats === 'delete') t += ' · ' + (g.deleted || 0) + ' chats deleted' + (g.toDelete ? ', ' + g.toDelete + ' waiting' : '') + (g.deleteError ? ' (' + g.deleteError + ')' : '');

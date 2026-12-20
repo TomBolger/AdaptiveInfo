@@ -42,3 +42,27 @@ test('agent output is validated', () => {
   assert.strictEqual(v[0].icon, 'fork');
   assert.deepStrictEqual(agent.validate(null), []);
 });
+
+test('an area map holds all of the ski area, you first, loosening detail rather than leaving runs off', () => {
+  const P = require('../src/pkjs/protocol');
+  const zig = (x0, y0, n) => Array.from({ length: n }, (_, k) => off(x0 + (k % 2) * 40, y0 - k * 30));
+  const layers = [];
+  for (let i = 0; i < 60; i++) layers.push({ style: P.MS.PISTE_MID, pts: zig(-3000 + i * 100, 1500, 60) });
+  layers.push({ style: P.MS.LIFT, pts: [off(2900, -400), off(3200, 1600)] });   // the last layer, far east
+  const here = off(0, 0);
+  const a = maps.area(layers, here);
+  assert.ok(a.bytes.length <= maps.MAX_BYTES);
+  assert.deepEqual(a.bytes.slice(0, 2), [P.MS.HERE, 1], 'you, first');
+  const styles = [];
+  for (let i = 0; i + 1 < a.bytes.length; i += 2 + a.bytes[i + 1] * 2) styles.push(a.bytes[i]);
+  assert.ok(styles.includes(P.MS.LIFT), 'the last layer made it in');
+  assert.equal(styles.filter((s) => s === P.MS.PISTE_MID).length >= 60, true, 'every run');
+  let x0 = 255, x1 = 0;
+  for (let i = 0; i + 1 < a.bytes.length;) {
+    const n = a.bytes[i + 1];
+    for (let k = 0; k < n; k++) { x0 = Math.min(x0, a.bytes[i + 2 + k * 2]); x1 = Math.max(x1, a.bytes[i + 2 + k * 2]); }
+    i += 2 + n * 2;
+  }
+  assert.ok(x0 <= 4 && x1 >= 251, 'fitted edge to edge: ' + x0 + '..' + x1);
+  assert.equal(maps.area([], null), null);
+});

@@ -78,7 +78,8 @@ enum {
 // Map polyline styles
 enum {
   MS_ROAD_MINOR = 0, MS_ROAD_MAJOR, MS_HIGHWAY, MS_PATH, MS_PISTE_EASY, MS_PISTE_MID, MS_PISTE_HARD,
-  MS_PISTE_EXPERT, MS_LIFT, MS_ROUTE, MS_TRAIL, MS_WATER, MS_TRAFFIC_OK, MS_TRAFFIC_SLOW, MS_TRAFFIC_JAM
+  MS_PISTE_EXPERT, MS_LIFT, MS_ROUTE, MS_TRAIL, MS_WATER, MS_TRAFFIC_OK, MS_TRAFFIC_SLOW, MS_TRAFFIC_JAM,
+  MS_HERE   // one point: where you are, on an area map (card value -4)
 };
 
 // ---- Model -------------------------------------------------------------------

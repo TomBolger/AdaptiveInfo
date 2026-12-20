@@ -413,7 +413,7 @@ function insightCard(ins) {
 function mapCard(m, size, color, prio) {
   if (!m) return null;
   return card({ id: ID.MAP, kind: KIND.MAP, size: size, icon: ICON.PIN, color: color, title: m.title || '', body: m.body || '',
-                value: m.picture ? -3 : m.overview ? -2 : m.heading == null ? -1 : Math.round(m.heading), prio: prio || 6, fallback: size === SIZE.FULL ? null : SIZE.M });
+                value: m.area ? -4 : m.picture ? -3 : m.overview ? -2 : m.heading == null ? -1 : Math.round(m.heading), prio: prio || 6, fallback: size === SIZE.FULL ? null : SIZE.M });
 }
 
 // Where you're going next: the whole route on a little map, with when to leave and how long it takes.
@@ -491,7 +491,7 @@ function signalCards(list) {
 var KNOW_ICON = { event: ICON.CALENDAR, meeting: ICON.CALENDAR, flight: ICON.FLIGHT, travel: ICON.FLIGHT, trip: ICON.CAR,
                   drive: ICON.CAR, bill: ICON.MONEY, payment: ICON.MONEY, money: ICON.MONEY, birthday: ICON.GIFT, gift: ICON.GIFT,
                   person: ICON.GIFT, weather: ICON.CLOUD, ski: ICON.MOUNTAIN, run: ICON.RUN, food: ICON.FORK, reservation: ICON.FORK,
-                  deadline: ICON.CLOCK, reminder: ICON.CLOCK, school: ICON.BRIEFCASE, work: ICON.BRIEFCASE, home: ICON.HOME, car: ICON.CAR };
+                  mountain: ICON.LIFT, deadline: ICON.CLOCK, reminder: ICON.CLOCK, school: ICON.BRIEFCASE, work: ICON.BRIEFCASE, home: ICON.HOME, car: ICON.CAR };
 var KNOW_PRIO = [0, 3, 4, 5.5, 7, 9];
 
 function knowledgeCards(list, joined, now, twelve) {
@@ -508,6 +508,9 @@ function knowledgeCards(list, joined, now, twelve) {
                    color: e ? COLOR.folly : COLOR.purple, title: title, body: body,
                    prio: (e && dayWord(e.start, now) ? Math.min(KNOW_PRIO[it.importance] || 5, 4.5)   // about another day
                           : Math.max(KNOW_PRIO[it.importance] || 5, e ? eventScore(e, now) : 0)) - i * 0.01 });
+    // A lift on hold or a road closed up there changes the ski day more than the weather does.
+    if (kind === 'mountain') c.headline = true;
+    if (kind === 'mountain' && it.importance >= 5) c.prio = 9.5 - i * 0.01;
     c.type = 'know:' + it.about;
     c.rate = 'know.' + kind;
     c.about = it.about;
@@ -601,15 +604,17 @@ function build(d) {
       var newSnow = w.snow24 != null ? (Math.round(w.snow24 * 10) / 10) + snowUnit : '--';
       add(card({ rate: 'skiSnow', id: ID.SKI_COND, kind: KIND.METRICS, size: SIZE.S, icon: ICON.SNOW, color: COLOR.picton,
                  items: items([[w.text || 'now', deg(w.temp)], ['new snow', newSnow]]), prio: 9 }));
-      var moving = d.speed != null && d.speed > 2;
-      if (moving || !d.agent || !d.agent.length) {
-        add(mapCard(d.map || { title: s.name || 'Trail map' }, SIZE.L, COLOR.picton, 8));
-      } else {
-        agentCards(d.agent, COLOR.picton).forEach(add);
-        if (s.lifts && s.lifts.length)
-          add(card({ rate: 'lift', id: ID.LIFTS, kind: KIND.LIST, size: SIZE.S, icon: ICON.LIFT, color: COLOR.picton, title: 'Nearest lift',
-                     items: items([[s.lifts[0].name, dist(s.lifts[0].distM, imp)]]), prio: 5 }));
+      // The trail map, all of it, three rows tall and first on the screen. The row left is a lift on
+      // hold or a road closed (Gather's mountain pass), else the weather and new snow.
+      if (d.map && d.map.area) {
+        var tm = mapCard(d.map, SIZE.L, COLOR.picton, 9.8);
+        tm.minSize = SIZE.L;
+        add(tm);
       }
+      agentCards(d.agent, COLOR.picton).forEach(add);
+      if (s.lifts && s.lifts.length)
+        add(card({ rate: 'lift', id: ID.LIFTS, kind: KIND.LIST, size: SIZE.S, icon: ICON.LIFT, color: COLOR.picton, title: 'Nearest lift',
+                   items: items([[s.lifts[0].name, dist(s.lifts[0].distM, imp)]]), prio: 5 }));
       break;
     }
 
@@ -656,7 +661,7 @@ function build(d) {
   }
   var urgentOnly = BUSY.indexOf(d.ctx) >= 0, R = d.ratings || {};
   if (d.ctx !== CTX.SLEEP && !(d.ctx === CTX.DRIVE && d.drive))
-    knowledgeCards(known, joined, now, twelve).forEach(function (c) { if (!urgentOnly || c.prio >= 8) add(c); });
+    knowledgeCards(known.filter(function (it) { return d.ctx === CTX.SKI || !/^mountain:/.test(it.about); }), joined, now, twelve).forEach(function (c) { if (!urgentOnly || c.prio >= 8) add(c); });
   // The agent's cards where you're busy (a run, the slopes, a restaurant): only what it rates 8+.
   if (d.ctx === CTX.RUN || d.ctx === CTX.SKI || d.ctx === CTX.VENUE)
     feedCards(d.feed, P.CTX_COLOR[d.ctx], null, imp).forEach(function (c) { if (c.prio >= 8) add(c); });

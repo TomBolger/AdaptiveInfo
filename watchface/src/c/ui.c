@@ -298,8 +298,11 @@ static int trip_box(GContext *ctx, GRect rc, int y, const char *a, const char *b
   return row.origin.x + w;
 }
 
-// The route's extent in map units (the phone sends it fitted to the 256 square).
-static bool route_bounds(int *x0, int *y0, int *x1, int *y1) {
+static bool is_route(int st) { return st >= MS_TRAFFIC_OK && st <= MS_TRAFFIC_JAM; }
+
+// The route's extent in map units (the phone sends it fitted to the 256 square); with all, the
+// whole map's (an area map: every run and lift, and you).
+static bool route_bounds(bool all, int *x0, int *y0, int *x1, int *y1) {
   *x0 = *y0 = 255; *x1 = *y1 = 0;
   bool any = false;
   for (int i = 0; i + 1 < g.map_len;) {
@@ -307,7 +310,7 @@ static bool route_bounds(int *x0, int *y0, int *x1, int *y1) {
     const uint8_t *p = &g.map[i + 2];
     if (i + 2 + n * 2 > g.map_len) break;
     i += 2 + n * 2;
-    if (st < MS_TRAFFIC_OK) continue;
+    if (!all && !is_route(st)) continue;
     for (int k = 0; k < n; k++) {
       int x = p[k * 2], y = p[k * 2 + 1];
       if (x < *x0) *x0 = x;
@@ -364,21 +367,23 @@ static GRect best_room(GRect rc, int w, int h, const Words *words, int *scale) {
 static uint32_t s_area_sent, s_frame_sent;
 static void send_area(void *ctx) { comm_send_area((int)s_area_sent, (int)s_frame_sent); }
 
+// Also an area map (value -4: a ski area's runs and lifts, all of it in the card, and you on it).
 static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
+  bool area = c->value == -4;
   GColor accent = color8(c->color);
   char t1[TITLE_LEN], t2[TITLE_LEN], b1[BODY_LEN], b2[BODY_LEN];
   split_dot(c->title, t1, t2, sizeof t1);
   split_dot(c->body, b1, b2, sizeof b1);
   int top = rc.origin.y + STROKE + 3, bottom = rc.origin.y + rc.size.h - STROKE - 3;
   int bx0, by0, bx1, by1;
-  bool have = route_bounds(&bx0, &by0, &bx1, &by1);
+  bool have = route_bounds(area, &bx0, &by0, &bx1, &by1);
   int bw = bx1 - bx0, bh = by1 - by0;
   // The words either way: one-line pills across the top and bottom, or two-line boxes.
   int h2t = t2[0] ? TRIP_BOX_H : 20, h2b = b2[0] ? TRIP_BOX_H : 20;
   // The search is a few thousand row measurements: done once per card, route and words, not on
   // every frame the face redraws.
   static struct { GRect rc; int bx0, by0, bx1, by1; uint32_t words; GRect box; int s; bool side; } memo;
-  uint32_t words = 2166136261u;
+  uint32_t words = area ? 2166136262u : 2166136261u;
   for (const char *q = c->title; *q; q++) words = (words ^ (uint8_t)*q) * 16777619u;
   for (const char *q = c->body; *q; q++) words = (words ^ (uint8_t)*q) * 16777619u;
   if (!have) words = 0;
@@ -409,7 +414,7 @@ static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
   // stays in that box even when the words change ("12 min" to "14 min" moves the best room a few
   // pixels): a new box would mean a new picture, and grey until it came.
   static struct { uint32_t rect, frame; int key; } pin;
-  if (have && g.img && g.img_id != key && g.img_id == pin.key && pin.frame == frame) {
+  if (!area && have && g.img && g.img_id != key && g.img_id == pin.key && pin.frame == frame) {
     rect = pin.rect;
     key = pin.key;
     box = GRect(rc.origin.x + (int)(rect & 255), rc.origin.y + (int)(rect >> 8 & 255), (int)(rect >> 16 & 255), (int)(rect >> 24));
@@ -421,7 +426,7 @@ static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
 #define TY(v) (oy + ((v) - by0) * s / 1024)
 
   // Tell the phone (once per change) where the route goes, in the card's own pixels.
-  if (have && box.size.w > 0 && box.size.h > 0 && (rect != s_area_sent || frame != s_frame_sent)) {
+  if (!area && have && box.size.w > 0 && box.size.h > 0 && (rect != s_area_sent || frame != s_frame_sent)) {
     s_area_sent = rect;
     s_frame_sent = frame;
     pin.rect = rect; pin.frame = frame; pin.key = key;
@@ -432,8 +437,8 @@ static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
   if (clip.origin.x < 0) { clip.size.w += clip.origin.x; clip.origin.x = 0; }
   if (clip.origin.x + clip.size.w > geo.screen.size.w) clip.size.w = geo.screen.size.w - clip.origin.x;
   if (clip.size.w <= 0) return;
-  bool picture = g.img && g.img_id == key;
-  graphics_context_set_fill_color(ctx, dark() ? GColorBlack : GColorLightGray);
+  bool picture = !area && g.img && g.img_id == key;
+  graphics_context_set_fill_color(ctx, area ? (dark() ? GColorOxfordBlue : GColorWhite) : dark() ? GColorBlack : GColorLightGray);
   graphics_fill_rect(ctx, clip, 0, GCornerNone);
   if (picture) {   // Google's map, cut by the phone to this card
     GSize is = gbitmap_get_bounds(g.img).size;
@@ -449,16 +454,31 @@ static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
       }
     }
   }
-  // The route, by traffic, and its ends.
+  // The route, by traffic, and its ends. An area map: its runs, the lifts over them, and you.
   graphics_context_set_antialiased(ctx, true);
-  bool first = true;
-  GPoint a = GPointZero, b = GPointZero;
-  for (int i = 0; have && i + 1 < g.map_len;) {
+  bool first = true, here = false;
+  GPoint a = GPointZero, b = GPointZero, you = GPointZero;
+  for (int pass = 0; area && have && pass < 2; pass++) {
+    for (int i = 0; i + 1 < g.map_len;) {
+      int st = g.map[i], n = g.map[i + 1];
+      const uint8_t *p = &g.map[i + 2];
+      if (i + 2 + n * 2 > g.map_len) break;
+      i += 2 + n * 2;
+      if (st == MS_HERE && n >= 1) { here = true; you = GPoint(TX(p[0]), TY(p[1])); continue; }
+      if ((st == MS_LIFT) != (pass == 1)) continue;
+      map_style(ctx, st);
+      for (int k = 0; k + 1 < n; k++) {
+        int x0 = TX(p[k * 2]), y0 = TY(p[k * 2 + 1]), x1 = TX(p[k * 2 + 2]), y1 = TY(p[k * 2 + 3]);
+        if (clip_line(clip, &x0, &y0, &x1, &y1)) graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x1, y1));
+      }
+    }
+  }
+  for (int i = 0; !area && have && i + 1 < g.map_len;) {
     int st = g.map[i], n = g.map[i + 1];
     const uint8_t *p = &g.map[i + 2];
     if (i + 2 + n * 2 > g.map_len) break;
     i += 2 + n * 2;
-    if (st < MS_TRAFFIC_OK || n < 1) continue;
+    if (!is_route(st) || n < 1) continue;
     map_style(ctx, st);
     for (int k = 0; k + 1 < n; k++) {
       int x0 = TX(p[k * 2]), y0 = TY(p[k * 2 + 1]), x1 = TX(p[k * 2 + 2]), y1 = TY(p[k * 2 + 3]);
@@ -470,6 +490,12 @@ static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
   }
 #undef TX
 #undef TY
+  if (here) {
+    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_fill_circle(ctx, you, 7);
+    graphics_context_set_fill_color(ctx, accent);
+    graphics_fill_circle(ctx, you, 5);
+  }
   if (!first) {
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_circle(ctx, a, 5);
@@ -492,7 +518,7 @@ static void draw_trip(GContext *ctx, GRect rc, const Card *c) {
 }
 
 static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
-  if (!full && (c->value == -2 || c->value == -3)) { draw_trip(ctx, rc, c); return; }
+  if ((!full && (c->value == -2 || c->value == -3)) || c->value == -4) { draw_trip(ctx, rc, c); return; }
   bool snow = false;
   for (int i = 0; i + 1 < g.map_len;) {
     int st = g.map[i], n = g.map[i + 1];
@@ -545,7 +571,7 @@ static void draw_map(GContext *ctx, GRect rc, const Card *c, bool full) {
       const uint8_t *p = &g.map[i + 2];
       if (i + 2 + n * 2 > g.map_len) break;
       i += 2 + n * 2;
-      if (st < MS_TRAFFIC_OK || n < 1) continue;
+      if (!is_route(st) || n < 1) continue;
       GPoint f = GPoint(cx + ((int)p[0] - 128) * S / 256, cy + ((int)p[1] - 128) * S / 256);
       GPoint l = GPoint(cx + ((int)p[n * 2 - 2] - 128) * S / 256, cy + ((int)p[n * 2 - 1] - 128) * S / 256);
       if (!have) a = f;

@@ -90,7 +90,7 @@ function encode(center, radius, layers, opts) {
       for (var s = 0; s + 1 < q.length; s += MAX_POINTS - 1) {
         var part = q.slice(s, s + MAX_POINTS);
         if (part.length < 2) continue;
-        if (bytes.length + 2 + part.length * 2 > MAX_BYTES) return bytes;
+        if (bytes.length + 2 + part.length * 2 > MAX_BYTES) { bytes.cut = true; return bytes; }
         bytes.push(layer.style, part.length);
         part.forEach(function (p) { bytes.push(p[0], p[1]); });
       }
@@ -145,7 +145,30 @@ function fit(pts) {
   return { center: center, radius: Math.max(100, halfX * 1.02, halfY * 1.02) };
 }
 
+// A whole area (a ski area's runs and lifts) fitted to the square, you on it as one MS.HERE point
+// (first, so it's never what's left off). Detail is loosened until all of it fits in the message:
+// a run left off is worse than a run drawn a little straighter. The watch fits the square into the
+// card clear of its words (draw_trip, value -4), so nothing is cropped.
+function area(layers, here) {
+  var pts = [];
+  layers.forEach(function (l) { (l.pts || []).forEach(function (p) { pts.push(p); }); });
+  if (here) pts.push(here);
+  if (!pts.length) return null;
+  var f = fit(pts), bytes = [];
+  [0.8, 1.2, 1.8, 2.5, 3.5, 5].some(function (tol) {
+    bytes = [];
+    if (here) {
+      var xy = projector(f.center, f.radius)(here);
+      bytes.push(P.MS.HERE, 1, Math.max(0, Math.min(255, Math.round(xy[0]))), Math.max(0, Math.min(255, Math.round(xy[1]))));
+    }
+    var rest = encode(f.center, f.radius, layers, { tolerance: tol });
+    bytes = bytes.concat(rest.length + bytes.length > MAX_BYTES ? rest.slice(0, MAX_BYTES - bytes.length) : rest);
+    return !rest.cut && bytes.length <= MAX_BYTES;
+  });
+  return { bytes: bytes, center: f.center, radius: f.radius };
+}
+
 module.exports = {
-  encode: encode, fit: fit, projector: projector, simplify: simplify, clipRuns: clipRuns,
+  encode: encode, fit: fit, area: area, projector: projector, simplify: simplify, clipRuns: clipRuns,
   roadLayers: roadLayers, skiLayers: skiLayers, pisteStyle: pisteStyle, chunks: chunks, MAX_BYTES: MAX_BYTES
 };

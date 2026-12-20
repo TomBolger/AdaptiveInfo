@@ -1090,9 +1090,10 @@ function mapFor(ctx) {
     radius = 700;
     title = S.route ? (settings().runLoopKm || 5) + ' km loop' : '';
   } else if (ctx === CTX.SKI) {
-    layers = maps.skiLayers(S.skiMap);
-    radius = 1100;
-    title = (S.ski && S.ski.name) || 'Trail map';
+    // All of the ski area, fitted into the card with you on it (draw_trip): never a crop around you.
+    var whole = maps.area(maps.skiLayers(S.skiMap), S.pos);
+    if (!whole) return null;
+    return { bytes: whole.bytes, card: { title: (S.ski && S.ski.name) || '', body: '', heading: null, area: true } };
   } else if (S.trip && S.trip.route && TRIP_CTX.indexOf(ctx) >= 0) {
     return tripMap(S.trip);
   } else {
@@ -1369,6 +1370,7 @@ function syncRelay(force) {
                moving: S.speed == null ? '' : S.speed > 6 ? 'driving' : S.speed > 1 ? 'walking' : 'still', situation: named || P.CTX_NAMES[ctx] || '' };
   // For Gather on the phone (never sent to the relay): roughly where, and for an AI key, your calendar and notes.
   var gather = knowledge.source() === 'gemini' ? {
+    ski: ctx === CTX.SKI && S.ski && S.ski.name ? S.ski.name : '',   // the mountain pass looks up its lifts and news
     pos: S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null, asleep: ctx === CTX.SLEEP || drive.active() || resting(),
     events: calendar.upcoming(now(), 12 * 3600000).slice(0, 8).map(function (e) {
       return composer.fmt.clock(e.start, true) + ' ' + e.title + (e.location ? ' @ ' + e.location : '');
@@ -1794,7 +1796,7 @@ function showDemo(force) {
   var sc = demo.scene(S.demoIndex, now());
   sc.data.idleCards = sc.data.idleCards || 'none';
   var layout = composer.compose(sc.data);
-  if (sc.map) sendMap(maps.encode(sc.map.center, sc.map.radius, sc.map.layers), force);
+  if (sc.map) sendMap(sc.map.bytes || maps.encode(sc.map.center, sc.map.radius, sc.map.layers), force);
   sendLayout(layout, force);
   sendPhoto(layout, force);
   sendAlts(cardNames(layout), force);

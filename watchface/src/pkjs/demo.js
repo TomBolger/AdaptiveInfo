@@ -97,9 +97,10 @@ var SCENES = [
     map: { layers: schoolRoute, fit: true, title: '', overview: true } },
   { name: 'Run', ctx: CTX.RUN, data: { run: { distM: 3120 }, cadence: 168 }, map: { layers: function () { return [{ style: P.MS.ROUTE, pts: loopPts(700, 0, 360) }, { style: P.MS.TRAIL, pts: loopPts(700, 0, 150) }].concat(grid()); }, radius: 1100, title: '5 km loop', heading: 120 } },
   { name: 'Drive', ctx: CTX.DRIVE, data: { speed: 15.6 }, map: { layers: grid, radius: 900, title: 'W 34th St', heading: 35 } },
-  { name: 'Ski', ctx: CTX.SKI, data: { speed: 6, weather: { temp: 24, text: 'Snow', snow24: 8 } }, map: { layers: ski, radius: 1100, title: 'Snowbird', heading: 200 } },
+  { name: 'Ski', ctx: CTX.SKI, data: { speed: 6, weather: { temp: 24, text: 'Snow', snow24: 8 } }, map: { layers: ski, area: true, here: [150, 200], title: 'Snowbird' } },
   { name: 'Ski (stopped)', ctx: CTX.SKI, data: { speed: 0, weather: { temp: 24, text: 'Snow', snow24: 8 }, ski: { name: 'Snowbird', lifts: [{ name: 'Peruvian Express', distM: 140 }] },
-    agent: [{ title: 'Mineral Basin is open', body: 'Tunnel reopened 10am after control work. 8" overnight; Baldy chutes still closed.', icon: 'mountain', size: 'M' }] } },
+    knowledge: [{ about: 'mountain:tunnel-closed', title: 'Peruvian tunnel closed', detail: 'Avalanche control until noon', importance: 5, until: Date.now() + 4 * 3600000 }] },
+    map: { layers: ski, area: true, here: [-200, -500], title: 'Snowbird' } },
   { name: 'Venue', ctx: CTX.VENUE, data: { venue: { name: "Joe's Pizza", hoursText: 'Open until 4am', cuisine: 'pizza' },
     agent: [{ title: 'What to order', body: 'Plain cheese slice, it is the classic. Add a fresh garlic knot; skip the sodas, cash is fastest.', icon: 'fork', size: 'L' }] } },
   // Nothing much going on: one card under a bigger clock, the rail keeps its widgets.
@@ -126,10 +127,11 @@ function scene(i, now) {
                           run: { startedAt: now - 1140000, distM: 3120 } }, s.data);
   if (s.data.weather) d.weather = Object.assign({}, weatherAt(now), s.data.weather);
   if (s.data.run) d.run.startedAt = now - 1140000;
-  if (s.map) d.map = { title: s.map.title, heading: s.map.heading, overview: !!s.map.overview };
+  if (s.map) d.map = { title: s.map.title, heading: s.map.heading, overview: !!s.map.overview, area: !!s.map.area };
   if (s.data.trip === 'school') { d.trip = schoolTrip(now); d.sunsetMs = now + 80 * 60000; }
   var ft = s.map && s.map.fit ? maps.fit(SCHOOL_PTS) : null;
-  return { name: s.name, data: d, map: s.map ? { layers: s.map.layers(), radius: ft ? ft.radius : s.map.radius, center: ft ? ft.center : C } : null,
+  var area = s.map && s.map.area ? maps.area(s.map.layers(), off(s.map.here[0], s.map.here[1])) : null;
+  return { name: s.name, data: d, map: s.map ? { layers: s.map.layers(), radius: ft ? ft.radius : s.map.radius, center: ft ? ft.center : C, bytes: area && area.bytes } : null,
            alts: ALTS[s.ctx] || ['Walking', 'Desk cards', 'Driving'] };
 }
 
