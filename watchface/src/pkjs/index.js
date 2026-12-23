@@ -98,7 +98,7 @@ function sendCfg() {
     bg: P.hex(s.bgColor) || P.rgb(3, 3, 3), railFixed: P.hex(s.railColor),
     status: s.statusIcons ? 1 : 0, btVibe: s.btVibe ? 1 : 0,
     hourly: s.hourlyVibe === 'hour' ? 1 : s.hourlyVibe === 'half' ? 2 : 0,
-    restful: s.restfulSleep ? 1 : 0, metric: units.imperial() ? 0 : 1, voiceOn: s.voiceOn ? 1 : 0,
+    restful: s.restfulSleep ? 1 : 0, metric: units.imperial() ? 0 : 1, voiceOn: s.voiceOn ? 1 : 0, menuOn: s.shakeMenu === false ? 0 : 1,
     scrollEvery: power.resolve(s).scrollEvery
   };
   var keys = require('message_keys');
@@ -351,7 +351,7 @@ function decide() {
     distHome: s.home && S.pos ? geo.distance(s.home, S.pos) : null,
     distWork: s.work && S.pos ? geo.distance(s.work, S.pos) : null,
     workStart: s.workStart, workEnd: s.workEnd,
-    ski: S.ski, venue: S.venues, dwellMin: dwellMin(), enabled: s.contexts,
+    ski: S.ski, venue: S.venues, dwellMin: dwellMin(), enabled: Object.assign({}, s.contexts, { drive: true }),
     avgSpeed: avgSpeed(), carDriving: tesla.inDrive(S.pos, now())
   };
   // Health's sleep tracking guesses from stillness at night. You've touched the watch in the last
@@ -365,7 +365,7 @@ function decide() {
   var hold = S.arrived;
   if (hold && (now() > hold.until || (S.pos && geo.distance(hold.pos, S.pos) > 300))) hold = S.arrived = null;
   if (hold) {
-    sig.enabled = Object.assign({}, s.contexts, { drive: false });
+    sig.enabled = Object.assign({}, sig.enabled, { drive: false });
     sig.arrived = true;
   }
   // "Exit driving mode?": no driving view for the rest of this trip, unless you ask for it again
@@ -373,6 +373,12 @@ function decide() {
   // stayed put for a quarter of an hour.
   if (S.driveOff && dwellMin() >= 15 && !(S.speed > 1)) S.driveOff = null;
   S.driveWanted = false;
+  if (s.driveMode === false) {   // never (settings): your cards stay, and where you park is still noted
+    ride(sig);
+    S.driveOff = null;
+    sig.enabled = Object.assign({}, sig.enabled, { drive: false });
+    sig.noDrive = true;
+  } else S.riding = null;
   if (S.driveOff) {
     S.driveWanted = context.candidates(sig).some(function (c) { return c[0] === CTX.DRIVE; });
     sig.enabled = Object.assign({}, sig.enabled, { drive: false });
@@ -390,11 +396,33 @@ function onContextChange(from, to) {
   else if (drive.active()) { drive.stop(); S.lastImg = ''; S.lastMap = ''; }
   if (to === CTX.RUN && !S.run) S.run = { startedAt: now(), distM: 0, trail: S.pos ? [{ lat: S.pos.lat, lon: S.pos.lon }] : [], startSteps: S.steps };
   if (to !== CTX.RUN && from === CTX.RUN) { S.run = null; S.route = null; S.routeTried = false; }
-  if (from === CTX.DRIVE && to !== CTX.DRIVE && S.pos && !S.driveOff) {   // parked (not: you left driving mode on the way)
-    store.setJson(PARKED, { pos: { lat: S.pos.lat, lon: S.pos.lon }, at: now(), steps: S.steps });
-    var arrivedAt = S.driveTo && geo.distance(S.driveTo, S.pos) < 300 ? S.driveTo.name : '';
-    trips.record({ lat: S.pos.lat, lon: S.pos.lon }, now(), arrivedAt);   // learn where you drive to
+  // Parked (not: you left driving mode on the way, or turned it off in settings while driving).
+  if (from === CTX.DRIVE && to !== CTX.DRIVE && S.pos && !S.driveOff && settings().driveMode !== false) parkedAt(S.pos, S.steps);
+}
+
+function parkedAt(pos, steps) {
+  store.setJson(PARKED, { pos: { lat: pos.lat, lon: pos.lon }, at: now(), steps: steps });
+  var arrivedAt = S.driveTo && geo.distance(S.driveTo, pos) < 300 ? S.driveTo.name : '';
+  trips.record({ lat: pos.lat, lon: pos.lon }, now(), arrivedAt);   // learn where you drive to
+}
+
+// Driving with driving mode turned off: nothing shows, but where you stop is still where the car is,
+// and a trip to learn from. S.riding: on the way; its stop: where you first stood still since.
+function ride(sig) {
+  if (context.candidates(sig).some(function (c) { return c[0] === CTX.DRIVE; })) {
+    // One odd fix isn't a drive: two in a row, or clearly fast, or the car says so.
+    var n = (S.riding && !S.riding.stop && S.riding.n || 0) + 1;
+    S.riding = { n: n, sure: !!(S.riding && S.riding.sure) || n > 1 || sig.speed > 13 || sig.avgSpeed > 10 || !!sig.carDriving };
+    return;
   }
+  var r = S.riding;
+  if (!r || !S.pos) return;
+  if (!r.sure) { S.riding = null; return; }
+  if (!r.stop) r.stop = { lat: S.pos.lat, lon: S.pos.lon, steps: S.steps, at: now() };
+  // Not a red light: on foot, or here for a few minutes.
+  if ((sig.cadence || 0) < 60 && now() - r.stop.at < 3 * 60000) return;
+  S.riding = null;
+  parkedAt(r.stop, r.stop.steps);
 }
 
 // ---- Signals: where you are and what's coming (signals.js, fetchers.js) ----------------------
@@ -562,7 +590,7 @@ function planEvents() {
 // The next event within 3 hours that has a location.
 function ruleTrip(events) {
   var e = events.filter(function (x) { return x.location && x.start > now() && x.start - now() < 3 * 3600000; })[0];
-  return e ? { to: e.location, label: e.title.slice(0, 14), leave: e.start - 20 * 60000, arrive: e.start, why: e.title, event: e.title } : null;
+  return e ? { to: e.location, label: text.shorten(e.title, 14), leave: e.start - 20 * 60000, arrive: e.start, why: e.title, event: e.title } : null;
 }
 
 // The trip Gather found: leaving within 3 hours, or left under 20 minutes ago.
@@ -576,7 +604,7 @@ function gatherTrip(events) {
   // A place from the relay can be an exact spot (Billy pins it on Google Maps): no geocoding then.
   var pl = it.place, exact = pl && typeof pl === 'object' && isFinite(pl.lat) && isFinite(pl.lon);
   return { to: pl && typeof pl === 'object' ? String(pl.name || it.title) : pl, pos: exact ? { lat: pl.lat, lon: pl.lon } : null,
-           label: it.title.slice(0, 14), leave: it.leave, arrive: it.time || (e ? e.start : null), why: it.detail || it.title,
+           label: text.shorten(it.title, 14), leave: it.leave, arrive: it.time || (e ? e.start : null), why: it.detail || it.title,
            event: e ? e.title : '', about: it.about };
 }
 
@@ -605,7 +633,9 @@ function planTrip() {
       return directions.drive(S.pos, dest.pos, t.leave, gmaps.access()).then(function (r) {
         succeeded('trip');
         var same = S.trip && S.trip.to === t.to;
-        S.trip = { to: t.to, label: t.label, leave: t.leave, arrive: t.arrive, why: t.why, event: t.event, about: t.about || '', dest: dest, route: r, at: now(),
+        // A trip home is called that, whatever the note it came from was about ("Work ends / head home").
+        var home = s.home && s.home.lat != null && geo.distance(s.home, dest.pos) < 200;
+        S.trip = { to: t.to, label: home ? 'Home' : t.label, leave: t.leave, arrive: t.arrive, why: t.why, event: t.event, about: t.about || '', dest: dest, route: r, at: now(),
                    pic: same ? S.trip.pic : null, pics: same ? S.trip.pics : null };
         log('trip to ' + dest.name + ': ' + Math.round(r.durationS / 60) + ' min (' + r.source + ')');
         return tripPicture(S.trip);
@@ -865,7 +895,7 @@ function pickDriveDest() {
   if (ev && (!S.driveEvent || S.driveEvent.id !== ev.id) && now() - (S.driveDestTried || 0) > 5 * 60000) {
     S.driveDestTried = now();
     geocoding = destination({ to: ev.location }).then(function (d) {
-      S.driveEvent = { id: ev.id, name: d.name || ev.title.slice(0, 20), pos: d.pos };
+      S.driveEvent = { id: ev.id, name: d.name || text.shorten(ev.title, 20), pos: d.pos };
     }).catch(function (e) { log('drive dest: ' + e.message); });
   }
   return geocoding.then(function () {
@@ -978,7 +1008,7 @@ function goTo(p) {
 }
 
 var SETTABLE = {
-  feed: 'bool', signals: 'bool', voiceOn: 'bool', idleCards: ['none', 'weather', 'next', 'both'],
+  feed: 'bool', signals: 'bool', voiceOn: 'bool', shakeMenu: 'bool', driveMode: 'bool', idleCards: ['none', 'weather', 'next', 'both'],
   workStart: [0, 23], workEnd: [0, 23], stepGoal: [1000, 50000], runLoopKm: [1, 42], battery: ['saver', 'normal', 'aggressive']
 };
 
@@ -1631,7 +1661,7 @@ function beat(force) {
     updatePosition(fix);
     // Picking up speed, or far from the last fix: look again in 20 seconds, closely (GPS, with its
     // speed), rather than in a few minutes, so driving starts sooner.
-    if (fix && (S.speed > 5 || moved0 > 250) && S.decision.ctx !== CTX.DRIVE && !S.quickBeat)
+    if (fix && (S.speed > 5 || moved0 > 250) && settings().driveMode !== false && S.decision.ctx !== CTX.DRIVE && !S.quickBeat)
       S.quickBeat = setTimeout(function () { S.quickBeat = null; beat('quick'); }, 20000);
     var ds = drive._st();
     if (fix && ds && (!ds.fix || fix.t - ds.fix.t > 30000)) drive.feed(fix);
@@ -1885,6 +1915,8 @@ function applySettings(prev) {
     render();
     syncRelay(false).catch(function (e) { log('knowledge: ' + e.message); });
   }
+  if (!s.demo && prev.driveMode !== s.driveMode) decide();   // off while driving: straight back to the cards
+  if (s.shakeMenu === false) S.dismissed = null;             // a cleared screen comes back by the menu
   if (s.demo && !prev.demo) startDemo();
   if (!s.demo && prev.demo) { stopDemo(); S.lastLayout = ''; render(true); }
   if (!s.demo) { S.lastLayout = ''; render(true); }
@@ -2142,4 +2174,4 @@ if (typeof Pebble !== 'undefined') {
   });
 }
 
-module.exports = { _S: S, _act: act, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState, _maybeFit: maybeFit, _fitScreens: fitScreens, _maybePlan: maybePlan, _onWear: onWear, _wearNow: wearNow };
+module.exports = { _S: S, _act: act, _decide: decide, _render: render, _refreshWhy: refreshWhy, _between: between, _layoutSig: layoutSig, _planState: planState, _maybeFit: maybeFit, _fitScreens: fitScreens, _maybePlan: maybePlan, _onWear: onWear, _wearNow: wearNow };

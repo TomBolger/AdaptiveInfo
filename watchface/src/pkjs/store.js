@@ -37,7 +37,7 @@ var DEFAULTS = {
   work: null,
   workStart: 8,
   workEnd: 18,
-  contexts: { desk: true, run: true, walk: true, drive: true, ski: true, venue: true, sleep: true },
+  contexts: { desk: true, run: true, walk: true, ski: true, venue: true, sleep: true },
   geminiKey: '',
   geminiModel: '',         // '' = the newest full Flash your key offers (agent.js geminiModel)
   modelsV: 2,              // settings saved before v2 hold the old default, Flash-Lite: see load()
@@ -49,6 +49,8 @@ var DEFAULTS = {
   openaiModel: 'gpt-6.2-sol',
   claudeQuickModel: 'claude-haiku-5-5',  // the shake menu's questions: fast; '' = the main model
   openaiQuickModel: '',    // e.g. a mini model; '' = the main model at low effort
+  shakeMenu: true,         // two shakes open the menu; off: a shake only lights the watch
+  driveMode: true,         // the driving map and directions take the screen while you drive
   voiceOn: true,           // "Dictate" in the shake menu (dictation, where the watch has a microphone)
   agentDailyLimit: 120,
   composer: true,          // your AI lays out the screen (composer.js); off: the rules do
@@ -87,6 +89,9 @@ function load() {
       saved.gatherPace = m <= 20 ? 'often' : m >= 60 ? 'light' : 'normal';
     }
     delete saved.checkinMin;
+    // Driving was one of the situations; it's its own setting now.
+    if (saved.contexts && saved.contexts.drive === false && saved.driveMode == null) saved.driveMode = false;
+    if (saved.contexts) delete saved.contexts.drive;
     Object.keys(saved).forEach(function (k) {
       if (k === 'contexts') Object.keys(saved.contexts || {}).forEach(function (c) { s.contexts[c] = saved.contexts[c]; });
       else s[k] = saved[k];

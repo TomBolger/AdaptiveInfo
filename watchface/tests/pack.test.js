@@ -241,3 +241,16 @@ test('a half-width card with nothing to go beside it leaves no hole: it takes th
   const two = K.pack([half(1, 9, { pinSize: S.Q, pin: true }), value(2, 8, '38%', 'Car', { pinSize: S.Q, pin: true })], { platform: 'gabbro' });
   assert.deepStrictEqual(two.map((c) => c.size), [S.Q, S.Q]);
 });
+
+test('weather and an event go one above the other, not side by side, unless you like them that way', () => {
+  const P = require('../src/pkjs/protocol');
+  const pk = require('../src/pkjs/pack');
+  const make = (shapes) => [
+    { id: 1, prio: 7, kind: P.KIND.HOURLY, title: '42° Cloudy', body: 'High 45', items: '3p\t42\t1\n4p\t41\t1\n5p\t40\t1\n6p\t39\t1', glance: { value: '42°', label: 'Cloudy' }, shapes },
+    { id: 2, prio: 6, kind: P.KIND.TEXT, title: 'Zoe pickup', body: 'Leave by 2:50, bring the permission slip', glance: { value: '45m', label: 'Zoe pickup' }, shapes }];
+  for (const platform of ['gabbro', 'emery']) {
+    pk.pack(make(), { platform }).forEach((c) => assert.equal(pk.UNITS[c.size][0], 2, platform + ' size ' + c.size));
+    const liked = pk.pack(make({ [P.SIZE.V4]: 6 }), { platform });
+    assert.ok(liked.some((c) => c.size === P.SIZE.V4), platform + ': a half you rated best is still used');
+  }
+});

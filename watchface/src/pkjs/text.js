@@ -33,6 +33,20 @@ function placeName(loc) {
   return first.length > 28 ? '' : first;
 }
 
+// A name short enough for its place, in whole words: "Work ends / head home" in 14 characters is
+// "Work ends", never "Work ends / he". What comes before a slash, dash or bracket stands on its own.
+var DANGLING = /[\s\/|·:,;&+–—-]+$|\s+(?:a|an|the|to|at|in|on|of|for|from|by|and|or|with|your|my)$/i;
+function shorten(s, n) {
+  s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  if (s.length <= n) return s;
+  var head = s.split(/\s*[\/|·(:;,–—]\s*|\s+-\s+/)[0];
+  if (head.length >= 3 && head.length <= n) return head;
+  var out = s.slice(0, n + 1).replace(/\s+\S*$/, '');
+  if (out.length > n) return s.slice(0, n - 1) + '…';   // one long word
+  for (var was = ''; was !== out;) { was = out; out = out.replace(DANGLING, ''); }
+  return out || s.slice(0, n - 1) + '…';
+}
+
 // The watch keeps a title in 31 bytes, a body in 255: text longer than that is cut here, between
 // characters and with an ellipsis, rather than there, in the middle of a "…" or "·" (Pebble draws
 // none of a string with half a character in it).
@@ -71,4 +85,4 @@ function itemBytes(items, max) {
   return out;
 }
 
-module.exports = { itemBytes: itemBytes, noAddress: noAddress, placeName: placeName, fitBytes: fitBytes, bytes: bytes, sendsOff: sendsOff, NO_SEND_OFF: NO_SEND_OFF };
+module.exports = { shorten: shorten, itemBytes: itemBytes, noAddress: noAddress, placeName: placeName, fitBytes: fitBytes, bytes: bytes, sendsOff: sendsOff, NO_SEND_OFF: NO_SEND_OFF };

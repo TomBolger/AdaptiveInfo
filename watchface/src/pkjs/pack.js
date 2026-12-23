@@ -216,6 +216,18 @@ function oneRowOk(c, col, row, platform) {
   if (!relevance.wordsOnly(c, KIND) || relevance.written(c) || c.line || c.fixed || c.pin || c.shapes && c.shapes[SIZE.S] > 0 || c.pinSize === SIZE.S) return true;
   return measure.card(c, SIZE.S, col, row, platform).shown >= FIT_OK;
 }
+// Two cards side by side take the room of the same two one above the other, and say less: an icon and a
+// value each, where a row holds the hours ahead or a sentence. So a card is as wide as the screen, unless
+// you rate or pin a half-width shape above its wide ones, or it is only a value and its label (one cell).
+var WIDE = [SIZE.S, SIZE.M, SIZE.L];
+function halfOk(c, z) {
+  if (c.fixed || c.pinSize === z) return true;
+  var sh = c.shapes || {}, mine = sh[z] || 0;
+  if (mine > 0 && WIDE.every(function (w) { return mine > (sh[w] || 0); })) return true;
+  if (z !== SIZE.T || c.items || c.line || c.fittable || (c.kind && c.kind !== KIND.TEXT)) return false;
+  var g = glance(c), b = String(c.body || '');
+  return !!g && (!b || b === String(g.value));
+}
 function shownAt(c, z, col, row, platform) { return bestAt(c, z, col, row, platform).s; }
 function spots(z) {
   var u = UNITS[z], out = [];
@@ -333,6 +345,9 @@ function pack(cards, opts) {
       roomy[o.z] = Math.max(roomy[o.z] == null ? -Infinity : roomy[o.z], o.r);
     });
     var ok = all.filter(function (o) { return o.s >= floor && !(sh[o.z] <= -10); });
+    // Across the screen, unless half of it is the shape you like best for this card, or loses nothing.
+    var wide = ok.filter(function (o) { return o.u[0] === COLS || halfOk(c, o.z); });
+    if (wide.length) ok = wide;
     // A shape you pinned is its shape, wherever it fits.
     if (c.pinSize != null && ok.some(function (o) { return o.z === c.pinSize; })) ok = ok.filter(function (o) { return o.z === c.pinSize; });
     return ok.map(function (o) {

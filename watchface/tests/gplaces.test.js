@@ -40,3 +40,12 @@ test('a hobby at home is no place card, and "work on it" is no card at all', () 
   assert.equal(one('Pasta night', 'Cacio e pepe until 9pm, book first.', 'Trattoria Lucia').place, undefined, 'the card never says where');
   assert.equal(one('Pasta night', 'Trattoria Lucia: cacio e pepe until 9pm.', 'Trattoria Lucia').place, 'Trattoria Lucia');
 });
+
+test('a name cut to fit ends at a word', () => {
+  const { shorten } = require('../src/pkjs/text');
+  assert.equal(shorten('Work ends / head home', 14), 'Work ends');
+  assert.equal(shorten('Quarterly planning with the team', 14), 'Quarterly');
+  assert.equal(shorten('Drive to the airport tonight', 14), 'Drive');
+  assert.equal(shorten('Zoe pickup', 14), 'Zoe pickup');
+  assert.equal(shorten('Supercalifragilistic', 14), 'Supercalifrag…');
+});

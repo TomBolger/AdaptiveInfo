@@ -44,7 +44,7 @@ function generic(t) {
 function fromItems(items, now) {
   return (items || []).filter(function (it) { return /^idea:/.test(it.about || ''); }).map(function (it) {
     var type = ratings.slug(String(it.about).slice(5).split(/[-:]/)[0] || 'other');
-    var c = { title: String(it.title || '').slice(0, 31), body: text.noAddress(String(it.detail || it.why || '')).slice(0, 255), about: it.about };
+    var c = { title: text.shorten(it.title, 31), body: text.noAddress(String(it.detail || it.why || '')).slice(0, 255), about: it.about };
     if (!c.title || !c.body || otherDay(c, now) || text.sendsOff(c.title, c.body)) return null;
     if (!relevance.says({ rate: 'idea.' + type, title: c.title, body: c.body })) return null;   // a name and nothing about it
     c.seen = it.at || null; c.asof = it.asof || null; c.missed = it.missed || 0;

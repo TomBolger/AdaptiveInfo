@@ -139,6 +139,7 @@ typedef struct {
   bool restful;         // sleep widget counts restful sleep only
   bool metric;
   bool voice;           // offer "Dictate" (to the agent) in the shake menu
+  bool menu;            // two shakes open the menu; else a shake only lights the watch
   uint8_t scroll_every; // minutes between passes of long text (battery profile); 0 never
 } Settings;
 

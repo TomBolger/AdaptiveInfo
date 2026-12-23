@@ -325,3 +325,9 @@ the Status log once added). Commands:
 - Now (gplaces.js): only a particular place's name is looked up (`named`); the result must have that name (`sameName`, for kept results too); and the card must say the name (`mentions`), or it gets no stars.
 - "Work on <the project> at home" no longer counts as saying something, and the ideas question asks for the actual next step.
 - Menu icon redrawn at Tom's request: bold black lines, three cards and the lens, drawn by `watchface/icons/menu_icon.py`; Billy's AdaptiveInfo tab uses the same file.
+
+### Side-by-side cards, a trip's name, and two off switches
+- Tom: weather and an event side by side show an icon each; stacked, the same room holds the forecast and a sentence. pack.js `halfOk`: a card is as wide as the screen unless a half-width shape is pinned or rated above all its wide ones, or the card is only a value and its label (one cell). Lab, 2,000 screens: with half-width cards 435 -> 0 (gabbro), 128 -> 0 (emery); cards a screen 2.39 -> 2.25 and 2.26 -> 2.22; no half-empty rows.
+- "Work ends / he" on the trip card was "Work ends / head home" cut at 14 characters. `text.shorten` cuts at a separator or a word; a trip that ends within 200 m of Home is called Home.
+- `shakeMenu` and `driveMode` settings (settings page, Billy's tab, the assistant). Menu off: message key `menuOn` 0, the watch ignores shakes but for the light and scrolling. Driving off: never the driving view; `ride()` still notes where the car is parked and records the trip. The old "Driving (map)" situation became `driveMode` (store.js moves a saved off).
+

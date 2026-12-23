@@ -245,7 +245,8 @@
       "cxId",
       "cxPart",
       "cxOf",
-      "cxText"
+      "cxText",
+      "menuOn"
     ],
     "resources": {
       "media": [

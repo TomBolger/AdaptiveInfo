@@ -434,7 +434,7 @@ function tripCard(trip, map, now, twelve) {
   // it never goes below two rows and takes a third whenever one is free.
   var toGo = leave - now;
   var prio = toGo < 45 * 60000 ? 10 : toGo < 90 * 60000 ? 9.5 : 8.5;
-  var c = rated('trip', mapCard({ title: trim(trip.label || (trip.dest && trip.dest.name) || 'Trip', 14) + ' · ' + when, body: body, overview: true, picture: !!map.picture },
+  var c = rated('trip', mapCard({ title: text.shorten(trip.label || (trip.dest && trip.dest.name) || 'Trip', 14) + ' · ' + when, body: body, overview: true, picture: !!map.picture },
                  SIZE.M, COLOR.folly, prio));
   c.minSize = SIZE.M;
   return c;

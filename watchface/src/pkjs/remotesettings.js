@@ -36,9 +36,13 @@ var SCHEMA = { title: 'AdaptiveInfo', sections: [
     { key: 'workStart', type: 'number', label: 'Work starts', min: 0, max: 23, step: 1, unit: 'h' },
     { key: 'workEnd', type: 'number', label: 'Work ends', min: 1, max: 24, step: 1, unit: 'h' }
   ] },
+  { title: 'Driving', items: [
+    { key: 'driveMode', type: 'toggle', label: 'Driving mode', help: 'The map and directions take the screen while you drive. Off: your cards stay' }
+  ] },
   { title: 'Shake menu and buzzes', items: [
-    { key: 'vibe', type: 'toggle', label: 'Buzz when you choose' },
-    { key: 'voiceOn', type: 'toggle', label: 'Offer Dictate', help: 'Speak, then pause: it sends by itself' },
+    { key: 'shakeMenu', type: 'toggle', label: 'Shake menu', help: 'Off: a shake only lights the watch' },
+    { key: 'vibe', type: 'toggle', label: 'Buzz when you choose', if: { key: 'shakeMenu', eq: true } },
+    { key: 'voiceOn', type: 'toggle', label: 'Offer Dictate', if: { key: 'shakeMenu', eq: true }, help: 'Speak, then pause: it sends by itself' },
     { key: 'btVibe', type: 'toggle', label: 'Buzz when the phone disconnects' },
     { key: 'hourlyVibe', type: 'choice', label: 'Chime', options: [['off', 'Off'], ['hour', 'Every hour'], ['half', 'Every half hour']] }
   ] },

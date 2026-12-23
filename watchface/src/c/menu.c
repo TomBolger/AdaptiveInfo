@@ -2,7 +2,7 @@
 
 // The shake menu is a chat with the agent. A watchface's only input is a shake, and a shake also
 // turns the backlight on, so the first one only wakes the face: "Shake for menu" shows in small
-// type at the bottom for a few seconds. A second shake opens the chat:
+// type at the bottom for a few seconds. A second shake opens the chat (unless settings turned the menu off):
 //
 //   - The agent's messages are pale purple bubbles; what you picked, pale yellow ones. A new message
 //     comes in at the bottom and pushes the rest up and off the top, as in any chat.
@@ -327,6 +327,7 @@ static void tap(AccelAxisType axis, int32_t direction) {
   s_last_tap = now;
   comm_note_use(false);
   if (s_state == M_IDLE) {
+    if (!g.cfg.menu) { ui_scroll_now(); return; }   // turned off in settings: only the light, and long text scrolls
     if (!awake(now)) {   // the first shake: the backlight, the hint, and long text scrolls
       s_woke_at = now;
       ui_scroll_now();
@@ -347,7 +348,7 @@ static void tap(AccelAxisType axis, int32_t direction) {
 
 // "Shake for menu", small, in the flat strip at the bottom, while a second shake would open it.
 void menu_hint_draw(GContext *ctx) {
-  if (s_state != M_IDLE || !awake(now_ms())) return;
+  if (s_state != M_IDLE || !g.cfg.menu || !awake(now_ms())) return;
   const char *t = "Shake for menu";
   GFont f = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   int w = graphics_text_layout_get_content_size(t, f, GRect(0, 0, 200, 20), GTextOverflowModeFill, GTextAlignmentCenter).w + 12;

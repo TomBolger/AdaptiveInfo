@@ -287,7 +287,8 @@ var TOOLS = [
     parameters: { type: 'OBJECT', properties: { name: { type: 'STRING' }, address: { type: 'STRING' } }, required: ['name', 'address'] } },
   { name: 'refresh_cards', description: 'Pick new cards now.', parameters: { type: 'OBJECT', properties: {} } },
   { name: 'set_setting', description: 'Change a setting: feed (true/false: idea cards in quiet moments), signals (true/false: alerts and nearby things), ' +
-      'idleCards (none|weather|next|both: cards with nothing else to show), workStart and workEnd (hour 0-23), stepGoal (steps), runLoopKm, voiceOn (true/false).',
+      'idleCards (none|weather|next|both: cards with nothing else to show), workStart and workEnd (hour 0-23), stepGoal (steps), runLoopKm, voiceOn (true/false), ' +
+      'shakeMenu (true/false: the menu two shakes open), driveMode (true/false: the driving map and directions).',
     parameters: { type: 'OBJECT', properties: { name: { type: 'STRING' }, value: { type: 'STRING' } }, required: ['name', 'value'] } }
 ];
 
