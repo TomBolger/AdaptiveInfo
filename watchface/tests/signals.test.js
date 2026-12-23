@@ -118,8 +118,10 @@ test('rain in 20 minutes, frost, gusts; the car, the watch, steps, bed', () => {
   assert.equal(r.score, 8);
   assert.ok(one('frost', st({ now: at(2026, 12, 10, 18), weather: { lowTomorrow: 27, low: 33 } })));
   assert.equal(one('wind', st({ weather: { gustPeak: { v: 52, at: now + 3600000 } } })).score, 7);
-  const car = one('parked', st({ ctx: P.CTX.WALK, parked: { pos: { lat: NYC.lat + 0.005, lon: NYC.lon }, at: now - 3600000 } }));
+  const car = one('parked', st({ ctx: P.CTX.WALK, car: { pos: { lat: NYC.lat + 0.005, lon: NYC.lon }, at: now - 3600000 } }));
   assert.match(car.body, /^0\.3 mi N · 7 min walk$/);
+  // At home or at work nobody's looking for it, however far off it's thought to be.
+  assert.ok(!one('parked', st({ settled: true, car: { pos: { lat: NYC.lat + 0.005, lon: NYC.lon }, at: now - 3600000 } })));
   assert.equal(one('battery', st({ now: at(2026, 12, 10, 21), watchBatt: 18 })).title, 'Charge your watch');
   assert.match(one('steps', st({ now: at(2026, 12, 10, 19), steps: 3000 })).title, /^5,000 steps to 8k$/);
   const bed = one('bedtime', st({ now: at(2026, 12, 10, 21, 30),

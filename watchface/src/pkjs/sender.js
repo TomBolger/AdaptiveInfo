@@ -45,6 +45,8 @@ function drop(group) {
 function send(msg, group, opts) {
   if (group) drop(group);
   var item = { msg: msg, group: group || null };
+  if (opts && opts.done) item.done = opts.done;
+  if (opts && opts.fail) item.fail = opts.fail;
   if (opts && opts.front) queue.unshift(item); else queue.push(item);
   pump();
 }

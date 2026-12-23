@@ -197,11 +197,13 @@ test('Billy answers the hello: the face says hi once, answers get and set, and t
 test('parts of a long settings message are spaced out for the watch', async () => {
   reset();
   companion._gap(5);
+  companion.init((m, g, o) => { out.push(m); if (o && o.done) o.done(); });
   const p = companion.hello(); helloBack(); await p;
+  await new Promise((r) => setTimeout(r, 30));
   out = [];
   fromBilly(KIND.SETTINGS, { t: 'get', have: '' });
   assert.strictEqual(out.length, 1, 'the first part at once');
-  await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 400));
   assert.deepStrictEqual(gather(KIND.SETTINGS)[0].schema, rs.SCHEMA);
   companion._gap(0);
 });

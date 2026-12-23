@@ -73,8 +73,8 @@ test('the same thing found by two questions is kept once, the newest telling; tw
 test('ideas say when and where they belong; never two of a topic', () => {
   const items = [
     { about: 'idea:maps-review', title: 'Trattoria Lucia', detail: 'Cacio e pepe night.', importance: 4, place: 'Trattoria Lucia', until: at(21) },
-    { about: 'idea:maps-review-2', title: 'Another place', detail: 'Also good.', importance: 4, until: at(23) },
-    { about: 'idea:run-tip', title: 'Easy pace', detail: 'Keep it conversational today.', importance: 3, until: at(23), where: ['run'] }];
+    { about: 'idea:maps-review-2', title: 'Another place', detail: 'Wood-fired pizza, open till 11.', importance: 4, until: at(23) },
+    { about: 'idea:run-tip', title: 'Easy pace', detail: 'Keep it conversational today: legs are tired.', importance: 3, until: at(23), where: ['run'] }];
   const list = ideas.fromItems(items, at(17));
   assert.equal(list[0].type, 'maps');
   assert.equal(list[0].place, 'Trattoria Lucia');

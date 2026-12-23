@@ -36,6 +36,7 @@ function sizeOf(v) {
 var COLORS = ['blue', 'cerulean', 'picton', 'green', 'jaeger', 'purple', 'indigo', 'orange', 'red', 'folly', 'yellow', 'teal'];
 var ICONS = ['spark', 'calendar', 'sun', 'cloud', 'rain', 'snow', 'run', 'walk', 'car', 'mountain', 'fork', 'briefcase', 'home',
              'pin', 'alert', 'lift', 'clock', 'wind', 'gift', 'money', 'flight', 'tide', 'moon'];
+var relevance = require('./relevance');
 var ID_OWN = 80;   // the composer's own cards: 80..83
 var MAX_CARDS = 40, MAX_OWN = 3;
 
@@ -51,6 +52,12 @@ function system(platform) {
   'the next hours; 4-6 good to know today; 1-3 background, only when little else is left; 0 not now (over, said by another',
   'card, or already read with nothing new). Use the whole range: equal scores say nothing about which goes first.',
   'Their likes and dislikes are kinds of card they prefer: score those kinds up or down. They are never facts about today.',
+  'Ask of each card: is it still true, does it matter where they are and with what they are doing now, and does it tell them',
+  'something they would not know anyway? A fact says when it was checked, or how old its source is, when that was a while ago:',
+  'facts that change (where something is, whether it is open, when to leave, what is on hold) are doubtful once they are old, and',
+  'anything a newer fact contradicts is wrong. Score doubtful ones low, and 0 for what has been overtaken, for what their being',
+  'where they are makes pointless (the way to a place they are at, a place they pass every day), and for a card that only names',
+  'a thing or a place without saying what about it.',
   'You may reword a card marked "words: yours", and add up to ' + MAX_OWN + ' cards of your own, but only to say something the',
   'facts given (the candidates, the situation, what is known about them) already contain: every time, number and amount on',
   'a card of your own must appear in those facts.',
@@ -67,7 +74,9 @@ function system(platform) {
   'shown big in one cell, so the label must say on its own what the value is ("Bedtime", not "Target").',
   '"body": everything worth knowing, shown with two rows (about ' + b.M + ' characters) or three (about ' + b.L + ');',
   'put the most important part first, and separate parts with " · " so the watch can leave the last ones off.',
-  'Short beats long on a watch: a value and a short line let more cards fit.',
+  'A card of words gets two or three rows, so give it a body that fills two with facts worth reading: what, when, why it matters',
+  'now. One with only a few words to say is seldom worth its place next to one that says something. Only a value (a time, a',
+  'countdown, a temperature) is good short.',
   'When: anything not today must say its day ("tomorrow 9am", "Tue 2pm"), never a bare time or "in 14h". Events more than a',
   'few hours away are background unless they need something done before then. A block that fills the day ("Work" 9 to 5)',
   'is where they are, not news: score it low.',
@@ -138,7 +147,7 @@ function prompt(input) {
     }
     var words = [c.title, c.body, String(c.items || '').replace(/\t/g, ' ').replace(/\n/g, '; ')].filter(Boolean).join(' / ');
     L.push('- ref ' + JSON.stringify(ref(c)) + ': ' + trim(words, 200) + ' (' + cats.ofCard(c) + ', usefulness ' + Math.round(c.prio * 10) / 10 + '/10, ' +
-           (own(c) ? 'words: yours' : 'live') + (c.tier > 1 ? ', read ' + (c.tier - 1) + 'x already: only if little else is left' : '') + (c.kind === KIND.MAP ? ', a map' : '') + drawsOf(c) +
+           (own(c) ? 'words: yours' : 'live') + (c.tier > 1 ? ', read ' + (c.tier - 1) + 'x already: only if little else is left' : '') + (c.kind === KIND.MAP ? ', a map' : '') + drawsOf(c) + age(c, input.now) +
            (c.glance ? ', value "' + c.glance.value + '" ' + c.glance.label : '') + (c.line ? ', line "' + c.line + '"' : '') + ')');
   });
   if (input.previous && input.previous.length)
@@ -151,6 +160,8 @@ function prompt(input) {
   if (input.fresh) L.push('They asked for new cards: everything that was on the screen is read. Score up what else matters now.');
   return L.join('\n');
 }
+
+function age(c, now) { var a = relevance.ageNote(c, now); return a ? ', ' + a : ''; }
 
 // What a candidate draws besides its words (viz.js), in the prompt's terms.
 function drawsOf(c) {
@@ -265,6 +276,8 @@ function apply(plan, cands, card) {
     if (p.title) c.title = p.title;
     if (p.body) c.body = p.body;
     if (p.line) c.line = p.line;
+    // Worded down to nothing: it keeps the words it came with.
+    if (!relevance.says(c) && relevance.says(c0)) { c.title = c0.title; c.body = c0.body; c.line = c0.line; }
     if (p.value) c.glance = { value: p.value, label: p.label || (c.glance && c.glance.label) || c.name || c.title };
     return c;
   });

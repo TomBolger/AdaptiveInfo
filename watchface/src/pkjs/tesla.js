@@ -218,7 +218,11 @@ function tick(o) {
     return (j.response && j.response.state) === 'online';
   });
   return awake.then(function (on) {
-    if (!on) return null;
+    if (!on) {
+      // Asleep since the last reading: parked, and just as it was then.
+      if (L && !driving(L.d)) { L.still = now; store.setJson(LAST, L); }
+      return null;
+    }
     return data().then(function () {
       var now2 = last();
       if (was && !driving(now2.d)) st.parkedAt = now;   // just parked: a look in a couple of minutes (doors, windows)
@@ -273,15 +277,24 @@ function distanceM(a, b) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+// Where the car was last known to be: { pos, seen, driving }, or null. seen: the last look at it, asleep
+// where it was read counting as one.
+function whereabouts() {
+  var L = last(), dr = L && L.d.drive;
+  if (!dr || dr.lat == null) return null;
+  return { pos: { lat: dr.lat, lon: dr.lon }, seen: Math.max(L.at, L.still || 0), driving: driving(L.d) };
+}
+
 // What the car wants you to know, as items for the face's cards ({about, title, detail, importance,
 // icon, until}). o: { now, pos (where you are), rainSoon (true when rain is coming) }.
 function attention(o) {
   var L = last(), now = o.now || Date.now();
-  if (!L || now - L.at > 3 * 3600000) return [];
+  var seen = L ? Math.max(L.at, L.still || 0) : 0;
+  if (!L || now - seen > 3 * 3600000) return [];
   var d = L.d, car = d.car, ch = d.charge, out = [], name = cfg().carName || 'Your car';
   var away = o.pos && d.drive.lat != null ? distanceM(o.pos, { lat: d.drive.lat, lon: d.drive.lon }) > 150 : null;
   var parked = !driving(d), until = now + 3 * 3600000;
-  function add(about, title, detail, importance, icon) { out.push({ about: 'car:' + about, title: title, detail: detail, importance: importance, icon: icon, until: until, from: now, src: 'tesla' }); }
+  function add(about, title, detail, importance, icon) { out.push({ about: 'car:' + about, title: title, detail: detail, importance: importance, icon: icon, until: until, from: now, src: 'tesla', at: seen }); }
   var DOORS = ['driver door', 'passenger door', 'rear left door', 'rear right door'];
   var open = car.doors.map(function (x, i) { return x ? DOORS[i] : null; }).filter(Boolean);
   if (car.frunk) open.push('frunk');
@@ -308,5 +321,5 @@ function status() {
 }
 
 module.exports = { inDrive: inDrive, routeSet: routeSet, link: link, unlink: unlink, signInUrl: signInUrl, signIn: signIn, linked: linked, signedIn: signedIn, tick: tick,
-                   destination: destination, attention: attention, status: status, last: last, listVehicles: listVehicles,
+                   destination: destination, whereabouts: whereabouts, attention: attention, status: status, last: last, listVehicles: listVehicles,
                    _slim: slim, _st: st };

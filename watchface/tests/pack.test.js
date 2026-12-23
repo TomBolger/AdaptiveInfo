@@ -151,8 +151,8 @@ test('room nothing can use is left at the top, for the clock', () => {
 });
 
 test('a temporary card is third in line: the long-lived ones below the first two make room', () => {
-  const placed = K.pack([text(1, 8, 'Rain from 3pm then clearing by evening'),
-                         text(2, 8, 'Standup 10am · Design review 1pm'),
+  const placed = K.pack([text(1, 8, 'Rain from 3pm'),
+                         text(2, 8, 'Standup at 10am'),
                          text(4, 7, 'Gym closes at 9pm tonight'), text(5, 6, 'Library open till 8pm'),
                          Object.assign(text(3, 2, 'Cider at Brick West'), { temp: true })]);
   assert.ok(placed.some(c => c.id === 3), 'the idea is on');
@@ -170,7 +170,7 @@ test('arranged with room left at the top: the clock grows into it', () => {
 
 // From a watch: a map card that matters most, beside facts the agent gathered with long words.
 const watchCards = (fittable) => {
-  const know = (id, prio, title, body) => ({ id, prio, kind: P.KIND.TEXT, size: S.L, title, body, group: 'g' + id, fittable });
+  const know = (id, prio, title, body) => ({ rate: 'know.event', id, prio, kind: P.KIND.TEXT, size: S.L, title, body, group: 'g' + id, fittable });
   return [{ id: 5, prio: 10, kind: P.KIND.MAP, size: S.M, minSize: S.M, title: 'Zoe Pickup · leave 4:59', body: '10 min · clear', group: 'travel' },
           know(60, 7.9, 'Rubber Chicken Game Tonight', 'Doors 4:30 PM, arrive 5 PM. LC seating sec 102-123. Halftime dance signup at the booth.'),
           know(61, 7.2, 'Rubber Chicken Event', 'Operation: Take Chuck home at Numerica Veterans Arena. Doors open 4:30'),
@@ -188,7 +188,8 @@ test('the most useful card is never left off for a less useful one; no card is a
 test('cards the AI can word go where it can write them for the room, and say which rooms need words', () => {
   const placed = K.pack(watchCards(true), { platform: 'gabbro' });
   assert.equal(placed[0].id, 5);
-  assert.ok(placed.length >= 3, 'more cards: ' + placed.map(c => c.title));
+  assert.ok(placed.length >= 2, 'more cards: ' + placed.map(c => c.title));
+  assert.ok(placed.every(c => c.size !== S.S), 'words get two rows or more');
   const need = placed.map(c => K.fitNeed(c, 'gabbro')).filter(Boolean);
   assert.ok(need.length >= 1, 'words to write');
   need.forEach(n => assert.ok(n.room.title > 10 && n.room.body > 10, JSON.stringify(n)));

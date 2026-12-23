@@ -40,6 +40,7 @@ var stats = require('./stats');
 var rules = require('./rules');
 var fetchers = require('./fetchers');
 var signals = require('./signals');
+var relevance = require('./relevance');
 var countries = require('./countries');
 var trips = require('./trips');
 var chats = require('./chats');
@@ -266,6 +267,9 @@ function updatePosition(fix) {
     S.run.trail.push({ lat: fix.lat, lon: fix.lon });
     if (S.run.trail.length > 300) S.run.trail.shift();
   }
+  // Going faster than feet do: whatever you had with you (your car) isn't where it was.
+  var took = prev ? (fix.t - prev.t) / 1000 : 0, pace = took > 0 ? moved / took : 0;
+  if ([CTX.RUN, CTX.SKI].indexOf(S.decision.ctx) < 0 && (S.speed > 7 || took > 45 && moved > 400 && pace > 3) && fix.t - (rodeAt() || 0) > 30000) store.setJson(RODE, fix.t);
   S.pos = fix;
   S.fixes = (S.fixes || []).filter(function (f) { return fix.t - f.t <= 3 * 60000 && f.t < fix.t; }).concat([fix]).slice(-8);
   // Where you were before you set off: a drive never guesses its way back here.
@@ -387,14 +391,25 @@ function onContextChange(from, to) {
   if (to === CTX.RUN && !S.run) S.run = { startedAt: now(), distM: 0, trail: S.pos ? [{ lat: S.pos.lat, lon: S.pos.lon }] : [], startSteps: S.steps };
   if (to !== CTX.RUN && from === CTX.RUN) { S.run = null; S.route = null; S.routeTried = false; }
   if (from === CTX.DRIVE && to !== CTX.DRIVE && S.pos && !S.driveOff) {   // parked (not: you left driving mode on the way)
-    store.setJson(PARKED, { pos: { lat: S.pos.lat, lon: S.pos.lon }, at: now() });
+    store.setJson(PARKED, { pos: { lat: S.pos.lat, lon: S.pos.lon }, at: now(), steps: S.steps });
     var arrivedAt = S.driveTo && geo.distance(S.driveTo, S.pos) < 300 ? S.driveTo.name : '';
     trips.record({ lat: S.pos.lat, lon: S.pos.lon }, now(), arrivedAt);   // learn where you drive to
   }
 }
 
 // ---- Signals: where you are and what's coming (signals.js, fetchers.js) ----------------------
-var PARKED = 'ai.parked', HOME = 'ai.homeCountry', ABROAD = 'ai.abroad';
+var PARKED = 'ai.parked', RODE = 'ai.rode', HOME = 'ai.homeCountry', ABROAD = 'ai.abroad';
+
+function rodeAt() { return store.getJson(RODE, 0) || 0; }
+
+// How things stand, for judging whether a card still holds and matters here (relevance.js).
+function standing() {
+  var s = settings();
+  return { now: now(), pos: S.pos, posAt: S.pos && S.pos.t || 0, familiar: function (spot) {
+    return [s.home, s.work].some(function (p) { return p && p.lat != null && geo.distance(p, spot) < 2500; }) ||
+      trips.list().some(function (h) { return h.n >= 3 && geo.distance(h, spot) < 300; });
+  } };
+}
 
 // The state signals and their fetchers look at. Home is the country your Home place is in (or the
 // phone's locale until we know), with its clock offset as last seen there; abroad since when.
@@ -423,7 +438,8 @@ function signalState() {
     now: t, ctx: ctx, pos: S.pos, imperial: units.imperial(), twelveHour: units.imperial(), twelve: units.imperial(),
     weather: S.weather, events: calendar.upcoming(t, 36 * 3600000), steps: S.steps, stepGoal: s.stepGoal || 8000,
     watchBatt: S.watchBatt, cc: cc, here: here, home: home, abroadSince: abroad && abroad.since, awayKm: awayKm,
-    parked: store.getJson(PARKED, null),
+    settled: !!placeNow(),
+    car: relevance.whereCar({ now: t, pos: S.pos, steps: S.steps, parked: store.getJson(PARKED, null), reading: tesla.whereabouts(), rodeAt: rodeAt() }),
     exploring: !!S.pos && ((ctx === CTX.WALK && (isAbroad || (awayKm != null && awayKm > 3))) ||
                            ((ctx === CTX.IDLE || ctx === CTX.VENUE) && (isAbroad || (awayKm != null && awayKm > 30))))
   };
@@ -511,14 +527,18 @@ function lookUpPlaces(cards) {
 
 // The ideas for now, with what Google Maps found for their places.
 function feedNow(list, ctx, n, R) {
-  return ideas.pick(list, now(), n, R, P.CTX_NAMES[ctx]).map(function (c) {
+  var me = standing();
+  var here = list.map(function (c) {
     var info = c.place && S.found[c.place];
     if (!info) return c;
     var km = S.pos && info.lat != null ? geo.distance(S.pos, { lat: info.lat, lon: info.lon }) / 1000 : null;
     var wants = c.show || [];
-    return Object.assign({}, c, { found: { rating: info.rating, count: info.count, km: km,
+    return Object.assign({}, c, { spot: info.lat != null ? { lat: info.lat, lon: info.lon } : null, found: { rating: info.rating, count: info.count, km: km,
                                            photo: wants.indexOf('photo') >= 0 && info.photo ? info.photo : null } });
+  }).filter(function (c) {   // somewhere you are, or know well, gives its place to the next idea
+    return !relevance.moot({ rate: 'idea.' + c.type, body: c.body, spot: c.spot, go: true }, me);
   });
+  return ideas.pick(here, now(), n, R, P.CTX_NAMES[ctx]);
 }
 
 // Once you've linked your Gemini account, a broken link is shown, not hidden.
@@ -1202,7 +1222,7 @@ function render(force) {
     sunsetMs: S.weather && S.weather.sunsetMs, workEnd: s.workEnd,
     signals: s.signals === false ? [] : signals.collect(signalState()),
     hidden: hiddenNow().map(function (h) { return h.key; }),
-    read: readNow(), here: S.pos,
+    read: readNow(), here: S.pos, me: standing(),
     votes: history.all(),
     knowledge: known.cards.filter(function (it) { return !S.trip || !S.trip.about || it.about !== S.trip.about; })   // the trip card says it
   };
@@ -1213,6 +1233,7 @@ function render(force) {
   data.fitCache = fitCache();
   S.lastData = data;
   var cands = composer.build(data);
+  noteLeftOut(data.leftOut);
   var layout = dismissedFilter(composer.arrange(data, cands), ctx);
   maybePlan(data, cands);
   maybeFit(data, layout);
@@ -1221,6 +1242,13 @@ function render(force) {
   if (why === 'hold') return;
   if (!why || why === 'locked') { between(layout, data, m); return; }
   deliver(layout, m, force, why);
+}
+
+// Cards left out as out of date, moot or saying too little: in the log when that changes.
+function noteLeftOut(list) {
+  var line = (list || []).map(function (x) { return x.title + ' (' + x.why + ')'; }).join(', ');
+  if (line && line !== S.leftOut) log('left out: ' + line);
+  S.leftOut = line;
 }
 
 // ---- refreshes: the phone prepares, the watch changes rarely and all at once -----------------------
@@ -1876,7 +1904,7 @@ remotesettings.init(saveSettings);
 if (typeof Pebble !== 'undefined') {
   Pebble.addEventListener('ready', function () {
     log('ready');
-    companion.init(function (m) { sender.send(m); });   // never grouped: every part must go
+    companion.init(function (m, g, o) { sender.send(m, g, o); });   // never grouped: every part must go
     companion.hello();
     units.start();
     calendar.start();
@@ -1906,7 +1934,7 @@ if (typeof Pebble !== 'undefined') {
       onWear(wch, 'hb');
       if (!(wch && wch.full)) beat(false);
     }
-    if (p.cmd === companion.CMD.IN) { companion.onMessage(p); return; }
+    if (p.cmd === companion.CMD.IN || p.cmd === companion.CMD.UP) { companion.onMessage(p); return; }
     if (p.evt != null) onEvent(p.evt, p.evtArg || 0, p);
   });
 
@@ -1959,6 +1987,13 @@ if (typeof Pebble !== 'undefined') {
         case 'forget':
           store.setJson(CORR_KEY, []);
           e.respond(status());
+          return;
+        case 'companionTest':   // the connection check: a hello now; the page asks how it went a little later
+          companion.hello();
+          e.respond({});
+          return;
+        case 'companionCheck':
+          e.respond(companion.check());
           return;
         case 'testMyGemini':
           mygemini.ask(String(m.question || 'What do I have going on for the rest of today? Use my Home and Work places saved in Google Maps.'))

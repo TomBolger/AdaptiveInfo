@@ -287,10 +287,31 @@ the Status log once added). Commands:
 - Billy now Acks every message from the face UUID. It used to Nack non-CX messages, and the Core app forwards that reply to the watch as a failed send.
 - After installing: the Core app may ask once to allow Billy Companion to talk to AdaptiveInfo (it asks per package).
 - Icons: the face's menu icon is a real Round 2 render (two tall cards over two wide, cards blank) shrunk to 25x25. Billy's tabs use each app's own icon as is: Billy's goat and cog, Pebble Maps' menu icon, the face's. (The first, hand-drawn set was dropped at Tom's request.)
-- Still silent after that (Tom, the next night): the face declares `usesPermissions`, so the Core app treats it as a modern app, and "Exchange messages with Billy Companion" (`PebbleKit2/<package>`, an exfiltrating permission) waits for the user's approval. Until it's allowed, `PebbleKit2.isAllowed` is false and every message between the face and Billy is dropped silently. Pebble Maps declares no permissions, so it gets the old implicit grant. The Core app's setting `appMessageToMultipleCompanions` defaults to true, and a sideload replaces the cached pbw, so neither is the cause. Fix: allow it in the Core app (AdaptiveInfo, Permissions). The face's settings page now says so whenever Billy hasn't answered.
+- Still silent after that, with the Core app's permission ("Exchange messages with" Billy Companion, which is needed) already given. **The cause: Billy looked for the face's `cmd` under key 10000; it is 10003.** The SDK's `process_message_keys.py` numbers array keys first (`widget[3]` takes 10000-10002), then the rest in package.json order. So Billy ignored every message from the face since the link was written, and sent its own under a wrong key. Fixed in Billy ddb692c.
+  - Guarded by `tests/companionkeys.test.js` (face) and `FaceLinkTest.kt` (Billy). New message keys go at the end of the list and never as an array.
+  - Diagnostic, times and counts only: `companion.check()` (settings, Your Gemini account, "Billy Companion connection check") and Billy's AdaptiveInfo tab ("Connection check"). Steps: face says hello, watch takes it, watch passes it on (CX_UP, which PKJS hears too), Billy answers.
+  - Parts of a long message go one at a time: the next once the watch is heard passing this one on, else after 250 ms. The watch also carries on after a failed send (comm.c).
+  - Not yet seen working on Tom's phone.
 
 ### Ski: the whole trail map in the card
 - Was: a map centred on you, 1.1 km across, cropped to whatever card it landed in; and no map at all while standing still if the agent had cards.
 - Now: map value -4 (an area map). The phone fits every run and lift of the ski area (its landuse=winter_sports outline, else 2.5 km around; nothing over 6 km away) into the 256 square, you as one MS_HERE point first, and loosens detail until it all fits in 4 KB (`maps.area`). The watch fits that square into the card clear of its words, as the trip card does (`draw_trip`), so nothing is cropped.
 - The ski screen: the map, three rows on top, always. The row left is a lift on hold or a road closed, else the weather and new snow.
 - Gather's mountain pass (`knowledge.js`), only while you're at a named ski area: a web search for today's lift holds, closures, avalanche control, roads and resort news there, every 45 min. Items are `mountain:*`; importance 5 outranks the weather. They only show at the ski area, and their title says the news in one row (`headline`, `pack.js`).
+
+### Is a card still true, does it matter here, does it say anything? (`relevance.js`)
+- Tom: "Manito Park / Manito Park neighborhood" as a card; and "your car, a mile away" while home with the car in the driveway. The cause was general: nothing knew how old a fact was or whether anything since had overtaken it.
+- Every card, whoever made it, is weighed in `compose.build`, and the AI's own cards again in `arrange`:
+  - *Age.* `seen` (last checked), `asof` (the date of the email it's from), `when` (a set time holds until it passes). Each kind has how long it's good for and when it's gone (HOLDS). In between, `cap` limits its usefulness, whatever the AI scored it.
+  - *Unconfirmed.* Gather asks each question again and names what it listed before. An item left out of an answer that found other things counts as `missed`: once halves it, twice drops it (a set time ahead: fades slower). The same answer again counts as checked (`stillSo`).
+  - *Moot.* A place you're at; a place you know well (near home or work, or a regular stop) unless its words have a time or number.
+  - *Says too little.* A suggestion needs 3 telling words beyond its title, or a number (a number counts 2). "Neighborhood", "park", "nearby", "lovely" don't count.
+- Where the car is (`whereCar`): the newest word wins, the car's own reading or where a drive ended; void once you've ridden faster than feet go, or are far off without the steps to have walked. Nothing about walking back to it at home or work. An asleep car counts as looked at (`tesla.whereabouts`).
+- Two rows for words: a card an AI wrote, with nothing on it but words, never gets one row (unless you pinned or liked that shape). A live value ("No meetings left / Clear until 5pm") keeps one row only where all of it fits.
+- The screen AI is told each fact's age and to score doubtful, overtaken or pointless ones low; the ideas question no longer asks what the area is known for.
+- What was left out, and why, is in the phone log ("left out: ...").
+- Sim, 3000 screens without a defect: gabbro 2973 (was 2969), emery 2951 (was 2957).
+
+### Watch Hub usage, checked 2026-12-23
+- About $2.16 on 12-18, then $0.44, $0, $0.54 and $0.19 a day: OSM dots ended the Nearby Pro calls. What's left is Billy's place searches and static maps. Hub AI: 2 calls, ever.
+- The face has never used the hub (it runs on Tom's own keys), and couldn't use Gemini through Billy until the key fix above.

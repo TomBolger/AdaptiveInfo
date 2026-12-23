@@ -256,7 +256,10 @@ var PASSES = [
       '"idea:<topic>-<short-name>", where topic is one of recipe, drink, watch, read, listen, play, learn, project, outing, place, ' +
       'errand, health, social, deal, sport, news, other (e.g. idea:recipe-miso-salmon, idea:watch-severance), and "from"/"until" when it fits today: at dinner ' +
       'time a recipe I would like tonight; in the evening something to watch, play or read in a genre I enjoy; a next step for a ' +
-      'project I am working on; something to do near me; where I am, what it is known for. Only today. Name places, never street ' +
+      'project I am working on; something happening near me today (what it is and when); somewhere I do not know, what is worth ' +
+      'knowing there. Only today. My home, my neighbourhood and places I go often are not news: never suggest or describe them ' +
+      'unless something is happening there. Every idea says in its detail what, and why now, in two or three facts (a time, a dish, a ' +
+      'title, a price); one you can only name is not worth listing. Name places, never street ' +
       'addresses; be specific (names, dishes, titles, times); never generic advice anyone could get (take a walk, drink water).' }
 ];
 var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive|phone|web|site|news|\.(com|org|net)\b/i;
@@ -279,6 +282,13 @@ var SAME_FOR = 3 * 3600000, SHORT = 240;
 function sameAs(k, pass, h, now) {
   var was = (k.inputs || {})[pass.key];
   return !!(was && was.h === h && now - was.at < SAME_FOR && !(k.failed || {})[pass.key]);
+}
+// The same answer again: what's listed from it was just looked at and still holds.
+function stillSo(pass, now) {
+  var k = store.getJson(GEM_KB, EMPTY);
+  (k.items || []).forEach(function (it) { if (it.pass === pass.key && !it.missed) it.at = now; });
+  store.setJson(GEM_KB, k);
+  return { same: true };
 }
 // One plain sentence with no number in it: "Nothing new in your Gmail." (a time or a date means a thing).
 function onlyWords(t) { t = String(t || '').trim(); return !/\d/.test(t) && !/\n/.test(t) && (t.match(/[.!?](\s|$)/g) || []).length <= 1; }
@@ -355,6 +365,7 @@ var LINE_MAX = [16, 30, 60, 120];
 var SHAPE = '{"items":[{"about":"<kind:short-name, e.g. package:rei-order, event:dentist, bill:electric, trip:school-pickup, ' +
   'idea:recipe-miso-salmon>","title":"<=40 characters","detail":"<=120 characters","why":"<=80 characters, why it matters to me",' +
   '"source":"<where it was found: gmail, calendar, tasks, keep, maps, chats, saved info, search>",' +
+  '"asof":"<ISO date of that source: when the email came or the note was written>",' +
   '"from":"<ISO time it is first worth a glance on my watch: for something days away, the day before>",' +
   '"until":"<ISO time it stops mattering: when it is over>",' +
   '"time":"<ISO time it happens, when it happens at a set time (a pickup, a delivery window, a reservation), or empty>",' +
@@ -405,11 +416,13 @@ function question(now, snapshot, have, pass, prose) {
     '. ' + (taste ? taste + ' ' : '') + 'This is for my smartwatch. Only list what you actually found just now, with where you found it in "source" ' +
     '(gmail, calendar, tasks, keep, maps, chats, saved info, search): never guess, never fill a gap with something likely, never make ' +
     'up a name, address, time or number. If you found nothing, reply with an empty list. Facts only, no advice; never account numbers, ' +
-    'codes or passwords. Leave out the weather (the watch has its own forecast). ' + text.NO_SEND_OFF + ' ' +
+    'codes or passwords. Leave out what is already over, dealt with or replaced by something newer: an old email about something that ' +
+    'must have happened by now is not news. Leave out what being where I am makes pointless (directions to a place I am at). ' +
+    'Leave out the weather (the watch has its own forecast). ' + text.NO_SEND_OFF + ' ' +
     (known.length ? 'Last time you listed: ' + known.join('; ') + '. Keep those that are still true (same "about"), mark finished ones "done": true. ' : '') +
     standing() +
     (prose ? 'Reply as a plain list, one line per thing: what it is, when (date and time), where, and which app or chat you ' +
-             'found it in' + (pass.key === 'trips' ? ', and when to leave' : '') + '. At most 12 lines, nothing else.'
+             'found it in and the date of that message or note' + (pass.key === 'trips' ? ', and when to leave' : '') + '. At most 12 lines, nothing else.'
            : 'Reply with only this JSON and nothing else: ' + shapeOf(agent.hosted()) + '. At most 12 items and 5 notes.');
 }
 
@@ -460,7 +473,7 @@ function merge(prev, o, now, pass, by) {
     if (fresh && pass === 'life' && /^idea:/.test(it.about)) return;   // last time's ideas give way to this time's
     items[it.about] = it;
   });
-  var saved = 0, dropped = 0;
+  var saved = 0, dropped = 0, told = {};
   ((o && o.items) || []).slice(0, 20).forEach(function (x) {
     if (!x || !x.title || text.sendsOff(x.title, x.detail)) return;
     if (pass && !(x.done === true) && !SOURCES.test(String(x.source || ''))) { dropped++; return; }
@@ -476,6 +489,9 @@ function merge(prev, o, now, pass, by) {
     var it = { about: about, title: clip(x.title, 60), detail: clip(x.detail, 200), why: clip(x.why, 120),
                from: from, until: until, time: time, importance: Math.max(1, Math.min(5, imp)), place: clip(x.place, 80),
                source: 'gemini', by: by || 'Gemini', at: now, pass: pass || '', src: clip(x.source, 30) };
+    var asof = when(x.asof);
+    if (asof && asof < now) it.asof = asof;
+    told[about] = 1;
     if (leave && /^trip:/.test(about)) it.leave = leave;
     if (x.icon) it.icon = clip(x.icon, 12).toLowerCase();
     var lines = linesOf(x.lines);
@@ -483,6 +499,14 @@ function merge(prev, o, now, pass, by) {
     if (/^idea:/.test(about)) ratings.topic(ratings.slug(about.slice(5).split(/[-:]/)[0]), '');
     items[about] = it;
     saved++;
+  });
+  // Each question says what it listed last time and asks to keep what's still true. One it found other
+  // things for but not this one, twice, isn't so any more (relevance.js); one that found nothing says nothing.
+  var asked = (prev.items || []).filter(function (it) { return it.pass === pass; }).slice(0, 12).map(function (it) { return it.about; });   // the ones question() names
+  if (saved && pass) asked.forEach(function (k) {
+    var it = items[k];
+    if (!it || it.pass !== pass || told[k]) return;
+    items[k] = Object.assign({}, it, { missed: (it.missed || 0) + 1 });
   });
   var notes = (prev.notes || []).slice();
   ((o && o.notes) || []).slice(0, 5).forEach(function (n) {
@@ -557,7 +581,7 @@ function note(error) { gst.last = { at: Date.now(), ok: false, error: String(err
 var GOOGLE_SYSTEM = 'You pick what someone should see on their smartwatch face in the next 48 hours, from their own Gmail, ' +
   'Google Calendar and Google Tasks, given to you below. Use only what is given: never add, guess or complete a name, address, ' +
   'time or number. Leave out newsletters, ads, receipts with nothing to do, anything already over and anything not about this ' +
-  'person. Facts only, no advice; never account numbers, codes or passwords. ' + text.NO_SEND_OFF + ' Worth a card: deliveries and ' +
+  'person. An older message about something since settled, or replaced by a newer one, is over. Facts only, no advice; never account numbers, codes or passwords. ' + text.NO_SEND_OFF + ' Worth a card: deliveries and ' +
   'the day they arrive, orders ready to pick up, bills and deadlines, reservations and tickets, appointments and what to bring, ' +
   'trips, messages from real people waiting for a reply, tasks due. The watch already shows the calendar: add an event only when ' +
   'there is something more to know or prepare (who is coming, what to bring), or a place to go, which is a "trip:<short-name>" item ' +
@@ -576,7 +600,7 @@ function googleAsk(pass, now, have, meta) {
   return reading.then(function (data) {
     // The same mail or calendar as last time it made a list: nothing to ask.
     var h = hashOf(data);
-    if (sameAs(store.getJson(GEM_KB, EMPTY), pass, h, now)) return { same: true };
+    if (sameAs(store.getJson(GEM_KB, EMPTY), pass, h, now)) return stillSo(pass, now);
     meta.inHash = h;
     var known = (have.items || []).filter(function (it) { return it.pass === pass.key; }).slice(0, 12).map(function (it) { return it.about + ' (' + it.title + ')'; });
     var q = 'It is now ' + new Date(now).toString().slice(0, 21) + ' (' + localIso(now) + ').\n' +
@@ -624,7 +648,7 @@ function runPass(pass, who, now, snapshot, batch) {
       // Some answers need no list-making call: word for word what it said last time, a short "nothing
       // new" (what's known stays until its window closes), or a short "I can't open Gmail".
       var h = hashOf(String(r.text).replace(/\s+/g, ' ').trim()), bare = seen.len < SHORT && onlyWords(r.text);
-      if (!r.held && sameAs(kbNow, pass, h, now)) return { same: true };
+      if (!r.held && sameAs(kbNow, pass, h, now)) return stillSo(pass, now);
       if (!r.held && bare && seen.nothing && !seen.refused) return { same: true, nothing: true };
       if (!r.held && bare && seen.refused) return null;
       meta.inHash = h;

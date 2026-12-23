@@ -9,6 +9,7 @@
 var P = require('./protocol');
 var measure = require('./measure');
 var viz = require('./viz');
+var relevance = require('./relevance');
 var SIZE = P.SIZE, KIND = P.KIND;
 
 var UNITS = measure.UNITS;
@@ -72,6 +73,9 @@ function forms(c, z) {
     var kept = parts.slice(0, n).join('');
     out.push({ d: Object.assign({}, c, base, { body: kept.replace(/\s*[·,;]\s*$/, '').trim() }), info: 0.6 + 0.4 * kept.length / body.length });
   }
+  // "Two clear hours before the review: good for the budget doc" makes its point before the colon.
+  var point = /^([^:]{20,}):\s/.exec(body);
+  if (point && (c.kind === KIND.TEXT || !c.kind)) out.push({ d: Object.assign({}, c, base, { body: point[1].trim() }), info: 0.6 + 0.4 * point[1].length / body.length });
   // An hour-by-hour forecast in one row is only its first line: the hours are left off.
   if (c.kind === KIND.HOURLY) out.forEach(function (f) { f.info *= 0.7; });
   return tall.concat(strip, out);
@@ -88,6 +92,9 @@ function sizesFor(c) {
   var list = ORDER.slice();
   if (c.kind === KIND.MAP) list = [SIZE.M, SIZE.L];
   if (c.kind === KIND.METRICS) list = list.filter(function (z) { return z !== SIZE.V3 && z !== SIZE.V4; });
+  // What an AI wrote, with nothing to look at but words, says little in one row, and a second makes it
+  // worth reading: two or more (or a cell, for its value). Words from live data, see oneRowOk below.
+  if (relevance.wordsOnly(c, KIND) && relevance.written(c) && !c.pin && !(c.shapes && c.shapes[SIZE.S] > 0)) list = list.filter(function (z) { return z !== SIZE.S && z !== SIZE.T; });
   if (c.minSize != null && UNITS[c.minSize]) list = list.filter(function (z) { return cells(z) >= cells(c.minSize); });
   if (c.pinSize != null && UNITS[c.pinSize] && list.indexOf(c.pinSize) < 0) list.push(c.pinSize);   // pinned in this shape (ratings.js)
   return list;
@@ -200,6 +207,12 @@ function bestReal(c, z, col, row, platform) {
   });
   return best;
 }
+// Words from live data ("No meetings left · Clear until 5pm") take one row only where the row says all of
+// it, or the card has a line written for a row; cut short, they take two.
+function oneRowOk(c, col, row, platform) {
+  if (!relevance.wordsOnly(c, KIND) || relevance.written(c) || c.line || c.fixed || c.pin || c.shapes && c.shapes[SIZE.S] > 0 || c.pinSize === SIZE.S) return true;
+  return measure.card(c, SIZE.S, col, row, platform).shown >= FIT_OK;
+}
 function shownAt(c, z, col, row, platform) { return bestAt(c, z, col, row, platform).s; }
 function spots(z) {
   var u = UNITS[z], out = [];
@@ -263,7 +276,7 @@ function pack(cards, opts) {
   function options(c, lead) {
     var all = [];
     sizesFor(c).forEach(function (z) {
-      spots(z).forEach(function (s) { all.push({ z: z, u: UNITS[z], col: s[0], row: s[1], s: shownAt(c, z, s[0], s[1], platform) }); });
+      spots(z).forEach(function (s) { if (z !== SIZE.S || oneRowOk(c, s[0], s[1], platform)) all.push({ z: z, u: UNITS[z], col: s[0], row: s[1], s: shownAt(c, z, s[0], s[1], platform) }); });
     });
     var top = all.reduce(function (m, o) { return Math.max(m, o.s); }, 0);
     if (top <= 0) return [];

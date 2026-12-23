@@ -10,7 +10,7 @@ const { KIND, CMD } = companion;
 
 // A fake watch + Companion: collects what the face sends, and can answer.
 let out = [];
-function reset() { localStorage._d = {}; out = []; companion.init((m) => out.push(m)); }
+function reset() { localStorage._d = {}; out = []; companion.init((m) => out.push(m)); companion._gap(0); }
 function gather(kind) {
   const ms = out.filter((m) => m.cxKind === kind);
   const byId = {};
@@ -119,4 +119,34 @@ test('the pasted-cookie link still works on its own when Companion is absent', (
   assert.equal(mygemini.enabled(), true);
   assert.equal(mygemini.status().state, 'working');
   assert.notEqual(mygemini.status().via, 'companion');
+});
+
+test('parts go one at a time once the watch is heard passing them on; the check says how far they got', async () => {
+  reset();
+  companion._reset();
+  companion._gap(5);
+  const sent = [];
+  companion.init((m, g, o) => { sent.push(m); if (o && o.done) o.done(); });
+  assert.equal(companion.check().broken, 'sent');
+  companion.hello();
+  assert.equal(companion.check().broken, 'up', 'the watch took it, and nothing was heard going on');
+  const up = (m) => companion.onMessage(Object.assign({}, m, { cmd: CMD.UP }));
+  up(sent[0]);
+  assert.equal(companion.check().broken, 'heard');
+  assert.match(companion.check().why, /Billy Companion/);
+  helloBack();   // Billy answers; the face says hi, then its settings when asked
+  assert.equal(companion.check().broken, null);
+  const before = sent.length;
+  companion.onMessage({ cmd: CMD.IN, cxKind: KIND.SETTINGS, cxId: 99, cxPart: 0, cxOf: 1, cxText: JSON.stringify({ t: 'get', have: '' }) });
+  // Nothing more goes until the watch has passed on what's on its way.
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sent.length, before);
+  let last = before - 1, n = 0;
+  while (n++ < 200) { up(sent[last]); if (sent.length - 1 === last) break; last = sent.length - 1; }
+  const mine = sent.filter((m) => m.cxKind === KIND.SETTINGS && m.cxOf > 1);
+  assert.ok(mine.length > 4, 'the settings, more parts than the watch holds');
+  assert.deepStrictEqual(mine.map((m) => m.cxPart), mine.map((m, i) => i));
+  assert.equal(mine.length, mine[0].cxOf, 'each once');
+  assert.ok(!JSON.stringify(companion.check()).includes('schema'), 'times and counts only');
+  companion._gap(0); companion._reset(); reset();
 });

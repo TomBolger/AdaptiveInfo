@@ -8,6 +8,7 @@
 var text = require('./text');
 var ratings = require('./ratings');
 var history = require('./history');
+var relevance = require('./relevance');
 
 var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 'home', 'briefcase', 'walk', 'run', 'clock', 'mountain', 'moon',
              'flight', 'gift', 'money', 'tide'];
@@ -44,6 +45,9 @@ function fromItems(items, now) {
     var type = ratings.slug(String(it.about).slice(5).split(/[-:]/)[0] || 'other');
     var c = { title: String(it.title || '').slice(0, 31), body: text.noAddress(String(it.detail || it.why || '')).slice(0, 255), about: it.about };
     if (!c.title || !c.body || otherDay(c, now) || text.sendsOff(c.title, c.body)) return null;
+    if (!relevance.says({ rate: 'idea.' + type, title: c.title, body: c.body })) return null;   // a name and nothing about it
+    c.seen = it.at || null; c.asof = it.asof || null; c.missed = it.missed || 0;
+    if (it.missed > 1) return null;   // not in the last answers any more
     var useful = USEFUL[it.importance] || 4;
     if (type === 'news' && useful > 3) useful = 3;
     if (generic(c.title + ' ' + c.body)) useful = 1;

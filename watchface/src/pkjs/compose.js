@@ -7,6 +7,7 @@ var packer = require('./pack');
 var composer = require('./composer');
 var fit = require('./fit');
 var privacy = require('./privacy');
+var relevance = require('./relevance');
 var CTX = P.CTX, SIZE = P.SIZE, KIND = P.KIND, ICON = P.ICON, COLOR = P.COLOR;
 
 var ID = { WEATHER: 1, NEXT: 2, AGENDA: 3, RUN: 4, MAP: 5, VENUE: 6, ORDER: 7, SKI_COND: 8, LIFTS: 9,
@@ -98,7 +99,7 @@ function card(o) {
     id: o.id, kind: o.kind || KIND.TEXT, size: o.size, icon: o.icon || 0, color: o.color || COLOR.cerulean,
     title: trim(text.noAddress(o.title), 31), body: trim(text.noAddress(o.body), 255), items: trim(o.items || '', 199),
     value: o.value == null ? -1 : o.value, prio: o.prio || 0, fallback: o.fallback || null, type: o.type || '', rate: o.rate || '',
-    photo: o.photo ? 1 : 0, vz: o.vz || null
+    photo: o.photo ? 1 : 0, vz: o.vz || null, oneRow: !!o.oneRow   // values that read whole in a row, not prose
   };
 }
 
@@ -399,6 +400,8 @@ function feedCards(list, color, cap, imperial) {
                    items: rows.length ? items(rows) : '', value: st && st[0] ? Math.round(Number(st[0]) * 10) : -1, photo: photo });
     c.type = f.type || 'other';
     c.rate = 'idea.' + c.type;
+    c.seen = f.seen || null; c.asof = f.asof || null; c.missed = f.missed || 0;
+    if (f.spot || f.place) { c.spot = f.spot || null; c.go = true; }
     if (photo) c.photoKey = info.photo;
     return c;
   });
@@ -454,7 +457,7 @@ function tripWeatherCard(h, trip, sunsetMs, now, twelve, imp) {
   var back = trip.leave + ((trip.route && trip.route.durationS) || 1800) * 2000 + 15 * 60000;
   if (sunsetMs && sunsetMs > trip.leave - 3600000 && sunsetMs < back) parts.push('dark ' + clock(sunsetMs, twelve));
   return card({ rate: 'tripWeather', id: ID.TRIP_WX, kind: KIND.TEXT, size: SIZE.S, icon: h.icon, color: COLOR.cerulean,
-                title: h.text + ' ' + hourLabel(trip.leave, twelve) + rain, body: parts.join(' · '), prio: 7 });
+                title: h.text + ' ' + hourLabel(trip.leave, twelve) + rain, body: parts.join(' · '), prio: 7, oneRow: true });
 }
 
 // Signals (signals.js): facts about where you are and what's coming that are worth a card when
@@ -517,6 +520,7 @@ function knowledgeCards(list, joined, now, twelve) {
     c.key = 'know:' + it.about;
     c.keyUntil = Math.max(it.until, e ? e.end : 0);
     c.name = e ? e.title : it.title;
+    c.seen = it.at || null; c.asof = it.asof || null; c.missed = e ? 0 : it.missed || 0;   // (your calendar has the event itself)
     c.when = e ? e.start : it.time || null;   // when it happens: of two cards about one thing, the sooner shows (pack.distinct)
     if (it.lines) c.lines = it.lines.slice();   // its words at four lengths, written by your Gemini (hosted AI fills from these)
     if (vz) c.vz = vz;
@@ -670,6 +674,13 @@ function build(d) {
   // Which cards are private (privacy.js): all but the kinds made from public data. Only Watch Hub's
   // AI cares; it gets labels for these.
   privacy.mark(cards);
+  // Only what still holds, matters where you are and says something (relevance.js).
+  cards.forEach(function (c) { if ((c.rate === 'weather' || c.rate === 'tripWeather') && d.weather && d.weather.at) c.seen = d.weather.at; });
+  cards.forEach(function (c) { if (ratings.pinned(R, c.rate)) c.keep = true; });   // you asked for these, however short
+  var weighed = relevance.weigh(cards, d.me || { now: now });
+  cards = weighed.cards;
+  d.leftOut = weighed.out;
+  cards.forEach(function (c) { c.prio = relevance.score(c, c.prio); });
   // Cards you said aren't useful right now (the shake menu, the settings chat), by type or by id.
   var hidden = d.hidden || [];
   if (hidden.length) cards = cards.filter(function (c) { return hidden.indexOf(c.rate) < 0 && hidden.indexOf('id:' + c.id) < 0 && (!c.key || hidden.indexOf(c.key) < 0); });
@@ -897,6 +908,11 @@ function arrange(d, built) {
     return (!c.key || hidden.indexOf(c.key) < 0) && !(c.rate === 'composer' && d.read && read.has(d.read, c, d.now, d.here));
   });
   if (plan) {
+    // The AI's own cards have to say something too, and its words can't make a doubtful fact worth more.
+    var kept = relevance.weigh(cards, d.me || { now: d.now });
+    cards = kept.cards;
+    d.leftOut = (d.leftOut || []).concat(kept.out);
+    cards.forEach(function (c) { if (c.scored) c.prio = relevance.score(c, c.prio); });
     // One card per story there too: the composer's own "Foggy morning" joins the weather card.
     cards = mergeRelated(cards);
     // A read card it scored keeps its tier (the rules' scores have it already: build).

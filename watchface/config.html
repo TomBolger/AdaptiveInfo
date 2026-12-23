@@ -299,6 +299,12 @@ select.pw { max-width: 48%; }
     <p class="hint" id="gemWeb"></p>
     <p class="hint" id="gemState">—</p>
     <p class="hint" id="gemCompanion"></p>
+    <details class="sub"><summary>Billy Companion connection check</summary>
+      <div class="hint" id="linkSteps"></div>
+      <p class="hint" id="linkWhy"></p>
+      <button class="ghost" id="linkTest" type="button">Test now</button>
+      <p class="hint">Billy Companion's AdaptiveInfo tab has the same check from its side.</p>
+    </details>
     <p class="hint">Your Gemini account knows what an API key can't: saved info, past chats, Gmail, Calendar, Keep and the places
       saved in Google Maps. Easiest on Android: sign in to Gemini in <b>Billy Companion</b> and turn on <i>Share with the watchface</i>
       there. The face then asks your Gemini through Billy, over Bluetooth through your watch: no cookies to copy, and nothing goes
@@ -1304,8 +1310,8 @@ function renderGem(st) {
     c.state === 'not_allowed' ? 'Billy Companion is on this phone: turn on "Share with the watchface" in its Your Gemini account card to use its sign-in instead of cookies.' :
     c.state === 'not_signed_in' || c.state === 'needs_attention' ? 'Billy Companion is on this phone, but its Gemini sign-in needs you: open Billy Companion, Your Gemini account.' :
     c.state === 'off' ? 'Billy Companion is on this phone with its Gemini link turned off.' :
-    c.state === 'absent' || c.state === 'stale' ? 'Billy Companion hasn\'t answered the face' + (c.state === 'stale' ? ' lately' : '') +
-      '. If Billy Companion is installed: in the Pebble app, open AdaptiveInfo, Permissions, and allow "Exchange messages with" Billy Companion.' : '';
+    c.state === 'absent' || c.state === 'stale' ? 'Billy Companion hasn\'t answered the face' + (c.state === 'stale' ? ' lately' : ' yet') + '.' : '';
+  renderLink(c.check);
   if (g.state === 'working' && g.lastOk) t += ' · last answer ' + new Date(g.lastOk).toLocaleTimeString().slice(0, 5) + (g.via === 'companion' ? '' : ' · model ' + (g.model || 'default'));
   if (g.state === 'working' && g.keptAlive) t += ' · sign-in refreshed ' + new Date(g.keptAlive).toLocaleTimeString().slice(0, 5);
   if (g.state === 'working' && g.chats === 'delete') t += ' · ' + (g.deleted || 0) + ' chats deleted' + (g.toDelete ? ', ' + g.toDelete + ' waiting' : '') + (g.deleteError ? ' (' + g.deleteError + ')' : '');
@@ -1316,6 +1322,23 @@ function renderGem(st) {
   el('myGeminiCookies').placeholder = st.myGeminiCookieSet ? 'Cookies saved. Paste again to replace them.' :
     "curl 'https://gemini.google.com/app' -H 'cookie: …'  or  __Secure-1PSID=…; __Secure-1PSIDTS=…";
 }
+// How far the face's messages to Billy Companion get (companion.js check()).
+function renderLink(k) {
+  var box = el('linkSteps');
+  box.textContent = '';
+  if (!k) return;
+  k.steps.forEach(function (s) {
+    var d = document.createElement('div');
+    d.textContent = (s.ok ? '✓ ' : '✗ ') + s.label + ': ' + (s.at ? new Date(s.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' (' + s.n + ')' : 'never');
+    box.appendChild(d);
+  });
+  el('linkWhy').textContent = k.broken ? k.why : 'Connected.';
+}
+el('linkTest').onclick = function () {
+  el('linkWhy').textContent = 'Saying hello to Billy…';
+  Pebble.sendMessage('pkjs', { type: 'companionTest' });
+  setTimeout(function () { Pebble.sendMessage('pkjs', { type: 'companionCheck' }).then(renderLink); }, 13000);
+};
 el('gemForget').onclick = function () { send({ type: 'set', patch: { myGeminiCookies: '', myGemini: false } }); };
 el('gemTest').onclick = function () {
   el('gemAnswer').textContent = 'Asking your Gemini…';

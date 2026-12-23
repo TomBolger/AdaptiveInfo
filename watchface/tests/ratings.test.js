@@ -10,7 +10,7 @@ const signals = require('../src/pkjs/signals');
 
 const at = (h, m) => new Date(2026, 11, 10, h, m || 0).getTime();
 const W = { temp: 41, text: 'Cloudy', icon: P.ICON.CLOUDY, wx: P.WX.CLOUDY, moon: -1, high: 46, low: 33 };
-const idea = (type, useful, title) => ({ title: title || type, body: 'Something about ' + type + '.', icon: 'spark', type, useful });
+const idea = (type, useful, title) => ({ title: title || type, body: 'Something about ' + type + ' at 6pm.', icon: 'spark', type, useful });
 const sig = (key, score) => ({ key, title: key, body: key + ' now', type: 'sky', score });
 
 function base(extra) {
@@ -43,7 +43,7 @@ test('+10 pins: shown even where the context would leave it out, first in line',
   const desk = C.compose(base({ ctx: P.CTX.DESK, workEnd: 17, ratings: { weather: 10 } }));
   assert.ok(desk.cards.some(c => c.rate === 'weather' && c.pin));
   const run = C.compose(base({ ctx: P.CTX.RUN, run: { startedAt: at(14, 40), distM: 3000 }, signals: [sig('moon', 3)],
-                               feedAll: [idea('recipe', 5)], ratings: { 'sig.moon': 10, 'idea.recipe': 10 } }));
+                               feedAll: [Object.assign(idea('recipe', 5), { body: 'Leek soup' })], ratings: { 'sig.moon': 10, 'idea.recipe': 10 } }));
   assert.deepEqual(rates(run.cards).filter(Boolean).sort(), ['idea.recipe', 'sig.moon']);
   assert.ok(run.cards.some(c => c.id === C.ID.RUN), 'the run itself stays');
   // Not while asleep.

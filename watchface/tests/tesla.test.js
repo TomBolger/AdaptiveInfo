@@ -103,6 +103,22 @@ test('parked: asks whether the car is awake first, and never reads an asleep car
   assert.equal(calls.length, 1);
 });
 
+test('an asleep car is where and how it was when last read', async () => {
+  reset(); signedIn();
+  let asleep = false;
+  stubNet(url => /vehicle_data/.test(url) ? [200, { response: car({ drive_state: { shift_state: 'P', latitude: HOME.lat, longitude: HOME.lon, speed: null } }) }]
+    : [200, { response: { state: asleep ? 'asleep' : 'online' } }]);
+  const now = Date.now();
+  await T.tick({ now, driving: false, pos: HOME });
+  assert.equal(T.whereabouts().seen, T.last().at);
+  assert.ok(!T.whereabouts().driving);
+  asleep = true;
+  const later = now + 4 * 3600000;
+  await T.tick({ now: later, driving: false, pos: HOME });
+  assert.equal(T.whereabouts().seen, later, 'still there');
+  assert.deepEqual(T.whereabouts().pos, { lat: HOME.lat, lon: HOME.lon });
+});
+
 test('a withheld location is remembered and the car is read without it', async () => {
   reset(); signedIn();
   const calls = stubNet(url => /location_data/.test(decodeURIComponent(url)) ? [403, { error: 'missing scope' }] : [200, { response: car() }]);

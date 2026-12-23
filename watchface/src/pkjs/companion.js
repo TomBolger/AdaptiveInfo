@@ -9,6 +9,11 @@
 // of Watch Hub (or turned off): the link goes. No hello at all (Companion not there) keeps it. It is
 // kept by agent.js, never here.
 // SETTINGS (both ways): the face's settings in Billy's own tab (remotesettings.js, docs/SETTINGS-SYNC.md).
+//
+// The watch keeps only a few messages while passing them on and drops the rest, so parts go one at a
+// time: the next once the watch is heard passing this one to Billy (CX_UP, which this phone code hears
+// too), or after a pause where it never is. What got how far is kept (link(), times and counts only)
+// for the connection check in settings; Billy's AdaptiveInfo tab shows its side.
 // The face says `hi` once Billy has answered a hello (first time this run, or back after being away),
 // and sends its values after you save its own settings page, only once Billy has been seen.
 
@@ -16,7 +21,7 @@ var store = require('./store');
 var agent = require('./agent');
 var remote = require('./remotesettings');
 
-var CMD = { OUT: 40, IN: 43 };
+var CMD = { OUT: 40, UP: 42, IN: 43 };
 var KIND = { HELLO: 1, HELLO_BACK: 2, ASK: 3, ANSWER: 4, ACK: 5, SETTINGS: 6 };
 var PART = 400;
 var STATE = 'ai.companion';
@@ -25,9 +30,14 @@ var HELLO_WAIT = 12000;
 var ACK_WAIT = 20000;          // Companion says "working on it" within this
 var ANSWER_WAIT = 120000;      // Gemini reading your mail can take a minute or more
 var FORGET_PARTS = 120000;
-var SETTINGS_GAP = 200;        // between the parts of a settings message: the watch holds only 4 on the way through
+var GAP = 250;                 // between parts while the watch isn't heard passing them on (0: none, in tests)
+var UP_WAIT = 2500;            // heard passing on within this, or the part goes again
+var SEND_WAIT = 20000;         // the watch takes a part within this (a picture may be going first)
+var TRIES = 3;
 
-var send = null;               // (msg) => void, set by init (the face's sender queue)
+var send = null;               // (msg, group, {done, fail}) => void, set by init (the face's sender queue)
+var queue = [], going = null, goTimer = null;   // parts waiting, and the one on its way
+var hearsUp = false;           // the watch was heard passing something on, this run
 var nextId = 1 + Math.floor(Math.random() * 1000000);
 var waiting = {};              // id -> {ack, done, fail, timer}
 var parts = {};                // id -> {of, got: [], at}
@@ -40,7 +50,38 @@ function now() { return Date.now(); }
 function state() { return store.getJson(STATE, {}) || {}; }
 function save(st) { store.setJson(STATE, st); }
 
-function init(sendFn) { send = sendFn; }
+function init(sendFn) { send = sendFn; queue = []; going = null; clearTimeout(goTimer); }
+
+// ---- how far messages get (the connection check) ------------------------------------------------
+// sentAt: handed to the Pebble app; watchAt: the watch took it; upAt: the watch passed it on to
+// Billy; heardAt: something came back from Billy. failAt/fails: the watch didn't take it.
+var LINK = 'ai.companionLink', linkNow = null, linkSaved = 0;
+function link() { return linkNow || (linkNow = store.getJson(LINK, null) || {}); }
+function mark(what) {
+  var l = link(), first = !l[what + 'At'];
+  l[what + 'At'] = now();
+  l[what + 'N'] = (l[what + 'N'] || 0) + 1;
+  if (first || now() - linkSaved > 60000) { linkSaved = now(); store.setJson(LINK, l); }
+}
+var STEPS = [['sent', 'The face says hello'], ['watch', 'The watch takes it'], ['up', 'The watch passes it to Billy'], ['heard', 'Billy answers']];
+// The steps with when each last happened, and what to do about the first that never did, or that
+// stopped happening (its last time is well before the step ahead of it).
+function check() {
+  var l = link(), broken = null;
+  var steps = STEPS.map(function (s, i) {
+    var at = l[s[0] + 'At'] || 0, before = i ? l[STEPS[i - 1][0] + 'At'] || 0 : 0;
+    var ok = !!at && at >= before - FRESH;   // (a hello goes every 10 minutes)
+    if (s[0] === 'up' && l.heardAt && l.heardAt >= before - FRESH) ok = true;   // Billy answered: it was passed on, heard here or not
+    if (!ok && !broken) broken = s[0];
+    return { key: s[0], label: s[1], at: at, n: l[s[0] + 'N'] || 0, ok: ok };
+  });
+  var why = { sent: 'The face hasn\'t tried yet. Open it on the watch.',
+              watch: 'Messages aren\'t reaching the watch: is it connected, with AdaptiveInfo open?',
+              up: 'The watch took the hello but wasn\'t heard passing it on.',
+              heard: 'The watch passes the face\'s hello to Billy, and nothing comes back. In Billy Companion, the AdaptiveInfo tab\'s ' +
+                     'connection check says whether Billy hears it.' };
+  return { steps: steps, broken: broken, why: broken ? why[broken] : '', fails: l.failN || 0 };
+}
 
 // UTF-8 byte length of one UTF-16 code unit run (surrogate pairs counted once as 4).
 function bytesOf(ch) {
@@ -69,23 +110,50 @@ function post(kind, id, obj) {
   var list = cut(JSON.stringify(obj || {}), PART);
   if (list.length > 255) return false;
   list.forEach(function (t, i) {
-    send({ cmd: CMD.OUT, cxKind: kind, cxId: id, cxPart: i, cxOf: list.length, cxText: t });
+    queue.push({ tries: 0, m: { cmd: CMD.OUT, cxKind: kind, cxId: id, cxPart: i, cxOf: list.length, cxText: t } });
   });
+  next();
   return true;
 }
+function next() {
+  while (send && !going && queue.length) {
+    going = queue.shift();
+    transmit();
+    if (!GAP) going = null;
+  }
+}
+function after(ms, fn) {
+  clearTimeout(goTimer);
+  if (!GAP) return;
+  goTimer = setTimeout(fn, ms);
+  if (goTimer && goTimer.unref) goTimer.unref();
+}
+function over() { clearTimeout(goTimer); going = null; next(); }
+function again() { if (going && going.tries < TRIES) transmit(); else over(); }
+function transmit() {
+  var x = going;
+  x.tries++;
+  mark('sent');
+  after(SEND_WAIT, over);
+  send(x.m, null, {
+    done: function () {
+      mark('watch');
+      if (going === x) after(hearsUp ? UP_WAIT : GAP, hearsUp ? again : over);
+    },
+    fail: function () { mark('fail'); if (going === x) over(); }
+  });
+}
+// The watch passing a message on to Billy (CX_UP), heard here too.
+function onUp(p) {
+  hearsUp = true;
+  mark('up');
+  if (going && going.m.cxId === p.cxId && going.m.cxPart === (p.cxPart || 0)) over();
+}
 
-// Settings messages can be long (the schema is a dozen parts): one part every SETTINGS_GAP ms.
 function postSettings(obj) {
   if (!send) return false;
   if (obj && obj.vh) toldVh = obj.vh;
-  var id = newId(), list = cut(JSON.stringify(obj), PART);
-  if (list.length > 255) return false;
-  list.forEach(function (t, i) {
-    var m = { cmd: CMD.OUT, cxKind: KIND.SETTINGS, cxId: id, cxPart: i, cxOf: list.length, cxText: t };
-    if (!i || !SETTINGS_GAP) send(m);
-    else { var tm = setTimeout(function () { send(m); }, i * SETTINGS_GAP); if (tm && tm.unref) tm.unref(); }
-  });
-  return true;
+  return post(KIND.SETTINGS, newId(), obj);
 }
 
 // You saved the face's own settings page: Billy hears the new values, if Billy has ever been here and
@@ -107,9 +175,9 @@ function gemini(t) { var h = info(); return present(t) && h.allowed === true && 
 
 function status() {
   var h = info(), st = state();
-  if (!h) return { state: 'absent' };
+  if (!h) return { state: 'absent', check: check() };
   return { state: !present() ? 'stale' : !h.allowed ? 'not_allowed' : h.gemini, version: h.version || '', at: h.at,
-           lastOk: st.lastOk || 0, lastError: st.lastError || '' };
+           lastOk: st.lastOk || 0, lastError: st.lastError || '', check: check() };
 }
 
 // Ask Companion who's there. Resolves with info() (or null when nobody answered).
@@ -185,7 +253,9 @@ function whole(p) {
 
 // A CX_IN message from the watch (the face's appmessage handler calls this for cmd 43).
 function onMessage(p) {
+  if (p && p.cmd === CMD.UP) { onUp(p); return false; }   // on its way to Billy, not for us
   if (!p || p.cmd !== CMD.IN) return false;
+  mark('heard');
   var kind = p.cxKind;
   if (kind === KIND.ACK) { var w = waiting[p.cxId]; if (w && w.ack) w.ack(); return true; }
   var o = whole(p);
@@ -211,6 +281,7 @@ function onMessage(p) {
 
 module.exports = {
   init: init, hello: hello, refresh: refresh, ask: ask, gemini: gemini, present: present, status: status, onMessage: onMessage,
-  info: info, settingsSaved: settingsSaved, CMD: CMD, KIND: KIND, _cut: cut,
-  _gap: function (ms) { SETTINGS_GAP = ms; }, _forgetHi: function () { saidHi = false; toldVh = null; },
+  info: info, settingsSaved: settingsSaved, CMD: CMD, KIND: KIND, check: check, _cut: cut,
+  _gap: function (ms) { GAP = ms; },
+  _reset: function () { linkNow = null; hearsUp = false; }, _forgetHi: function () { saidHi = false; toldVh = null; },
 };

@@ -353,6 +353,7 @@ void comm_tick(void) {
 
 static void outbox_failed(DictionaryIterator *it, AppMessageResult reason, void *ctx) {
   APP_LOG(APP_LOG_LEVEL_WARNING, "outbox failed %d", (int)reason);
+  if (s_cx_count && !s_cx_timer) s_cx_timer = app_timer_register(150, cx_pump, NULL);   // the next one still goes
 }
 
 static void outbox_sent(DictionaryIterator *it, void *ctx) {

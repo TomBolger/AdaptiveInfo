@@ -25,7 +25,7 @@ const data = (extra) => Object.assign({ ctx: P.CTX.IDLE, now: NOW, platform: 'ga
 test('the rooms to write for: cards the AI may word whose words do not fit where they landed', () => {
   const d = data();
   const layout = C.arrange(d, cands());
-  assert.ok(layout.cards.length >= 3, 'all three on: ' + layout.cards.map(c => c.title));
+  assert.ok(layout.cards.length >= 2, 'two, with two rows each: ' + layout.cards.map(c => c.title));
   const pool = {}; d.pool.forEach(c => { pool[c.id] = c; });
   const placed = layout.cards.map(c => Object.assign({}, pool[c.id], { size: c.size, col: c.col, row: c.row }));
   const reqs = F.needs([placed], {}, 'gabbro', A.ref, NOW);

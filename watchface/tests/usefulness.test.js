@@ -19,8 +19,8 @@ const DRY = [0, 0, 1, 1, 2, 2, 1, 0];
 const WET = [1, 2, 3, 4, 3, 2, 1, 0];
 
 test('ideas keep their importance as usefulness; news never above 3; types are kept', () => {
-  const cards = ideas.fromItems([item('project', 'Shelf', 'Sand before staining.', 4), item('news', 'Markets', 'Stocks flat.', 5),
-                                 { about: 'idea:', title: 'Odd', detail: 'No type or score.', until: at(23) }], at(15));
+  const cards = ideas.fromItems([item('project', 'Shelf', 'Sand before staining.', 4), item('news', 'Markets', 'Stocks flat, oil down 3%.', 5),
+                                 { about: 'idea:', title: 'Odd', detail: 'No type or score given here.', until: at(23) }], at(15));
   assert.deepEqual(cards.map(c => [c.type, c.useful]), [['project', 7], ['news', 3], ['other', 4]]);
 });
 
@@ -129,7 +129,7 @@ test('a wind advisory, the gust warning and frost are one weather story: one big
 test('generic advice is filler, and the desk leaves filler ideas out', () => {
   const cards = ideas.fromItems([
     item('health', 'Get some air', 'Take a short walk around the block before your 2pm.', 4),
-    item('outing', 'Lunch', 'Time for lunch: grab something nearby.', 3),
+    item('outing', 'Lunch', 'Time for lunch: grab a sandwich nearby before your meeting.', 3),
     item('project', 'PR review', 'Your pull request on the parser has two new comments.', 4)
   ], at(12));
   assert.deepEqual(cards.map(c => c.useful), [1, 1, 7]);

@@ -204,7 +204,7 @@ function refresh(st, max) {
   return Promise.all(names.map(function (n) {
     var f = F[n];
     cache[n] = Object.assign({}, cache[n], { at: st.now, pos: st.pos, key: f.key ? f.key(st) : null });
-    return f.run(st).then(function (data) { cache[n].data = data; cache[n].error = null; },
+    return f.run(st).then(function (data) { cache[n].data = data; cache[n].dataAt = st.now; cache[n].error = null; },
                           function (e) { cache[n].error = e.message || String(e); });
   }));
 }
@@ -214,6 +214,8 @@ function get(name, st) {
   var c = cache[name], f = F[name];
   if (!c || c.data == null) return null;
   if (f.when && !f.when(st)) return null;
+  // It couldn't be fetched again for a long time: what it said then isn't now.
+  if (st.now && c.dataAt && st.now - c.dataAt > Math.max(3 * f.every, 60) * 60000) return null;
   if (f.moved && st.pos && c.pos && geo.distance(c.pos, st.pos) > f.moved * 3) return null;
   return c.data;
 }

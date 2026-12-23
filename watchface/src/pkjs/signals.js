@@ -3,7 +3,8 @@
 // thinks of these by itself instead of you having to.
 //
 // st: { now, ctx, pos, imperial, twelve, weather, events (next 36h), steps, stepGoal, watchBatt,
-//       here / home (countries.info + offsetMin), abroadSince, awayKm, parked { pos, at },
+//       here / home (countries.info + offsetMin), abroadSince, awayKm, settled (at home or work),
+//       car { pos, at } (where it is, if anyone knows: relevance.whereCar),
 //       net(name) -> what fetchers.js knows }
 var P = require('./protocol');
 var geo = require('./geo');
@@ -282,8 +283,9 @@ S.uv = function (st) {
 };
 
 S.parked = function (st) {
-  var p = st.parked;
-  if (!p || !st.pos || st.now - p.at > 12 * 3600000 || st.ctx === CTX.DRIVE) return null;
+  // The way back to it, for when you've walked off from it: at home or at work you're not looking for it.
+  var p = st.car;
+  if (!p || !st.pos || st.settled || st.ctx === CTX.HOME || st.ctx === CTX.DESK || st.now - p.at > 12 * 3600000 || st.ctx === CTX.DRIVE) return null;
   var d = geo.distance(st.pos, p.pos);
   if (d < 120 || d > 3000) return null;
   return { title: 'Your car', body: km(d, st.imperial) + ' ' + dir8(geo.bearing(st.pos, p.pos)) + ' · ' + Math.max(1, Math.round(d / 80)) + ' min walk',
