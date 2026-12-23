@@ -496,7 +496,7 @@ function webFirst(purpose) {
 }
 function webAsk(system, prompt, opts) {
   var u = webUsage(); u.n++; store.setJson(WEB_DAY_KEY, u);
-  var timeout = opts.webTimeoutMs || 90000, timer;
+  var timeout = opts.webTimeoutMs || 150000, timer;
   var late = new Promise(function (_, reject) { timer = setTimeout(function () { reject(new Error('Your Gemini account took too long.')); }, timeout); });
   return Promise.race([account().ask(system + '\n\n' + prompt, { full: true }), late]).then(function (r) {
     clearTimeout(timer);

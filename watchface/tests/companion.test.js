@@ -150,3 +150,25 @@ test('parts go one at a time once the watch is heard passing them on; the check 
   assert.ok(!JSON.stringify(companion.check()).includes('schema'), 'times and counts only');
   companion._gap(0); companion._reset(); reset();
 });
+
+test('a long question over a slow link: the wait for Billy starts when its last part has gone', async (t) => {
+  reset();
+  companion._reset();
+  const p0 = companion.hello(); helloBack(); await p0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  companion._gap(250);
+  const parts = [];
+  companion.init((m, g, o) => { parts.push(m); setTimeout(() => o.done(), 3000); });   // 3 seconds a part
+  let r = null, err = null;
+  const asking = companion.ask('x'.repeat(8000)).then((a) => { r = a; }, (e) => { err = e; });
+  for (let i = 0; i < 80; i++) t.mock.timers.tick(1000);
+  assert.equal(parts.length, parts[0].cxOf, 'all of it went');
+  assert.ok(parts.length >= 20);
+  await Promise.resolve();
+  assert.equal(err, null, 'over a minute on the way, and still waiting');
+  companion.onMessage({ cmd: CMD.IN, cxKind: KIND.ACK, cxId: parts[0].cxId, cxPart: 0, cxOf: 1 });
+  reply(KIND.ANSWER, parts[0].cxId, { text: '{"cards":[]}' });
+  await asking;
+  assert.equal(r.text, '{"cards":[]}');
+  companion._gap(0); companion._reset(); reset();
+});

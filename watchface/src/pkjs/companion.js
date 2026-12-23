@@ -27,7 +27,7 @@ var PART = 400;
 var STATE = 'ai.companion';
 var FRESH = 20 * 60000;        // a hello answer is good for this long
 var HELLO_WAIT = 12000;
-var ACK_WAIT = 20000;          // Companion says "working on it" within this
+var ACK_WAIT = 20000;          // Companion says "working on it" within this of the question's last part going
 var ANSWER_WAIT = 120000;      // Gemini reading your mail can take a minute or more
 var FORGET_PARTS = 120000;
 var GAP = 250;                 // between parts while the watch isn't heard passing them on (0: none, in tests)
@@ -105,12 +105,13 @@ function cut(text, max) {
   return out;
 }
 
-function post(kind, id, obj) {
+// gone: called once the last part is on its way (or given up on).
+function post(kind, id, obj, gone) {
   if (!send) return false;
   var list = cut(JSON.stringify(obj || {}), PART);
   if (list.length > 255) return false;
   list.forEach(function (t, i) {
-    queue.push({ tries: 0, m: { cmd: CMD.OUT, cxKind: kind, cxId: id, cxPart: i, cxOf: list.length, cxText: t } });
+    queue.push({ tries: 0, gone: i === list.length - 1 ? gone : null, m: { cmd: CMD.OUT, cxKind: kind, cxId: id, cxPart: i, cxOf: list.length, cxText: t } });
   });
   next();
   return true;
@@ -119,7 +120,7 @@ function next() {
   while (send && !going && queue.length) {
     going = queue.shift();
     transmit();
-    if (!GAP) going = null;
+    if (!GAP) { var x = going; going = null; if (x && x.gone) x.gone(); }
   }
 }
 function after(ms, fn) {
@@ -128,7 +129,12 @@ function after(ms, fn) {
   goTimer = setTimeout(fn, ms);
   if (goTimer && goTimer.unref) goTimer.unref();
 }
-function over() { clearTimeout(goTimer); going = null; next(); }
+function over() {
+  var x = going;
+  clearTimeout(goTimer); going = null;
+  if (x && x.gone) x.gone();
+  next();
+}
 function again() { if (going && going.tries < TRIES) transmit(); else over(); }
 function transmit() {
   var x = going;
@@ -231,12 +237,16 @@ function ask(question) {
       clearTimeout(w.timer);
       w.timer = setTimeout(function () { finish(new Error('Your Gemini took too long to answer (through Billy Companion).')); }, ANSWER_WAIT);
     };
-    w.timer = setTimeout(function () {
-      // No word at all: Companion may be closed. Ask again who's there next time.
-      var st = state(); if (st.hello) { st.hello.at = 0; save(st); }
-      finish(new Error('Billy Companion did not answer (is it running?).'));
-    }, ACK_WAIT);
-    if (!post(KIND.ASK, id, { v: 1, q: String(question) })) finish(new Error('Could not send to the watch.'));
+    // The wait starts when the whole question has gone: a long one takes a while over Bluetooth.
+    function gone() {
+      if (w.acked || !waiting[id]) return;
+      w.timer = setTimeout(function () {
+        // No word at all: Companion may be closed. Ask again who's there next time.
+        var st = state(); if (st.hello) { st.hello.at = 0; save(st); }
+        finish(new Error('Billy Companion did not answer (is it running?).'));
+      }, ACK_WAIT);
+    }
+    if (!post(KIND.ASK, id, { v: 1, q: String(question) }, gone)) finish(new Error('Could not send to the watch.'));
   });
 }
 

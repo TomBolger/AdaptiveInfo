@@ -227,3 +227,17 @@ test('one card per thing: of two about the same thing, the sooner one (today, no
   // Different things stay.
   assert.strictEqual(K.distinct([a, now]).length, 2);
 });
+
+test('a half-width card with nothing to go beside it leaves no hole: it takes the full width', () => {
+  const half = (id, prio, x) => Object.assign(value(id, prio, '33°', 'Cloudy', {}), { rate: 'weather' }, x);
+  const words = (id, prio, body) => ({ id, prio, rate: 'know.message', kind: P.KIND.TEXT, size: S.M, title: 'Permit approved', body });
+  for (const platform of ['gabbro', 'emery']) for (const pin of [S.T, S.Q, S.V3, S.V4]) {
+    const placed = K.pack([half(1, 9, { pinSize: pin, pin: true }), words(2, 8, 'The city signed off on the deck'), words(3, 7, 'Three due tomorrow, one on hold')], { platform });
+    const g = cellsOf(placed);
+    g.forEach((r) => assert.equal(!!r[0], !!r[1], platform + ' ' + pin + ': ' + JSON.stringify(g)));
+    assert.ok(placed.some((c) => c.id === 1));
+  }
+  // With something for the other half, a pinned shape stays its shape.
+  const two = K.pack([half(1, 9, { pinSize: S.Q, pin: true }), value(2, 8, '38%', 'Car', { pinSize: S.Q, pin: true })], { platform: 'gabbro' });
+  assert.deepStrictEqual(two.map((c) => c.size), [S.Q, S.Q]);
+});

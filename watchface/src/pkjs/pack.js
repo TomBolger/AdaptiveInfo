@@ -57,6 +57,9 @@ function forms(c, z) {
     var lab = g.label || c.title || '', me = c.body && String(c.body) === g.value;
     tall.push({ d: Object.assign({}, c, { kind: KIND.TEXT, title: lab, body: g.value, items: '', vizGlance: true }), info: me ? 1 : 0.95 });
   }
+  // Made wide to close a hole where its words don't read whole: its value instead.
+  if ((z === SIZE.M || z === SIZE.L) && g && (c.kind === KIND.TEXT || !c.kind) && String(c.body || '') !== g.value)
+    tall.push({ d: Object.assign({}, c, { kind: KIND.TEXT, title: g.label || c.title || '', body: g.value, items: '' }), info: 0.6 });
   if (c.kind === KIND.HOURLY && z !== SIZE.S) return tall.concat([{ d: c, info: 1 }]);
   // In one row: the hours across it (time, sky, temperature), or else its line.
   var strip = c.kind === KIND.HOURLY && z === SIZE.S && c.items ? [{ d: c, info: 1 }] : [];
@@ -253,6 +256,42 @@ var CHAR = 0.25, WHOLE = 2, SWAP = 1;
 var FULL_WORTH = 2;
 function worth(c, platform) { return Math.max(0.5, c.prio + 1) * (0.3 + 0.7 * shownAt(c, c.size, c.col || 0, c.row || 0, platform)); }
 
+// A half-width card with nothing to go beside it (its shape is pinned, or only its value reads) leaves
+// a hole there. It takes the full width, or a neighbour above or below the hole grows into it: even a
+// pinned shape gives way to that, but never to a shape rated -10.
+var WIDER = {}, TALLER = {};
+WIDER[SIZE.T] = SIZE.S; WIDER[SIZE.Q] = SIZE.M; WIDER[SIZE.V3] = SIZE.L; WIDER[SIZE.V4] = SIZE.L;
+TALLER[SIZE.T] = SIZE.Q; TALLER[SIZE.Q] = SIZE.V3; TALLER[SIZE.V3] = SIZE.V4;
+function closeHoles(placed) {
+  function taken(col, row) {
+    return row < 0 || row >= ROWS || placed.some(function (c) {
+      var u = UNITS[c.size];
+      return u && col >= c.col && col < c.col + u[0] && row >= c.row && row < c.row + u[1];
+    });
+  }
+  function may(c, z) { return z != null && !c.fixed && !(c.shapes && c.shapes[z] <= -10); }
+  for (var pass = 0; pass < ROWS; pass++) {
+    var moved = false;
+    placed.forEach(function (c) {
+      var u = UNITS[c.size];
+      if (!u || u[0] !== 1) return;
+      var other = 1 - c.col, open = true;
+      for (var y = c.row; y < c.row + u[1]; y++) if (taken(other, y)) open = false;
+      if (open && may(c, WIDER[c.size])) {
+        c.size = WIDER[c.size]; c.col = 0;
+        c.row += u[1] - UNITS[c.size][1];   // four rows have no full-width shape: the row left on top is the clock's
+        moved = true;
+      } else if (!open && may(c, TALLER[c.size])) {
+        // Only into a hole: a cell whose row is in use beside it (an empty row on top is the clock's).
+        var below = c.row + u[1], above = c.row - 1;
+        if (!taken(c.col, below) && taken(other, below)) { c.size = TALLER[c.size]; moved = true; }
+        else if (above >= 0 && !taken(c.col, above) && taken(other, above)) { c.size = TALLER[c.size]; c.row = above; moved = true; }
+      }
+    });
+    if (!moved) return;
+  }
+}
+
 // cards: { id, prio, kind, title, body, items, glance?, line?, size?, minSize?, fixed?, pinSize?, shapes?, temp?, group? };
 // opts: { prev: {id: {col,row,size}}, platform: 'gabbro'|'emery' }.
 // Returns the placed cards (size, col, row set) in reading order; cards that don't fit are left off.
@@ -390,6 +429,7 @@ function pack(cards, opts) {
     c.size = a.z; c.col = a.col; c.row = a.row;
     placed.push(c);
   });
+  closeHoles(placed);
   // Reading order (top to bottom), which is also the rail icon order.
   placed.sort(function (a, b) { return a.row - b.row || a.col - b.col; });
   return placed;

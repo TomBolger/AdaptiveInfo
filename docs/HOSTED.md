@@ -291,7 +291,7 @@ the Status log once added). Commands:
   - Guarded by `tests/companionkeys.test.js` (face) and `FaceLinkTest.kt` (Billy). New message keys go at the end of the list and never as an array.
   - Diagnostic, times and counts only: `companion.check()` (settings, Your Gemini account, "Billy Companion connection check") and Billy's AdaptiveInfo tab ("Connection check"). Steps: face says hello, watch takes it, watch passes it on (CX_UP, which PKJS hears too), Billy answers.
   - Parts of a long message go one at a time: the next once the watch is heard passing this one on, else after 250 ms. The watch also carries on after a failed send (comm.c).
-  - Not yet seen working on Tom's phone.
+  - Confirmed on Tom's phone 2026-12-23: the face shows in Billy. (Gemini writing the screen through it: not yet confirmed.)
 
 ### Ski: the whole trail map in the card
 - Was: a map centred on you, 1.1 km across, cropped to whatever card it landed in; and no map at all while standing still if the agent had cards.
@@ -315,3 +315,7 @@ the Status log once added). Commands:
 ### Watch Hub usage, checked 2026-12-23
 - About $2.16 on 12-18, then $0.44, $0, $0.54 and $0.19 a day: OSM dots ended the Nearby Pro calls. What's left is Billy's place searches and static maps. Hub AI: 2 calls, ever.
 - The face has never used the hub (it runs on Tom's own keys), and couldn't use Gemini through Billy until the key fix above.
+
+### No holes beside a half-width card; long questions to Billy
+- Tom saw a big gap at the top right. Reproduced with a card pinned to a half-width shape and only word cards to go with it; the two-row rule made that more common. `closeHoles` (pack.js) runs after packing: the card takes the full width, or one above or below the hole grows into it. A pinned shape gives way only then; a shape rated -10 is never used. Random pins and dislikes, 2500 screens each: half-empty rows gabbro 61 -> 0, emery 75 -> 0.
+- The screen prompt is 16+ parts over Bluetooth. The 20 s wait for Billy's "working on it" now starts when the last part has gone, and the account gets 150 s in all (was 90) before the API answers instead.
