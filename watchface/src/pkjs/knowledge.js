@@ -259,7 +259,8 @@ var PASSES = [
       'project I am working on; something happening near me today (what it is and when); somewhere I do not know, what is worth ' +
       'knowing there. Only today. My home, my neighbourhood and places I go often are not news: never suggest or describe them ' +
       'unless something is happening there. Every idea says in its detail what, and why now, in two or three facts (a time, a dish, a ' +
-      'title, a price); one you can only name is not worth listing. Name places, never street ' +
+      'title, a price); one you can only name is not worth listing. A project needs its actual next step, never just "work on it". ' +
+      'Give "place" only for a particular business or venue the idea is about, never "home" or "online". Name places, never street ' +
       'addresses; be specific (names, dishes, titles, times); never generic advice anyone could get (take a walk, drink water).' }
 ];
 var SOURCES = /gmail|email|mail|calendar|tasks?|keep|maps|chat|saved|search|youtube|photos|drive|phone|web|site|news|\.(com|org|net)\b/i;

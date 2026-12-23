@@ -319,3 +319,9 @@ the Status log once added). Commands:
 ### No holes beside a half-width card; long questions to Billy
 - Tom saw a big gap at the top right. Reproduced with a card pinned to a half-width shape and only word cards to go with it; the two-row rule made that more common. `closeHoles` (pack.js) runs after packing: the card takes the full width, or one above or below the hole grows into it. A pinned shape gives way only then; a shape rated -10 is never used. Random pins and dislikes, 2500 screens each: half-empty rows gabbro 61 -> 0, emery 75 -> 0.
 - The screen prompt is 16+ parts over Bluetooth. The 20 s wait for Billy's "working on it" now starts when the last part has gone, and the account gets 150 s in all (was 90) before the API answers instead.
+
+### Stars and miles on a hobby card; the menu icon
+- Tom saw "Pebble card pipeline · 4.2 stars (733) 6.87 mi": an idea to do at home. Every idea's "place" (here almost certainly "home") was searched in Google Maps and the first result taken as is.
+- Now (gplaces.js): only a particular place's name is looked up (`named`); the result must have that name (`sameName`, for kept results too); and the card must say the name (`mentions`), or it gets no stars.
+- "Work on <the project> at home" no longer counts as saying something, and the ideas question asks for the actual next step.
+- Menu icon redrawn at Tom's request: bold black lines, three cards and the lens, drawn by `watchface/icons/menu_icon.py`; Billy's AdaptiveInfo tab uses the same file.

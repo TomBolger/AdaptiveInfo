@@ -9,6 +9,7 @@ var text = require('./text');
 var ratings = require('./ratings');
 var history = require('./history');
 var relevance = require('./relevance');
+var gplaces = require('./gplaces');
 
 var ICONS = ['spark', 'fork', 'calendar', 'pin', 'alert', 'sun', 'rain', 'car', 'home', 'briefcase', 'walk', 'run', 'clock', 'mountain', 'moon',
              'flight', 'gift', 'money', 'tide'];
@@ -60,7 +61,8 @@ function fromItems(items, now) {
     c.until = it.until;
     c.where = Array.isArray(it.where) && it.where.length ? it.where : ['any'];
     var pname = it.place && typeof it.place === 'object' ? it.place.name : it.place;
-    if (pname) { c.place = String(pname).slice(0, 80); c.show = ['photo', 'stars', 'distance']; }
+    // Only a particular place, and one the card names, gets its stars and distance.
+    if (pname && gplaces.named(pname) && gplaces.mentions(c.title + ' ' + c.body, pname)) { c.place = String(pname).slice(0, 80); c.show = ['photo', 'stars', 'distance']; }
     return c;
   }).filter(Boolean);
 }

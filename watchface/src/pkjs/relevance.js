@@ -54,6 +54,7 @@ var EMPTY = {};
  'park parks trail trails restaurant restaurants cafe cafes shop shops store stores bar bars attraction venue ' +
  'visit visiting explore exploring enjoy enjoying discover try see go check out great good nice popular beautiful lovely pretty scenic ' +
  'known famous favorite favourite best top perfect fun cozy relaxing interesting featured suggestion suggested idea ideas ' +
+ 'work working continue continuing keep start finish project hobby home house ' +
  'today tonight now some something more very well also just get have has time day').split(' ').forEach(function (w) { EMPTY[w] = 1; });
 function tokens(t) { return String(t || '').toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9\u00c0-\uffff]+/).filter(Boolean); }
 
